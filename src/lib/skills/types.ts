@@ -1,0 +1,186 @@
+/** OxAgent 产品 Skill（对话中向开放平台发起请求） */
+
+export type SkillOption = {
+  id: string;
+  displayName: string;
+  description: string;
+  category: string;
+};
+
+export type SkillPendingAction = {
+  /** 工具 id（模板 Skill 常见 counter_order_close / refund_create；组装 Skill 为任意 tool.id） */
+  action: string;
+  params: Record<string, unknown>;
+  summary: string;
+};
+
+export type AgentJobStatus =
+  | 'running'
+  | 'awaiting_confirm'
+  | 'completed'
+  | 'cancelled'
+  | 'failed';
+
+export type AgentJobStepStatus =
+  | 'pending'
+  | 'running'
+  | 'done'
+  | 'skipped'
+  | 'failed'
+  | 'awaiting_confirm';
+
+export type AgentJobStep = {
+  id: string;
+  toolId: string;
+  label: string;
+  status: AgentJobStepStatus;
+  /** 步骤结果短摘要 */
+  note?: string;
+};
+
+/** 多步长任务（AgentLoop）；刷新后可 resume */
+export type AgentJob = {
+  id: string;
+  goal: string;
+  skillId: string;
+  status: AgentJobStatus;
+  steps: AgentJobStep[];
+  /** 下一个待执行步骤下标 */
+  cursor: number;
+  /** 与 SkillContext.pending 同步；写操作确认门 */
+  pending?: SkillPendingAction | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+/** 会话内 Skill 上下文（单号串联；由前端回传） */
+export type SkillContext = {
+  merchant_no?: string;
+  out_order_no?: string;
+  pay_order_no?: string;
+  total_amount?: number;
+  out_refund_no?: string;
+  refund_no?: string;
+  refund_status?: string;
+  counter_url?: string;
+  /** 下载中心 / 对账任务 */
+  taskId?: string;
+  taskType?: string;
+  startDate?: string;
+  endDate?: string;
+  filePath?: string;
+  fileName?: string;
+  /** OSS 临时凭证（摘要展示需脱敏） */
+  securityToken?: string;
+  accessKeyId?: string;
+  accessKeySecret?: string;
+  bucketName?: string;
+  endPoint?: string;
+  regionId?: string;
+  expiration?: string;
+  /** 已加载的对账文件（相对站点根路径） */
+  filePublicUrl?: string;
+  /** 对比用第二份表格 */
+  filePublicUrlB?: string;
+  fileLocalPathB?: string;
+  compareFilePublicUrl?: string;
+  fileSize?: number;
+  filePreview?: string;
+  contentType?: string;
+  /** HTML 报告产物（产物型 Skill spreadsheet-html-report / compare 写入） */
+  reportPublicUrl?: string;
+  reportFileName?: string;
+  reportTitle?: string;
+  reportRowCount?: number;
+  /** 表格问答画像 */
+  sheetAnalysisMarkdown?: string;
+  sheetRowCount?: number;
+  /** 链接读取 */
+  linkUrl?: string;
+  linkTitle?: string;
+  linkContent?: string;
+  /** 单步写操作确认（与 job.pending 同步） */
+  pending?: SkillPendingAction | null;
+  /** 多步长任务（AgentLoop）；刷新后可 resume */
+  job?: AgentJob | null;
+  /**
+   * 通用 Agent Memory（与业务无关）：槽位 + 近期工具摘要。
+   * 由编排内核读写；前端随 context 回传即可。
+   */
+  agentMemory?: {
+    slots: Record<string, string>;
+    recentTools: Array<{
+      at: string;
+      toolId: string;
+      label?: string;
+      ok: boolean;
+      code?: string;
+      error?: string;
+      producedKeys?: string[];
+    }>;
+  };
+  /**
+   * 会话交付产物登记（多份；按账单区间取回）。
+   * 新交付只清工作槽位，不清本列表。
+   */
+  artifacts?: Array<{
+    id: string;
+    kind: 'spreadsheet' | 'html_report' | 'file';
+    skillId?: string;
+    filePublicUrl: string;
+    fileName?: string;
+    fileSize?: number;
+    startDate?: string;
+    endDate?: string;
+    taskType?: string;
+    taskId?: string;
+    reportPublicUrl?: string;
+    reportTitle?: string;
+    createdAt: string;
+  }>;
+  /**
+   * 澄清态：缺少年份/类型时挂起原话术，下一轮补参后拼回完整目标再申请。
+   */
+  pendingClarify?: {
+    reason: string;
+    originalMessage: string;
+  } | null;
+};
+
+export type SkillToolResult = {
+  tool: string;
+  apiId: string;
+  ok: boolean;
+  code?: string;
+  msg?: string;
+  /** 脱敏后的业务数据摘要 */
+  summary?: Record<string, unknown>;
+  error?: string;
+};
+
+export type SkillTurnResult = {
+  handled: boolean;
+  /** false 时由调用方回退普通 RAG */
+  content?: string;
+  context?: SkillContext;
+  tools?: SkillToolResult[];
+  steps?: string[];
+  /** 可点击快捷选项（前端渲染为选项卡） */
+  suggestions?: string[];
+  /** 拉宝凭证来源：默认组合 / 体验参数回退 */
+  credentialSource?: 'profile' | 'experience';
+  /** 回退体验参数等提示文案（展示给用户） */
+  credentialTip?: string;
+  /** 成功加载文件后，前端打开右侧预览 */
+  chatPreview?: {
+    type: 'spreadsheet' | 'link' | 'pdf' | 'markdown';
+    title: string;
+    url: string;
+  };
+};
+
+/** 拉宝 / 管理试跑传入的执行凭证绑定 */
+export type SkillCredentialBinding = {
+  ownerUserId: string;
+  profileId?: number | null;
+};

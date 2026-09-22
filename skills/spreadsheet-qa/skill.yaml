@@ -1,0 +1,63 @@
+# 表格问答 — 平台标配产物型 Skill
+spec_version: '0.1'
+id: spreadsheet-qa
+version: 0.1.0
+display_name: 表格问答
+description: >-
+  平台标配：对会话中已落地的 xlsx/csv 做画像分析（行数、金额、类型、样例行），
+  据此回答汇总/筛选类问题；禁止编造未在文件中的数字或下载链接。
+category: artifact
+profile: artifact
+kind: artifact
+agent:
+  replan_every_turn: true
+  prefer_llm_plan: true
+  allow_heuristic_fallback: true
+help_suggestions:
+  - 这张表一共多少行、金额合计多少
+  - 按支付方式汇总一下
+  - 解读一下刚才的对账文件
+
+runtime:
+  env: test
+  max_amount_fen: 100
+
+tools:
+  - id: analyze_spreadsheet
+    label: 分析表格
+    api_id: analyze_spreadsheet
+    side_effect: read
+    require_confirm: false
+    triggers:
+      - 分析表格
+      - 解读表格
+      - 表格问答
+      - 这张表
+      - 这个 excel
+      - 这个xlsx
+      - 汇总一下
+      - 多少笔
+      - 金额合计
+      - 交易汇总
+      - 帮我看看对账文件
+      - 解读对账单
+    params:
+      filePublicUrl:
+        type: context
+        contextKey: filePublicUrl
+        any_of_group: source_file
+      fileLocalPath:
+        type: context
+        contextKey: fileLocalPath
+        any_of_group: source_file
+      fileName:
+        type: context
+        contextKey: fileName
+        optional: true
+    capture:
+      - sheetAnalysisMarkdown
+      - sheetRowCount
+      - sheetHeaders
+      - sheetAmountTotal
+      - sheetDayFrom
+      - sheetDayTo

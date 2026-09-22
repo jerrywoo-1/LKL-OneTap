@@ -1,0 +1,230 @@
+# 财务对账（下载中心）— 配置驱动组装 Skill
+# 工具只绑平台 api_id；执行走 platform_debug / file_loader。
+# 业务规则（100001 复用、创建日查询、merIds 字符串）在运行时对齐 WorkBuddy。
+spec_version: '0.1'
+id: recon-download-center
+version: 0.3.8
+display_name: 财务对账（下载中心）
+description: >-
+  官方场景 Skill：申请/查询对账 → OSS → 拉文件并预览。
+  HTML 报告经 composes 引用 spreadsheet-html-report。完整契约见 SKILL.md。
+category: recon
+profile: api_orchestration
+agent:
+  replan_every_turn: true
+  prefer_llm_plan: true
+  allow_heuristic_fallback: true
+  # L3：无本地预览 URL 不得 completed
+  required_artifact_keys:
+    - filePublicUrl
+  poll:
+    maxDurationMs: 180000
+    baseIntervalMs: 2000
+    backoffFactor: 1.5
+    maxIntervalMs: 15000
+composes:
+  - skill_id: spreadsheet-html-report
+    when: html_report
+    pass_context:
+      - filePublicUrl
+      - fileLocalPath
+      - fileName
+      - fileSize
+      - taskType
+      - taskId
+      - startDate
+      - endDate
+help_suggestions:
+  - 帮我生成昨天的交易汇总对账单并打开预览
+  - 帮我生成昨天的交易明细对账单并打开预览
+  - 查询对账任务，获取文件后加载文件
+  - 查一下刚才的对账下载任务
+  - 用当前商户申请 TRAN_SUM_DATE 对账任务
+  - 再查一次任务状态
+  - 拉取文件并打开预览
+
+runtime:
+  env: test
+  executor: platform_debug
+  max_amount_fen: 100
+  credentials_source: platform_debug_settings
+
+docs:
+  - name: 下载中心任务请求
+    url: https://o.lakala.com/open/document/1624
+    api_id: nbill_ask_for_task
+  - name: 下载中心任务查询
+    url: https://o.lakala.com/open/document/1625
+    api_id: nbill_query_task_list
+  - name: 账单 OSS 临时访问凭证
+    url: https://o.lakala.com/open/document/1626
+    api_id: nbill_oss_token_request
+
+tools:
+  - id: nbill_ask_for_task
+    label: 请求对账单
+    api_id: nbill_ask_for_task
+    api_path: /api/v2/nbill/askForTask
+    side_effect: write
+    require_confirm: true
+    triggers:
+      - 生成对账单
+      - 申请对账单
+      - 生成对账
+      - 申请对账
+      - 请求对账单
+      - 下载中心申请
+      - TRAN_DETAIL
+      - TRAN_SUM_DATE
+      - 交易汇总
+      - 交易明细
+      - 获取账单
+      - 下载账单
+      - 昨天的账单
+      - 今天的账单
+      - 获取昨天的账单
+    params:
+      userId: { type: debug }
+      taskType: { type: context, contextKey: taskType }
+      merIds: { type: debug }
+      orgNos: { type: debug }
+      startDate: { type: context, contextKey: startDate }
+      endDate: { type: context, contextKey: endDate }
+      systemCode: { type: fixed, value: nbill }
+    capture:
+      - taskId
+      - data
+      - merIds
+      - orgNos
+      - taskType
+      - startDate
+      - endDate
+
+  - id: nbill_query_task_list
+    label: 查询对账任务
+    api_id: nbill_query_task_list
+    api_path: /api/v2/nbill/queryTaskList
+    side_effect: read
+    require_confirm: false
+    triggers:
+      - 查询对账任务
+      - 查对账
+      - 对账查询
+      - 任务查询
+      - 下载任务查询
+      - 查一下对账
+      - 查一下刚才
+      - 任务状态
+      - 这条任务
+      - 账单好了吗
+      - 查任务
+      - 再查一次
+      - 再查一次任务状态
+    params:
+      userId: { type: debug }
+      taskId: { type: context, contextKey: taskId }
+      taskType: { type: context, contextKey: taskType }
+      merIds: { type: debug }
+      orgNos: { type: debug }
+      # dateFrom/dateTo 为创建日窗口，运行时补齐；勿绑账单 startDate
+      systemCode: { type: fixed, value: nbill }
+    capture:
+      - taskId
+      - data
+      - status
+      - message
+      - filePath
+      - fileName
+      - fileUrl
+      - downloadUrl
+      - startDate
+      - endDate
+      - taskType
+
+  # 文档 1626：任务成功且会话有 filePath 后可续跑（filePath 仅作门闩，不入请求）
+  - id: nbill_oss_token_request
+    label: 获取对账文件下载凭证
+    api_id: nbill_oss_token_request
+    api_path: /api/v2/nbill/ossTokenRequest
+    side_effect: read
+    require_confirm: false
+    triggers:
+      - 下载凭证
+      - OSS凭证
+      - 获取对账文件
+      - 获取文件
+      - 拿文件凭证
+      - 获取对账文件下载凭证
+      - 下载对账单
+      - 加载对账单
+    params:
+      userId: { type: debug }
+      systemCode: { type: fixed, value: nbill }
+      # 门闩：查询成功写入 filePath 后才可作为后续工具
+      filePath: { type: context, contextKey: filePath }
+    omit_fields:
+      - filePath
+    capture:
+      - requestId
+      - securityToken
+      - accessKeyId
+      - accessKeySecret
+      - expiration
+      - bucketName
+      - endPoint
+      - regionId
+      - filePath
+      - fileName
+
+  - id: recon_load_file
+    label: 拉取文件并打开预览
+    api_id: recon_load_file
+    # 平台能力（非开放平台 API）：STS 拉 OSS → /uploads/recon → 右侧表格预览
+    executor: file_loader
+    side_effect: read
+    require_confirm: false
+    triggers:
+      - 拉取文件并打开预览
+      - 加载对账文件
+      - 加载文件
+      - 打开对账单
+      - 预览对账单
+      - 下载对账文件
+      - 拉取对账单
+      - 拉取文件
+      - 右侧预览
+    params:
+      filePath: { type: context, contextKey: filePath }
+      fileName: { type: context, contextKey: fileName }
+      securityToken: { type: context, contextKey: securityToken }
+      accessKeyId: { type: context, contextKey: accessKeyId }
+      accessKeySecret: { type: context, contextKey: accessKeySecret }
+      bucketName: { type: context, contextKey: bucketName }
+      endPoint: { type: context, contextKey: endPoint }
+      regionId: { type: context, contextKey: regionId }
+    capture:
+      - filePublicUrl
+      - fileSize
+      - fileName
+      - filePath
+      - contentType
+      - filePreview
+      - sheetHint
+
+# HTML 报告由独立产物型 Skill spreadsheet-html-report 承担
+planned_tools: []
+
+flows:
+  - id: ask_then_query
+    name: 申请对账→查询任务
+    mvp: true
+    steps: [nbill_ask_for_task, nbill_query_task_list]
+
+  - id: ask_query_oss_preview
+    name: 申请→查询→OSS→拉取文件
+    mvp: true
+    steps:
+      - nbill_ask_for_task
+      - nbill_query_task_list
+      - nbill_oss_token_request
+      - recon_load_file

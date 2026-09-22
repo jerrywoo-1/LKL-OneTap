@@ -1,36 +1,26 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# 拉宝 · AI 开放平台
 
-## Getting Started
+独立于开发者平台的 AI 产品仓（Agent / Skill / RAG / MCP / 凭证 / 作业台）。
 
-First, run the development server:
+- 本地路径：与 `LKL-developer` 同级
+- 本地端口：`5002`（开发者平台 `5001`）
+- 边界文档：`docs/two-platform-architecture.md`、`docs/ai-platform-split.md`
+
+## 开发
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
+pnpm install
 pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+打开 http://localhost:5002 （根路径重定向到 `/ai/labao`）。
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+过渡期可与开发者平台共用同一 MySQL；拆库后改本仓 `MYSQL_*`。  
+Skill 真实调拉卡拉走契约 C：`DEVELOPER_GATEWAY_BASE_URL` → 开发者 `POST /api/internal/gateway/invoke`。
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## 与开发者平台的连接
 
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+| 方向 | 契约 |
+|------|------|
+| 开发者 → 本仓 | A：`oxak_` / Open API；B：api-doc RAG sync |
+| 本仓 → 开发者 | C：gateway/invoke |

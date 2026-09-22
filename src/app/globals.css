@@ -1,26 +1,247 @@
-@import "tailwindcss";
+@import 'tailwindcss';
+@import 'tw-animate-css';
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
+@custom-variant dark (&:is(.dark *));
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+  --radius-3xl: calc(var(--radius) + 12px);
+  --radius-4xl: calc(var(--radius) + 16px);
+  --font-sans:
+    'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', ui-sans-serif,
+    system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    'Helvetica Neue', Arial, sans-serif;
+  --font-mono:
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono',
+    'Courier New', monospace;
+  --font-serif:
+    'Noto Serif SC', 'Songti SC', 'SimSun', ui-serif, Georgia, Cambria,
+    'Times New Roman', Times, serif;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+:root {
+  --radius: 0.75rem;
+  
+  /* 背景色 - 浅灰蓝，更有层次 */
+  --background: #F5F7FA;
+  --foreground: #1D2129;
+  
+  /* 卡片 - 纯白带微妙阴影 */
+  --card: #FFFFFF;
+  --card-foreground: #1D2129;
+  
+  /* 弹出层 */
+  --popover: #FFFFFF;
+  --popover-foreground: #1D2129;
+  
+  /* 主色调 - 支付宝蓝 */
+  --primary: #1677FF;
+  --primary-foreground: #FFFFFF;
+  
+  /* 次要色 */
+  --secondary: #F2F3F5;
+  --secondary-foreground: #1D2129;
+  
+  /* 静默色 */
+  --muted: #F2F3F5;
+  --muted-foreground: #86909C;
+  
+  /* 强调色 */
+  --accent: #E8F3FF;
+  --accent-foreground: #1677FF;
+  
+  /* 危险色 */
+  --destructive: #F53F3F;
+  
+  /* 边框 - 更轻量 */
+  --border: #E5E6EB;
+  --input: #E5E6EB;
+  --ring: #1677FF;
+  
+  /* 图表色 */
+  --chart-1: #1677FF;
+  --chart-2: #00B578;
+  --chart-3: #FF7D00;
+  --chart-4: #722ED1;
+  --chart-5: #F53F3F;
+  
+  /* 侧边栏 */
+  --sidebar: #FFFFFF;
+  --sidebar-foreground: #1D2129;
+  --sidebar-primary: #1677FF;
+  --sidebar-primary-foreground: #FFFFFF;
+  --sidebar-accent: #F2F3F5;
+  --sidebar-accent-foreground: #1D2129;
+  --sidebar-border: #E5E6EB;
+  --sidebar-ring: #1677FF;
+  
+  /* 代码高亮颜色 - 浅色主题 */
+  --code-key: #722ED1;
+  --code-string: #00B578;
+  --code-number: #FF7D00;
+  --code-boolean: #1677FF;
+  --code-colon: #86909C;
+}
+
+.dark {
+  --background: #17171A;
+  --foreground: #F5F7FA;
+  
+  --card: #232326;
+  --card-foreground: #F5F7FA;
+  
+  --popover: #232326;
+  --popover-foreground: #F5F7FA;
+  
+  --primary: #3B8CFF;
+  --primary-foreground: #FFFFFF;
+  
+  --secondary: #2E2E32;
+  --secondary-foreground: #F5F7FA;
+  
+  --muted: #2E2E32;
+  --muted-foreground: #86909C;
+  
+  --accent: #1A3A5C;
+  --accent-foreground: #3B8CFF;
+  
+  --destructive: #F75452;
+  
+  --border: #4A4A52;
+  --input: #4A4A52;
+  --ring: #3B8CFF;
+  
+  --chart-1: #3B8CFF;
+  --chart-2: #4CD964;
+  --chart-3: #FF9500;
+  --chart-4: #AF52DE;
+  --chart-5: #FF3B30;
+  
+  --sidebar: #232326;
+  --sidebar-foreground: #F5F7FA;
+  --sidebar-primary: #3B8CFF;
+  --sidebar-primary-foreground: #FFFFFF;
+  --sidebar-accent: #2E2E32;
+  --sidebar-accent-foreground: #F5F7FA;
+  --sidebar-border: #4A4A52;
+  --sidebar-ring: #3B8CFF;
+  
+  /* 代码高亮颜色 - 深色主题 */
+  --code-key: #C49DFD;
+  --code-string: #6FD88F;
+  --code-number: #FFB454;
+  --code-boolean: #5CA9F6;
+  --code-colon: #9CA3AF;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  button:not(:disabled),
+  [role='button']:not([aria-disabled='true']),
+  a[href],
+  summary,
+  label[for] {
+    cursor: pointer;
   }
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  @apply font-sans;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* 平滑滚动 */
+html {
+  scroll-behavior: smooth;
+}
+
+/* 自定义滚动条 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #C9CDD4;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #A5A9B1;
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  background: #4E5460;
+}
+
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: #6B7280;
+}
+
+/* 卡片阴影样式 */
+.card-shadow {
+  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.03),
+              0 2px 4px 0 rgba(0, 0, 0, 0.03),
+              0 4px 8px 0 rgba(0, 0, 0, 0.03);
+}
+
+.card-shadow-hover {
+  box-shadow: 0 2px 4px 0 rgba(0, 0, 0, 0.04),
+              0 4px 8px 0 rgba(0, 0, 0, 0.04),
+              0 8px 16px 0 rgba(0, 0, 0, 0.04);
+}
+
+/* 过渡动画 */
+.transition-smooth {
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* 移动端底部安全区（配合固定底栏） */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }

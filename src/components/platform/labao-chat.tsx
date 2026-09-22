@@ -1,0 +1,22 @@
+'use client';
+
+import { QuickStartChat } from '@/components/quick-start-chat';
+
+/**
+ * AI 开放平台「拉宝」会话入口。
+ * 复用开发者对话壳与 smart-chat，会话落独立表 ai_chat_*。
+ */
+export function LabaoChat() {
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <QuickStartChat
+        variant="labao"
+        workspace="labao"
+        apiDocuments={[]}
+        onGotoApi={() => undefined}
+        onGotoScenario={() => undefined}
+        onGotoApiCategory={() => undefined}
+      />
+    </div>
+  );
+}

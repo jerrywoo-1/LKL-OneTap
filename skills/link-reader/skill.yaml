@@ -1,0 +1,54 @@
+# 链接读取 — 平台标配产物型 Skill
+spec_version: '0.1'
+id: link-reader
+version: 0.1.0
+display_name: 链接读取
+description: >-
+  平台标配：抓取 http(s) 页面或拉卡拉开放文档正文（只读、不入库），
+  供回答接口说明/文档摘要；不支持需登录的动态站点。
+category: artifact
+profile: artifact
+kind: artifact
+agent:
+  replan_every_turn: true
+  prefer_llm_plan: true
+  allow_heuristic_fallback: true
+help_suggestions:
+  - 帮我读一下这个开放文档链接
+  - 摘要这个 URL 的内容
+  - 解析接口文档页面
+
+runtime:
+  env: test
+  max_amount_fen: 100
+
+tools:
+  - id: fetch_link_content
+    label: 读取链接正文
+    api_id: fetch_link_content
+    side_effect: read
+    require_confirm: false
+    triggers:
+      - 读取链接
+      - 抓取网页
+      - 读一下这个链接
+      - 开放文档
+      - 解析这个 URL
+      - 摘要这个链接
+      - 帮我看看这个文档
+      - http://
+      - https://
+    params:
+      linkUrl:
+        type: context
+        contextKey: linkUrl
+        optional: true
+      url:
+        type: context
+        contextKey: url
+        optional: true
+    capture:
+      - linkUrl
+      - linkTitle
+      - linkContent
+      - linkContentLength

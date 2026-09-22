@@ -1,0 +1,7 @@
+id: spreadsheet-html-report
+version: 0.1.1
+display_name: 表格 HTML 报告
+category: artifact
+kind: artifact
+status: ready
+description: 系统预置产物型 Skill；表格 → HTML 报告（与对账编排解耦）

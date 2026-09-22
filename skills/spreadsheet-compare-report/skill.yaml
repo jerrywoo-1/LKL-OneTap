@@ -1,0 +1,75 @@
+# 表格对比报告 — 平台标配产物型 Skill
+spec_version: '0.1'
+id: spreadsheet-compare-report
+version: 0.1.0
+display_name: 表格对比报告
+description: >-
+  平台标配：对比两份已落地的 xlsx/csv（行数/金额/类型差），生成可预览 HTML。
+  缺第二份文件时明确要求补齐，禁止口头假交付。
+category: artifact
+profile: artifact
+kind: artifact
+agent:
+  replan_every_turn: true
+  prefer_llm_plan: true
+  allow_heuristic_fallback: true
+  required_artifact_keys:
+    - reportPublicUrl
+help_suggestions:
+  - 对比这两份对账单并生成 HTML
+  - 对比 7 月和 8 月的表格
+  - 生成双表差异报告
+
+runtime:
+  env: test
+  max_amount_fen: 100
+
+tools:
+  - id: render_compare_html_report
+    label: 生成对比 HTML 报告
+    api_id: render_compare_html_report
+    side_effect: read
+    require_confirm: false
+    triggers:
+      - 对比报告
+      - 对比这两份
+      - 双表对比
+      - 对比 7 月和 8 月
+      - 对比7月和8月
+      - 对比七月八月
+      - 生成对比 HTML
+      - 差异报告
+      - 两份对账单对比
+      - 环比对比报告
+    params:
+      filePublicUrl:
+        type: context
+        contextKey: filePublicUrl
+        any_of_group: source_file_a
+      fileLocalPath:
+        type: context
+        contextKey: fileLocalPath
+        any_of_group: source_file_a
+      filePublicUrlB:
+        type: context
+        contextKey: filePublicUrlB
+        any_of_group: source_file_b
+        optional: true
+      fileLocalPathB:
+        type: context
+        contextKey: fileLocalPathB
+        any_of_group: source_file_b
+        optional: true
+      compareFilePublicUrl:
+        type: context
+        contextKey: compareFilePublicUrl
+        any_of_group: source_file_b
+        optional: true
+    capture:
+      - reportPublicUrl
+      - reportFileName
+      - reportTitle
+      - reportRowCount
+      - compareRowCountA
+      - compareRowCountB
+      - filePublicUrlB

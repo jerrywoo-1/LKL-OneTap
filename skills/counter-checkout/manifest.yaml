@@ -1,0 +1,152 @@
+# OxAgent 产品 Skill — 聚合收银台闭环（可机读）
+# 运行时：绑定平台 api_id → /api/debug 同等执行路径；默认 env=test
+# 商户号等业务参数：直接复用系统「默认调试参数」，不在 Skill 内重复配置
+
+id: counter-checkout
+version: 0.1.1
+display_name: 聚合收银台闭环
+category: counter
+status: ready  # draft | ready | disabled
+
+docs:
+  - name: 收银台下单
+    url: https://o.lakala.com/open/document/1200
+    api_id: counter_order_create
+  - name: 订单支付状态查询
+    url: https://o.lakala.com/open/document/1201
+    api_id: counter_order_query
+  - name: 订单关单
+    url: https://o.lakala.com/open/document/1621
+    api_id: counter_order_close
+  - name: 订单退款
+    url: https://o.lakala.com/open/document/1826
+    api_id: refund_create
+  - name: 退款订单状态查询
+    url: https://o.lakala.com/open/document/1827
+    api_id: refund_query
+
+runtime:
+  env: test  # 禁止默认 production
+  executor: platform_debug  # 复用 /api/debug
+  max_amount_fen: 100
+  require_confirm_for:
+    - counter_order_close
+    - refund_create
+  # 凭证 + 商户号 / term_no 等：一律读平台默认调试参数（与调试面板一致）
+  credentials_source: platform_debug_settings
+  # 不传 vpos_id；不下发 Skill 侧商户白名单字段，由调试参数注入
+  omit_fields:
+    - vpos_id
+  default_order_info: "OxAgent收银台体验单"
+  out_order_prefix: "OX"
+  out_refund_prefix: "OXR"
+
+tools:
+  - name: counter_order_create
+    api_id: counter_order_create
+    method: POST
+    path: /api/v3/ccss/counter/order/special_create
+    side_effect: write
+    required_from_user: []
+    # merchant_no 等由 platform_debug 默认参数自动注入；不传 vpos_id
+    inject_from_debug_settings:
+      - merchant_no
+      - channel_id   # 若调试参数有则注入，无则省略
+      - notify_url
+    omit_fields:
+      - vpos_id
+    defaults:
+      total_amount: 1
+      support_refund: 1
+      support_repeat_pay: 1
+      order_info: "{{runtime.default_order_info}}"
+    # order_efficient_time: 下单时 = now + 30min，格式 yyyyMMddHHmmss
+    success_code: "000000"
+    capture_to_context:
+      - out_order_no
+      - pay_order_no
+      - counter_url
+      - total_amount
+      - merchant_no
+
+  - name: counter_order_query
+    api_id: counter_order_query
+    method: POST
+    path: /api/v3/ccss/counter/order/query
+    side_effect: read
+    inject_from_debug_settings:
+      - merchant_no
+      - channel_id
+    prefer_context:
+      - pay_order_no
+      - out_order_no
+    success_code: "000000"
+
+  - name: counter_order_close
+    api_id: counter_order_close
+    method: POST
+    path: /api/v3/ccss/counter/order/close
+    side_effect: write
+    inject_from_debug_settings:
+      - merchant_no
+      - channel_id
+    prefer_context:
+      - pay_order_no
+      - out_order_no
+    success_code: "000000"
+
+  - name: refund_create
+    api_id: refund_create
+    method: POST
+    path: /api/v3/rfd/refund_front/refund
+    side_effect: write
+    inject_from_debug_settings:
+      - merchant_no
+      - term_no
+    map_from_context:
+      origin_out_order_no: out_order_no
+    required_confirm:
+      - refund_amount
+      - origin_out_order_no
+    success_code: "000000"
+    capture_to_context:
+      - out_refund_no
+      - refund_no
+      - refund_status
+
+  - name: refund_query
+    api_id: refund_query
+    method: POST
+    path: /api/v3/rfd/refund_front/refund_query
+    side_effect: read
+    inject_from_debug_settings:
+      - merchant_no
+    prefer_context:
+      - out_refund_no
+      - refund_no
+    success_code: "000000"
+
+flows:
+  - id: create_then_query
+    name: 下单→查支付
+    mvp: true
+    steps: [counter_order_create, counter_order_query]
+  - id: create_then_close
+    name: 下单→关单→再查
+    mvp: true
+    steps: [counter_order_create, counter_order_close, counter_order_query]
+  - id: refund_then_query
+    name: 退款→查退款
+    mvp: false  # 依赖支付成功单
+    steps: [refund_create, refund_query]
+    prerequisites:
+      - order_status_equals: "2"
+
+triggers:
+  - 收银台下单
+  - 创建收银台订单
+  - 查支付状态
+  - 关单
+  - 退款
+  - 查退款
+  - 跑通收银台

@@ -1,0 +1,75 @@
+# 与 skill.yaml 对齐的可读清单（导入优先 skill.yaml）
+id: recon-download-center
+version: 0.3.6
+display_name: 财务对账（下载中心）
+category: recon
+status: ready  # 文件交付；HTML 报告经 composes → spreadsheet-html-report
+
+docs:
+  - name: 下载中心任务请求
+    url: https://o.lakala.com/open/document/1624
+    api_id: nbill_ask_for_task
+  - name: 下载中心任务查询
+    url: https://o.lakala.com/open/document/1625
+    api_id: nbill_query_task_list
+  - name: 账单 OSS 临时访问凭证
+    url: https://o.lakala.com/open/document/1626
+    api_id: nbill_oss_token_request
+
+runtime:
+  env: test
+  executor: platform_debug
+  max_amount_fen: 100
+  credentials_source: platform_debug_settings
+
+tools:
+  - name: nbill_ask_for_task
+    api_id: nbill_ask_for_task
+    api_path: /api/v2/nbill/askForTask
+    side_effect: write
+  - name: nbill_query_task_list
+    api_id: nbill_query_task_list
+    api_path: /api/v2/nbill/queryTaskList
+    side_effect: read
+  - name: nbill_oss_token_request
+    api_id: nbill_oss_token_request
+    api_path: /api/v2/nbill/ossTokenRequest
+    side_effect: read
+  - name: recon_load_file
+    api_id: recon_load_file
+    executor: file_loader
+    side_effect: read
+    status: ready
+
+planned_tools: []
+
+flows:
+  - id: ask_then_query
+    name: 申请对账→查询任务
+    mvp: true
+    steps: [nbill_ask_for_task, nbill_query_task_list]
+  - id: ask_query_oss_preview
+    name: 申请→查询→OSS→拉取并预览（自动交付）
+    mvp: true
+    steps:
+      - nbill_ask_for_task
+      - nbill_query_task_list
+      - nbill_oss_token_request
+      - recon_load_file
+  - id: query_oss_preview
+    name: 查询→OSS→拉取并预览
+    mvp: true
+    steps:
+      - nbill_query_task_list
+      - nbill_oss_token_request
+      - recon_load_file
+
+triggers:
+  - 对账单
+  - 对账任务
+  - 生成对账
+  - 查对账
+  - 下载凭证
+  - 获取对账文件
+  - 拉取文件并打开预览
+  - 加载文件

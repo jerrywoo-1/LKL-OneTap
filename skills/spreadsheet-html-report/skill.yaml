@@ -1,0 +1,69 @@
+# 表格 HTML 报告 — 系统预置产物型 Skill
+spec_version: '0.1'
+id: spreadsheet-html-report
+version: 0.1.1
+display_name: 表格 HTML 报告
+description: >-
+  产物型 Skill：将会话中已落地的 xlsx/csv 生成可视化 HTML 报告（汇总/趋势/分布/明细）。
+category: artifact
+profile: artifact
+kind: artifact
+agent:
+  replan_every_turn: true
+  prefer_llm_plan: true
+  allow_heuristic_fallback: true
+  required_artifact_keys:
+    - reportPublicUrl
+help_suggestions:
+  - 根据刚才的对账文件生成 HTML 报告
+  - 生成可视化报告
+  - 把表格做成汇总报告
+
+runtime:
+  env: test
+  max_amount_fen: 100
+
+tools:
+  - id: render_html_report
+    label: 生成 HTML 报告
+    api_id: render_html_report
+    side_effect: read
+    require_confirm: false
+    triggers:
+      - 生成 HTML 报告
+      - 生成可视化报告
+      - 可视化报告
+      - 表格报告
+      - 汇总报告
+      - HTML 报告
+      - 根据文件生成报告
+      - 对账报告
+      - 生成对账报告
+      - 输出 html
+      - 输出可预览的 html
+      - 输出可预览的html
+      - 转成 html
+      - 生成 html
+      - 可预览的html
+    params:
+      filePublicUrl:
+        type: context
+        contextKey: filePublicUrl
+        any_of_group: source_file
+      fileLocalPath:
+        type: context
+        contextKey: fileLocalPath
+        any_of_group: source_file
+      fileName:
+        type: context
+        contextKey: fileName
+        optional: true
+      taskType:
+        type: context
+        contextKey: taskType
+        optional: true
+    capture:
+      - reportPublicUrl
+      - reportFileName
+      - reportTitle
+      - reportRowCount

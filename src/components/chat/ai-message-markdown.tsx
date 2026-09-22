@@ -1,0 +1,699 @@
+'use client';
+
+import React, { useCallback, useMemo } from 'react';
+import { CodeBlock } from '@/components/ui/code-block';
+import { CollapsibleContentBlock } from '@/components/chat/collapsible-content-block';
+import { ChatPreviewLinkCard } from '@/components/chat/chat-preview-link-card';
+import { mapMarkdownCodeLanguage } from '@/lib/chat-markdown-language';
+import {
+  resolvePreviewCard,
+  resolveSkillFilenameCard,
+  type ChatPreviewCardModel,
+} from '@/lib/chat-preview-card-meta';
+import { useChatPreviewOptional } from '@/contexts/chat-preview-context';
+import { cn } from '@/lib/utils';
+
+type AiMessageMarkdownProps = {
+  content: string;
+  /** 流式输出中：未闭合的代码块以预览样式展示 */
+  isStreaming?: boolean;
+  className?: string;
+};
+
+const URL_ANCHOR_CLASS =
+  'text-primary underline underline-offset-2 break-all hover:decoration-2';
+
+/** 表格：超过此数据行数则默认折叠 */
+const TABLE_COLLAPSE_ROWS = 6;
+/** 表格收起时预览行数 */
+const TABLE_PREVIEW_ROWS = 5;
+/** 代码：超过此行数则默认折叠（流式中不折叠） */
+const CODE_COLLAPSE_LINES = 24;
+
+type InlineParseContext = {
+  origin: string;
+  skillId: string | null;
+  seenCardIds: Set<string>;
+  onOpenCard: (model: ChatPreviewCardModel) => void;
+};
+
+/** 锚点可见文案：优先使用 Markdown 链接文字，否则显示 URL 原文 */
+function anchorHtml(url: string, label?: string): string {
+  const href = url.replace(/"/g, '&quot;');
+  const visible = (label?.trim() || url)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+  return `<a href="${href}" target="_blank" rel="noopener noreferrer" class="${URL_ANCHOR_CLASS}">${visible}</a>`;
+}
+
+function formatInlineTextHtml(text: string): string {
+  let html = text;
+  // 先保护行内 code，避免 TRAN_SUM_DATE 被 _(…)_ 斜体规则吃掉下划线
+  const codeSlots: string[] = [];
+  html = html.replace(/`([^`]+)`/g, (_, code: string) => {
+    const i = codeSlots.length;
+    codeSlots.push(code);
+    return `\u0000CODE${i}\u0000`;
+  });
+  html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+  html = html.replace(/\*(.+?)\*/g, '<em>$1</em>');
+  // 仅处理「单词边界外」的斜体，避免枚举值 TRAN_SUM_DATE
+  html = html.replace(/(^|[^A-Za-z0-9])_([^_\n]+?)_([^A-Za-z0-9]|$)/g, '$1<em>$2</em>$3');
+  html = html.replace(/\u0000CODE(\d+)\u0000/g, (_, n: string) => {
+    const code = codeSlots[Number(n)] || '';
+    const safe = code
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+    return `<code class="rounded bg-muted/80 px-1.5 py-0.5 font-mono text-[0.85em] text-foreground">${safe}</code>`;
+  });
+  return html;
+}
+
+function pushTextNode(nodes: React.ReactNode[], text: string, key: string) {
+  if (!text) return;
+  nodes.push(
+    <span
+      key={key}
+      dangerouslySetInnerHTML={{ __html: formatInlineTextHtml(text) }}
+    />
+  );
+}
+
+function renderCompactPreviewLink(
+  model: ChatPreviewCardModel,
+  onOpen: (model: ChatPreviewCardModel) => void,
+  key: string
+) {
+  return (
+    <button
+      key={key}
+      type="button"
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onOpen(model);
+      }}
+      className={cn(URL_ANCHOR_CLASS, 'cursor-pointer bg-transparent p-0 text-left')}
+    >
+      {model.title}
+    </button>
+  );
+}
+
+/**
+ * 行内解析：可预览链接 / Skill 文件 / 外部网址 → 小卡片（同消息去重）
+ */
+function parseInline(line: string, ctx: InlineParseContext): React.ReactNode {
+  const nodes: React.ReactNode[] = [];
+  const pattern =
+    /\[([^\]]*)\]\((skill:\/\/[^)\s]+|https?:\/\/[^)\s]+|\/uploads\/[^)\s]+)\)|`([^`]+\.(?:html|htm)(?:\?[^`]*)?)`|(https?:\/\/[^\s<>"']+|\/uploads\/[^\s<>"']+)/gi;
+
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let part = 0;
+
+  const emitCardOrLink = (
+    model: ChatPreviewCardModel | null,
+    fallbackHref?: string,
+    fallbackLabel?: string
+  ) => {
+    if (model) {
+      if (!ctx.seenCardIds.has(model.id)) {
+        ctx.seenCardIds.add(model.id);
+        nodes.push(
+          <ChatPreviewLinkCard
+            key={`card-${part++}`}
+            model={model}
+            onOpen={ctx.onOpenCard}
+          />
+        );
+      } else {
+        nodes.push(renderCompactPreviewLink(model, ctx.onOpenCard, `lnk-${part++}`));
+      }
+      return;
+    }
+    if (fallbackHref) {
+      nodes.push(
+        <span
+          key={`a-${part++}`}
+          dangerouslySetInnerHTML={{
+            __html: anchorHtml(fallbackHref, fallbackLabel),
+          }}
+        />
+      );
+    }
+  };
+
+  while ((match = pattern.exec(line)) !== null) {
+    if (match.index > lastIndex) {
+      pushTextNode(nodes, line.slice(lastIndex, match.index), `t-${part++}`);
+    }
+
+    const mdLabel = match[1];
+    const mdHref = match[2];
+    const backtickFile = match[3];
+    const bareUrl = match[4];
+
+    if (mdHref) {
+      let href = mdHref;
+      let trailing = '';
+      while (href.length > 0 && /[.,;:!?)]$/.test(href)) {
+        trailing = href.slice(-1) + trailing;
+        href = href.slice(0, -1);
+      }
+      const model = resolvePreviewCard(href, {
+        origin: ctx.origin,
+        skillId: ctx.skillId,
+        label: mdLabel,
+      });
+      emitCardOrLink(model, href, mdLabel);
+      if (trailing) pushTextNode(nodes, trailing, `tr-${part++}`);
+    } else if (backtickFile) {
+      const model = resolveSkillFilenameCard(backtickFile, ctx.skillId);
+      if (model) {
+        emitCardOrLink(model);
+      } else {
+        pushTextNode(nodes, `\`${backtickFile}\``, `c-${part++}`);
+      }
+    } else if (bareUrl) {
+      let href = bareUrl;
+      let trailing = '';
+      while (href.length > 0 && /[.,;:!?)]$/.test(href)) {
+        trailing = href.slice(-1) + trailing;
+        href = href.slice(0, -1);
+      }
+      const model = resolvePreviewCard(href, {
+        origin: ctx.origin,
+        skillId: ctx.skillId,
+      });
+      emitCardOrLink(model, href);
+      if (trailing) pushTextNode(nodes, trailing, `tr-${part++}`);
+    }
+
+    lastIndex = match.index + match[0].length;
+  }
+
+  if (lastIndex < line.length) {
+    pushTextNode(nodes, line.slice(lastIndex), `t-${part++}`);
+  }
+
+  if (nodes.length === 0) {
+    return <span dangerouslySetInnerHTML={{ __html: formatInlineTextHtml(line) }} />;
+  }
+  if (nodes.length === 1) return nodes[0];
+  return <>{nodes}</>;
+}
+
+function inlineHasCard(node: React.ReactNode): boolean {
+  if (!React.isValidElement(node)) return false;
+  if (node.type === ChatPreviewLinkCard) return true;
+  const kids = (node.props as { children?: React.ReactNode })?.children;
+  if (kids == null) return false;
+  return React.Children.toArray(kids).some(inlineHasCard);
+}
+
+type ParsedListItem = {
+  text: string;
+  children: string[];
+};
+
+function isMarkdownSeparatorRow(row: string): boolean {
+  const cells = row
+    .split('|')
+    .map((c) => c.trim())
+    .filter(Boolean);
+  if (cells.length === 0) return false;
+  return cells.every((c) => /^:?-{1,}:?$/.test(c));
+}
+
+/** 是否像表格行（含管道分隔，弱格式也收） */
+function looksLikeTableRow(line: string): boolean {
+  const t = line.trim();
+  if (!t.includes('|')) return false;
+  const parts = t.split('|').map((p) => p.trim());
+  const nonempty = parts.filter(Boolean);
+  return nonempty.length >= 2;
+}
+
+function parseTableRow(row: string): string[] {
+  const trimmed = row.trim();
+  let parts = trimmed.split('|');
+  if (trimmed.startsWith('|')) parts = parts.slice(1);
+  if (trimmed.endsWith('|')) parts = parts.slice(0, -1);
+  return parts.map((c) => c.trim());
+}
+
+function normalizeTableRows(rawRows: string[]): {
+  headerCells: string[];
+  dataRows: string[][];
+} {
+  if (rawRows.length === 0) return { headerCells: [], dataRows: [] };
+  const headerCells = parseTableRow(rawRows[0]);
+  let bodyStart = 1;
+  if (rawRows.length > 1 && isMarkdownSeparatorRow(rawRows[1])) {
+    bodyStart = 2;
+  }
+  const dataRows = rawRows
+    .slice(bodyStart)
+    .filter((r) => !isMarkdownSeparatorRow(r))
+    .map((row) => parseTableRow(row))
+    .filter((cells) => cells.length > 0);
+  return { headerCells, dataRows };
+}
+
+function renderTableElement(
+  reactKey: string | number,
+  headerCells: string[],
+  dataRows: string[][],
+  parseInlineFn: (line: string) => React.ReactNode,
+  options: { collapse: boolean; defaultOpen: boolean }
+) {
+  const renderTable = (rows: string[][], scrollable: boolean) => (
+    <div
+      className={cn(
+        'max-w-full overflow-x-auto',
+        scrollable && 'max-h-[min(320px,50vh)] overflow-y-auto'
+      )}
+    >
+      <table className="w-max min-w-0 border-collapse overflow-hidden rounded-lg border border-border/50">
+        <thead className={cn('bg-muted/50', scrollable && 'sticky top-0 z-[1]')}>
+          <tr>
+            {headerCells.map((cell, i) => (
+              <th
+                key={i}
+                className="border border-border/50 bg-muted/80 px-3 py-2 text-left text-sm font-semibold backdrop-blur-sm"
+              >
+                {parseInlineFn(cell)}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, i) => (
+            <tr key={i} className="border-b border-border/30 last:border-b-0">
+              {row.map((cell, j) => (
+                <td key={j} className="border border-border/30 px-3 py-2 text-sm">
+                  {parseInlineFn(cell)}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+
+  if (!options.collapse) {
+    return (
+      <div key={reactKey} className="my-3 max-w-full">
+        {renderTable(dataRows, dataRows.length > TABLE_COLLAPSE_ROWS)}
+      </div>
+    );
+  }
+
+  const previewRows = dataRows.slice(0, TABLE_PREVIEW_ROWS);
+  return (
+    <CollapsibleContentBlock
+      key={reactKey}
+      summary={`参数表 · ${dataRows.length} 行`}
+      defaultOpen={options.defaultOpen}
+      preview={renderTable(previewRows, false)}
+    >
+      {renderTable(dataRows, true)}
+    </CollapsibleContentBlock>
+  );
+}
+
+function renderChatCodeBlock(
+  reactKey: string | number,
+  code: string,
+  lang: string,
+  options?: { streaming?: boolean }
+) {
+  const { language, title } = mapMarkdownCodeLanguage(lang);
+  const lineCount = Math.max(1, code.split('\n').length);
+  const charCount = code.length;
+  const streaming = Boolean(options?.streaming);
+  const blockTitle = streaming ? `${title} · 生成中…` : title;
+  const block = (
+    <CodeBlock
+      code={code}
+      language={language}
+      title={blockTitle}
+      className="w-full"
+    />
+  );
+
+  if (streaming || lineCount < CODE_COLLAPSE_LINES || charCount < 800) {
+    return (
+      <div key={reactKey} className="my-3 w-full min-w-0 max-w-full">
+        {block}
+      </div>
+    );
+  }
+
+  return (
+    <CollapsibleContentBlock
+      key={reactKey}
+      summary={`${title} · ${lineCount} 行`}
+      defaultOpen={false}
+    >
+      {block}
+    </CollapsibleContentBlock>
+  );
+}
+
+function parseMarkdownToElements(
+  text: string,
+  isStreaming: boolean,
+  inlineCtx: InlineParseContext
+): React.ReactNode[] {
+  const lines = text.split('\n');
+  const elements: React.ReactNode[] = [];
+  let inCodeBlock = false;
+  let codeBlockContent: string[] = [];
+  let codeBlockLang = '';
+  let listItems: ParsedListItem[] = [];
+  let listType: 'ul' | 'ol' | null = null;
+  let listBlankPending = false;
+  let tableRows: string[] = [];
+  let key = 0;
+
+  const parseInlineFn = (line: string) => parseInline(line, inlineCtx);
+
+  const flushList = () => {
+    listBlankPending = false;
+    if (listItems.length > 0 && listType) {
+      const ListTag = listType;
+      elements.push(
+        <ListTag
+          key={key++}
+          className={cn(
+            listType === 'ul' ? 'list-disc' : 'list-decimal',
+            'mb-2 ml-6 space-y-1'
+          )}
+        >
+          {listItems.map((item, i) => (
+            <li key={i} className="leading-relaxed">
+              {parseInlineFn(item.text)}
+              {item.children.length > 0 ? (
+                <ul className="mt-1 list-disc space-y-0.5 pl-5">
+                  {item.children.map((child, j) => (
+                    <li key={j} className="leading-relaxed">
+                      {parseInlineFn(child)}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </li>
+          ))}
+        </ListTag>
+      );
+      listItems = [];
+    }
+    listType = null;
+  };
+
+  const flushTable = () => {
+    if (tableRows.length >= 1) {
+      const { headerCells, dataRows } = normalizeTableRows(tableRows);
+      if (headerCells.length > 0 && dataRows.length > 0) {
+        const collapse = dataRows.length >= TABLE_COLLAPSE_ROWS;
+        elements.push(
+          renderTableElement(
+            `tbl-${key++}-${isStreaming ? 'live' : 'done'}`,
+            headerCells,
+            dataRows,
+            parseInlineFn,
+            {
+              collapse,
+              defaultOpen: isStreaming,
+            }
+          )
+        );
+      } else if (tableRows.length >= 2) {
+        const { headerCells: h2, dataRows: d2 } = normalizeTableRows(tableRows);
+        if (h2.length > 0) {
+          elements.push(
+            renderTableElement(key++, h2, d2.length ? d2 : [h2], parseInlineFn, {
+              collapse: false,
+              defaultOpen: true,
+            })
+          );
+        }
+      }
+    }
+    tableRows = [];
+  };
+
+  const flushCodeBlock = (streaming = false) => {
+    if (!inCodeBlock) return;
+    if (codeBlockContent.length > 0 || streaming) {
+      elements.push(
+        renderChatCodeBlock(
+          `code-${key++}-${streaming ? 'live' : 'done'}`,
+          codeBlockContent.join('\n'),
+          codeBlockLang,
+          {
+            streaming,
+          }
+        )
+      );
+    }
+    codeBlockContent = [];
+    codeBlockLang = '';
+    inCodeBlock = false;
+  };
+
+  const pushParagraph = (line: string) => {
+    const contentNode = parseInlineFn(line);
+    if (inlineHasCard(contentNode)) {
+      elements.push(
+        <div key={key++} className="mb-2 leading-relaxed last:mb-0">
+          {contentNode}
+        </div>
+      );
+    } else {
+      elements.push(
+        <p key={key++} className="mb-2 leading-relaxed last:mb-0">
+          {contentNode}
+        </p>
+      );
+    }
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+
+    if (line.startsWith('```')) {
+      if (inCodeBlock) {
+        flushCodeBlock(false);
+      } else {
+        flushList();
+        flushTable();
+        inCodeBlock = true;
+        codeBlockLang = line.slice(3).trim();
+      }
+      continue;
+    }
+
+    if (inCodeBlock) {
+      codeBlockContent.push(line);
+      continue;
+    }
+
+    if (line.trim() === '') {
+      if (listType) {
+        listBlankPending = true;
+      } else if (tableRows.length > 0) {
+        flushTable();
+      }
+      continue;
+    }
+
+    const nestedUlMatch = line.match(/^[ \t]{2,}[-*]\s+(.+)$/);
+    if (nestedUlMatch && listType && listItems.length > 0) {
+      listBlankPending = false;
+      listItems[listItems.length - 1].children.push(nestedUlMatch[1]);
+      continue;
+    }
+
+    const ulMatch = line.match(/^[-*]\s+(.+)$/);
+    const olMatch = line.match(/^(\d+)\.\s+(.+)$/);
+
+    if (ulMatch || olMatch) {
+      listBlankPending = false;
+    } else if (listBlankPending) {
+      flushList();
+    }
+
+    if (looksLikeTableRow(line)) {
+      flushList();
+      tableRows.push(line.trim());
+      continue;
+    }
+    if (tableRows.length > 0) {
+      flushTable();
+    }
+
+    const headingMatch = line.match(/^(#{1,3})\s+(.+)$/);
+    if (headingMatch) {
+      flushList();
+      const level = headingMatch[1].length as 1 | 2 | 3;
+      const headingText = headingMatch[2];
+      const headingProps = {
+        className: {
+          1: 'mb-3 mt-4 text-xl font-bold first:mt-0',
+          2: 'mb-2 mt-3 text-lg font-bold first:mt-0',
+          3: 'mb-2 mt-3 text-base font-semibold first:mt-0',
+        }[level],
+      };
+      const headingContent = parseInlineFn(headingText);
+
+      if (level === 1) {
+        elements.push(
+          <h1 key={key++} {...headingProps}>
+            {headingContent}
+          </h1>
+        );
+      } else if (level === 2) {
+        elements.push(
+          <h2 key={key++} {...headingProps}>
+            {headingContent}
+          </h2>
+        );
+      } else {
+        elements.push(
+          <h3 key={key++} {...headingProps}>
+            {headingContent}
+          </h3>
+        );
+      }
+      continue;
+    }
+
+    if (ulMatch) {
+      if (listType === 'ol' && listItems.length > 0) {
+        listItems[listItems.length - 1].children.push(ulMatch[1]);
+        continue;
+      }
+      if (listType !== 'ul') {
+        flushList();
+        listType = 'ul';
+      }
+      listItems.push({ text: ulMatch[1], children: [] });
+      continue;
+    }
+
+    if (olMatch) {
+      if (listType !== 'ol') {
+        flushList();
+        listType = 'ol';
+      }
+      listItems.push({ text: olMatch[2], children: [] });
+      continue;
+    }
+
+    if (line.startsWith('> ')) {
+      flushList();
+      elements.push(
+        <blockquote
+          key={key++}
+          className="my-2 border-l-4 border-primary/50 pl-3 italic text-muted-foreground"
+        >
+          {parseInlineFn(line.slice(2))}
+        </blockquote>
+      );
+      continue;
+    }
+
+    if (line.match(/^-{3,}$/) || line.match(/^\*{3,}$/)) {
+      flushList();
+      elements.push(<hr key={key++} className="my-4 border-border" />);
+      continue;
+    }
+
+    flushList();
+    pushParagraph(line);
+  }
+
+  if (inCodeBlock) {
+    flushCodeBlock(isStreaming);
+  }
+
+  flushList();
+  flushTable();
+
+  return elements;
+}
+
+export function AiMessageMarkdown({
+  content,
+  isStreaming = false,
+  className,
+}: AiMessageMarkdownProps) {
+  const preview = useChatPreviewOptional();
+  const skillId = preview?.activeSkillId ?? null;
+  const origin =
+    typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
+
+  const handleOpenCard = useCallback(
+    (model: ChatPreviewCardModel) => {
+      if (model.previewItem && preview) {
+        preview.open(model.previewItem);
+        return;
+      }
+      if (preview?.tryOpenUrl(model.href)) return;
+      if (model.href) {
+        window.open(model.href, '_blank', 'noopener,noreferrer');
+      }
+    },
+    [preview]
+  );
+
+  const handleClick = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      if (!preview) return;
+      const anchor = (event.target as HTMLElement).closest('a');
+      if (!anchor) return;
+      const href = anchor.getAttribute('href');
+      if (!href || href.startsWith('#')) return;
+      if (preview.tryOpenUrl(href)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    },
+    [preview]
+  );
+
+  const elements = useMemo(() => {
+    if (!content.trim()) return null;
+    const seenCardIds = new Set<string>();
+    return parseMarkdownToElements(content, isStreaming, {
+      origin,
+      skillId,
+      seenCardIds,
+      onOpenCard: handleOpenCard,
+    });
+  }, [content, isStreaming, origin, skillId, handleOpenCard]);
+
+  if (!elements) return null;
+
+  return (
+    <div
+      role="presentation"
+      onClick={handleClick}
+      className={cn(
+        'min-w-0 max-w-full [overflow-wrap:anywhere]',
+        '[&_a]:break-all [&_a]:cursor-pointer [&_h1]:break-words [&_h2]:break-words [&_h3]:break-words',
+        '[&_li]:break-words [&_p]:break-words',
+        preview && '[&_a]:hover:text-primary/80',
+        className
+      )}
+    >
+      {elements}
+    </div>
+  );
+}

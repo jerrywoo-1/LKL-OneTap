@@ -1,0 +1,800 @@
+import {
+  chatCompletionResult,
+  streamChatCompletion,
+} from '@/lib/rag/openai-compatible';
+import {
+  buildScenarioLockedAppendix,
+  buildVerbatimBlocks,
+  formatHitCitation,
+  isGuideDocQuery,
+  isScenarioOrIntegrationQuery,
+  pickGuideHitsForSummarize,
+  tryComposeStructuredAnswer,
+} from '@/lib/rag/compose-answer';
+import { parseLlmTokenUsage } from '@/lib/open-api/invocation-meta';
+import { type HistoryItem } from '@/lib/rag/resolve-followup';
+import { buildGroundingConstraint, extractQueryAnchors } from '@/lib/rag/retrieval-contract';
+import { runRagRetrieval } from '@/lib/rag/run-retrieval';
+import {
+  type RagProviderConfig,
+  type RagHit,
+} from '@/lib/rag/types';
+
+const HISTORY_TURNS_DEFAULT = 10;
+
+/** 按段落优先级截取，尽量保留路径/参数/注意事项，避免尾部 URL 被整段砍掉 */
+function truncateForPrompt(content: string, maxChars: number): string {
+  if (content.length <= maxChars) return content;
+
+  const sections = content.split(/\n(?=##\s+)/).filter((s) => s.trim());
+  const priorityOf = (s: string): number => {
+    const t = s.trim();
+    if (/^##\s*概览/.test(t) || /^(API ID|名称|分类|方法|路径|简介|官方文档)/m.test(t)) {
+      return 0;
+    }
+    if (/^##\s*请求参数/.test(t)) return 1;
+    if (/^##\s*注意事项|使用说明|使用逻辑/.test(t)) return 2;
+    if (/^##\s*响应字段/.test(t)) return 3;
+    if (/^##\s*错误码/.test(t)) return 4;
+    return 5;
+  };
+
+  const order = sections.map((s, i) => ({ s, i, p: priorityOf(s) }));
+  order.sort((a, b) => a.p - b.p || a.i - b.i);
+
+  const selected = new Set<number>();
+  let used = 0;
+  for (const item of order) {
+    const cost = item.s.length + (used > 0 ? 2 : 0);
+    if (used + cost > maxChars) {
+      if (item.p <= 2 && !selected.has(item.i)) {
+        const remain = maxChars - used - 2;
+        if (remain > 200) {
+          sections[item.i] = `${item.s.slice(0, remain)}\n…（本节已截断）`;
+          selected.add(item.i);
+          used += remain + 2;
+        }
+      }
+      continue;
+    }
+    selected.add(item.i);
+    used += cost;
+  }
+
+  if (selected.size === 0) {
+    return `${content.slice(0, maxChars)}\n…（已截断）`;
+  }
+
+  return sections.filter((_, i) => selected.has(i)).join('\n\n');
+}
+
+function agentPromptLayers(config: RagProviderConfig): string[] {
+  const lines: string[] = [];
+  if (config.persona) {
+    lines.push(`【人设】${config.persona}`);
+  }
+  if (config.system_prompt_extra) {
+    lines.push(`【补充要求】${config.system_prompt_extra}`);
+  }
+  if (config.answer_style === 'strict') {
+    lines.push('【策略】严谨模式：少寒暄，优先给出可核对的结论；不要扩写知识库没有的内容。');
+  } else if (config.answer_style === 'tutorial') {
+    lines.push(
+      '【策略】讲解模式：步骤更清楚，适当解释「为什么这样做」，但仍禁止编造字段与 URL。'
+    );
+  }
+  return lines;
+}
+
+function buildSystemPrompt(
+  hits: Array<{ title: string; content: string; source_id: string; sourceType?: string }>,
+  query: string,
+  focusHint: string | undefined,
+  config: RagProviderConfig
+) {
+  const layers = agentPromptLayers(config);
+  if (hits.length === 0) {
+    return [
+      config.persona || '你是拉卡拉开放平台开发者助手（自建知识库问答）。',
+      '当前知识库未检索到相关资料。请明确告知用户资料不足，并建议查阅开放平台文档或联系管理员补充知识条目。',
+      '若用户在问你的能力：说明你可以基于知识库解答 API 参数、路径、环境地址、使用说明，并支持多轮追问；不要编造具体字段。',
+      '不要编造不存在的字段或接口。',
+      ...layers.filter((l) => !l.startsWith('【人设】')),
+    ].join('\n');
+  }
+
+  const perHit =
+    hits.length <= 2 ? 10000 : hits.length <= 4 ? 7000 : Math.max(4000, Math.floor(28000 / hits.length));
+
+  const blocks = hits.map((h, i) => {
+    const label =
+      h.sourceType === 'api_config' ? `API ${h.source_id} · ${h.title}` : h.title;
+    return `【资料${i + 1}】${label}\n${truncateForPrompt(h.content, perHit)}`;
+  });
+
+  const anchors = extractQueryAnchors(query);
+  return [
+    config.persona || '你是拉卡拉开放平台开发者助手。请严格依据资料回答。',
+    '硬性规则（不可被补充提示词覆盖）：',
+    '1. 路径、字段名（含下划线）、完整 URL、类名/方法名必须从资料准确引用，禁止臆造。',
+    '2. 手册/SDK/链接类资料：请提炼步骤与要点，使用清晰小标题与列表；禁止整篇粘贴、禁止展开完整目录树、禁止大段重复样板代码。',
+    '3. API 参数类资料：请求参数用 Markdown 列表，每个字段独占一行。',
+    '4. 资料没有的内容写「资料未覆盖」，不要编造；但资料已收录的路径/ID 禁止说「未收录/找不到」。',
+    '5. 文末用「参考：」列出知识标题；若资料含原文链接，写成可点击 Markdown 链接，禁止输出 u: 开头的内部 ID。',
+    '6. 若用户使用「它/这个接口」等指代，默认延续对话中最近讨论的接口，不要突然换题。',
+    '7. 若用户问你能做什么：用自然语言介绍能力即可，不要突然输出某个接口的完整参数表。',
+    '8. 若用户在问报错/原因/排查：直接解释可能原因与核对项；除非用户明确要参数，否则不要粘贴完整请求参数列表。',
+    focusHint ? `9. 当前对话焦点：${focusHint}` : '',
+    buildGroundingConstraint(anchors, hits),
+    ...layers.filter((l) => !l.startsWith('【人设】') || !config.persona),
+    '',
+    buildVerbatimBlocks(hits, query),
+    '',
+    '补充资料：',
+    blocks.join('\n\n'),
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+async function streamTextChunks(
+  text: string,
+  enqueue: (obj: unknown) => void
+): Promise<void> {
+  if (text.length <= 8000) {
+    enqueue({ content: text, append: true });
+    return;
+  }
+  const chunkSize = 100;
+  for (let i = 0; i < text.length; i += chunkSize) {
+    enqueue({ content: text.slice(i, i + chunkSize), append: true });
+  }
+}
+
+function sanitizeLeadIn(raw: string): string {
+  let t = raw.trim();
+  if (!t) return '';
+  // 去掉模型误贴的代码块/参数列表
+  if (/^[-*`#]/.test(t) && t.includes('`') && t.length > 200) return '';
+  if (/###\s*请求参数|out_order_no|参考：/.test(t)) {
+    t = t.split(/\n###\s*请求参数|\n参考：/)[0]?.trim() || '';
+  }
+  // 限制长度，避免模型偷写长文
+  if (t.length > 280) t = `${t.slice(0, 280).trim()}…`;
+  return t;
+}
+
+/**
+ * 本地已有标准答案：模型只写短引导，正文由服务端原样拼接（禁止改字段/URL）。
+ */
+async function streamPolishedLockedAnswer(params: {
+  question: string;
+  lockedBody: string;
+  topicLabel: string;
+  config: RagProviderConfig;
+  enqueue: (obj: unknown) => void;
+}): Promise<void> {
+  const { question, lockedBody, topicLabel, config, enqueue } = params;
+
+  // 严谨模式：不润色，直接原文
+  if (config.answer_style === 'strict') {
+    await streamTextChunks(lockedBody, enqueue);
+    return;
+  }
+
+  let leadIn = '';
+  try {
+    const layers = agentPromptLayers(config);
+    const result = await chatCompletionResult({
+      baseUrl: config.base_url,
+      apiKey: config.api_key,
+      model: config.chat_model,
+      temperature: config.answer_style === 'tutorial' ? 0.5 : 0.4,
+      maxTokens: config.answer_style === 'tutorial' ? 180 : 120,
+      messages: [
+        {
+          role: 'system',
+          content: [
+            config.persona || '你是拉卡拉开放平台开发者助手。',
+            '系统即将在你的文字后面【原样粘贴】一份标准答案（含参数/路径/URL）。',
+            '你只输出 1～3 句中文引导，承接用户问题与答案主题，语气专业友好。',
+            '禁止：复述任何字段名、路径、URL、参数表；禁止「根据知识库」开头；禁止 Markdown 标题与列表。',
+            ...layers.filter((l) => !l.startsWith('【人设】')),
+          ].join('\n'),
+        },
+        {
+          role: 'user',
+          content: `用户问题：${question}\n答案主题：${topicLabel}\n请只输出引导语：`,
+        },
+      ],
+    });
+    leadIn = sanitizeLeadIn(result.content);
+    if (result.usage) enqueue({ usage: result.usage });
+  } catch (err) {
+    console.warn('[rag] polish lead-in failed, fallback raw answer:', err);
+  }
+
+  if (leadIn) {
+    await streamTextChunks(`${leadIn}\n\n${lockedBody}`, enqueue);
+  } else {
+    await streamTextChunks(lockedBody, enqueue);
+  }
+}
+
+/** 压缩手册正文：折叠目录树，减少模型照抄动机 */
+function compressGuideContentForPrompt(content: string, maxChars: number): string {
+  let t = content.replace(/^来源:\s*\S+\s*\n+/m, '').trim();
+  // ASCII/Unicode 目录树连续行
+  t = t.replace(
+    /(?:^[ \t]*[│├└─┌┐┘┴┬┤|\\/`+*.]+[^\n]*\n){6,}/gm,
+    '（目录结构已省略：回答时概括模块用途即可，勿展开整棵树）\n'
+  );
+  // 超长纯缩进树状列表
+  t = t.replace(/(?:^[ \t]{2,}[\w./-]+\/?\s*\n){10,}/gm, '（文件列表已省略）\n');
+  return truncateForPrompt(t, maxChars);
+}
+
+/**
+ * 手册 / SDK / 链接文档：模型精简提炼后输出（非整篇粘贴）。
+ * 先非流式生成完整答案再 append，避免流式误判造成乱码。
+ */
+async function streamGuideSummarizedAnswer(params: {
+  question: string;
+  hits: RagHit[];
+  history: HistoryItem[];
+  config: RagProviderConfig;
+  enqueue: (obj: unknown) => void;
+}): Promise<void> {
+  const { question, hits, history, config, enqueue } = params;
+  const guides = pickGuideHitsForSummarize(hits, 2);
+  const layers = agentPromptLayers(config);
+  const styleHint =
+    config.answer_style === 'tutorial'
+      ? '讲解稍详细，步骤写清楚。'
+      : config.answer_style === 'strict'
+        ? '条目化、少铺垫，但仍要覆盖完整对接步骤。'
+        : '专业清晰，步骤完整。';
+
+  const materials = guides
+    .map(
+      (h, i) =>
+        `【资料${i + 1} · ${h.title}】\n${compressGuideContentForPrompt(h.content, 12000)}`
+    )
+    .join('\n\n');
+
+  const system = [
+    config.persona || '你是拉卡拉开放平台开发者助手。',
+    '任务：根据【资料】回答用户问题；只使用与问题相关的资料要点，忽略无关段落。',
+    '篇幅与结构：',
+    '1. 全文应完整可用，禁止只输出一句概述。',
+    '2. 结构按「用户问题」组织，不要套用固定模板。',
+    '   - 若问 SDK/安装/配置：可用 概述 → 获取与安装 → 配置 → 调用步骤 → 注意事项 → 参考',
+    '   - 若问退款/退货/支付等业务：用 概述 → 适用场景 → 关键步骤/接口 → 注意事项 → 参考；禁止写 Composer/PHP 安装除非问题明确问 SDK。',
+    '3. 提炼资料要点，使用 Markdown；类名、字段、路径须与资料一致，禁止臆造。',
+    '4. 代码仅在资料有完整示例且与问题相关时给出，最多 1 段短示例。',
+    '5. 文末「参考：」写知识标题；有「来源:」URL 时写成 [标题](URL)，禁止输出 u: 内部 ID。',
+    buildGroundingConstraint(extractQueryAnchors(question), guides),
+    styleHint,
+    ...layers.filter((l) => !l.startsWith('【人设】')),
+    '',
+    materials,
+  ].join('\n');
+
+  const hist = history
+    .filter((h) => h.role === 'user' || h.role === 'assistant')
+    .slice(-4)
+    .map((h) => ({ role: h.role as 'user' | 'assistant', content: h.content }));
+
+  const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+    { role: 'system', content: system },
+    ...hist,
+    {
+      role: 'user',
+      content: `${question}\n\n请紧扣上述问题作答；资料若与问题无关请明确说明并忽略。`,
+    },
+  ];
+
+  const emit = async (text: string) => {
+    const cleaned = text.trim();
+    if (!cleaned) return false;
+    enqueue({ content: cleaned, append: true });
+    return true;
+  };
+
+  try {
+    let result = await chatCompletionResult({
+      baseUrl: config.base_url,
+      apiKey: config.api_key,
+      model: config.chat_model,
+      temperature: 0.3,
+      maxTokens: 2000,
+      messages,
+    });
+    if (result.usage) enqueue({ usage: result.usage });
+    let text = result.content;
+
+    // 过短则加强制指令再生成一次
+    if (text.trim().length < 280) {
+      result = await chatCompletionResult({
+        baseUrl: config.base_url,
+        apiKey: config.api_key,
+        model: config.chat_model,
+        temperature: 0.35,
+        maxTokens: 2000,
+        messages: [
+          ...messages,
+          {
+            role: 'assistant',
+            content: text.trim() || '（过短）',
+          },
+          {
+            role: 'user',
+            content:
+              '上一答过短。请重新紧扣用户问题完整作答，总字数不少于 280 字；不要写与问题无关的 SDK 安装步骤。',
+          },
+        ],
+      });
+      if (result.usage) enqueue({ usage: result.usage });
+      text = result.content;
+    }
+
+    const withRef = appendGuideCitations(text, guides);
+    if (await emit(withRef)) return;
+  } catch (err) {
+    console.warn('[rag] guide summarize non-stream failed, fallback stream:', err);
+  }
+
+  const upstream = await streamChatCompletion({
+    baseUrl: config.base_url,
+    apiKey: config.api_key,
+    model: config.chat_model,
+    temperature: 0.3,
+    maxTokens: 2000,
+    messages,
+  });
+  await pipeOpenAiSseToEnqueue(upstream, enqueue);
+  const refs = guides
+    .map((h) => formatHitCitation(h).referenceLine)
+    .filter((line) => !/参考：u:/i.test(line));
+  if (refs.length > 0) {
+    enqueue({ content: `\n\n${refs.join('\n')}`, append: true });
+  }
+}
+
+function appendGuideCitations(
+  text: string,
+  guides: Array<{ title: string; content: string; source_id: string; sourceType?: string }>
+): string {
+  const body = text.trim();
+  if (!body) return body;
+  if (/参考：\s*\[/.test(body) || /https?:\/\//i.test(body.split('参考：')[1] || '')) {
+    // 已有可点链接则去掉可能混入的 u: 行
+    return body.replace(/\n?参考：\s*`?u:[a-f0-9]+`?/gi, '').trim();
+  }
+  const refs = guides
+    .map((h) => formatHitCitation(h).referenceLine)
+    .filter((line) => line && !/参考：`?u:/i.test(line));
+  if (refs.length === 0) return body.replace(/\n?参考：\s*`?u:[a-f0-9]+`?/gi, '').trim();
+  const cleaned = body.replace(/\n?参考：\s*.+$/gim, '').trim();
+  return `${cleaned}\n\n${refs.join('\n')}`;
+}
+
+async function pipeOpenAiSseToEnqueue(
+  upstream: ReadableStream<Uint8Array>,
+  enqueue: (obj: unknown) => void
+): Promise<void> {
+  const reader = upstream.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() || '';
+
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('data:')) continue;
+      const payload = trimmed.slice(5).trim();
+      if (!payload || payload === '[DONE]') continue;
+      try {
+        const parsed = JSON.parse(payload) as {
+          choices?: Array<{ delta?: { content?: string } }>;
+          usage?: unknown;
+        };
+        const delta = parsed.choices?.[0]?.delta?.content;
+        if (typeof delta === 'string' && delta) {
+          // OpenAI 兼容流是真增量；必须 append，否则前端 extractStreamDelta 可能误判替换导致乱码
+          enqueue({ content: delta, append: true });
+        }
+        const usage = parseLlmTokenUsage(parsed.usage);
+        if (usage) {
+          enqueue({ usage });
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+}
+
+/**
+ * 方案/对接题：先生成完整叙事，再一次性 append 精简附录，避免流式「替换」冲掉正文。
+ */
+async function streamScenarioWithLockedAppendix(params: {
+  question: string;
+  lockedAppendix: string;
+  history: HistoryItem[];
+  config: RagProviderConfig;
+  enqueue: (obj: unknown) => void;
+}): Promise<void> {
+  const { question, lockedAppendix, history, config, enqueue } = params;
+
+  const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+    {
+      role: 'system',
+      content: [
+        config.persona || '你是拉卡拉开放平台对接顾问。',
+        '用户在问业务对接方案。请用清晰中文给出：适用产品、端到端流程步骤、SaaS 侧职责、支付结果如何确认。',
+        '控制篇幅：全文控制在 400～700 字；用编号步骤，不要展开参数明细。',
+        config.answer_style === 'tutorial'
+          ? '讲解模式：步骤写清楚，并点明每个步骤谁负责（前端/后端/拉卡拉）。'
+          : config.answer_style === 'strict'
+            ? '严谨模式：条目化、少铺垫。'
+            : '',
+        '硬性限制：',
+        '1. 不要写出具体字段名（如 out_order_no）、完整 URL、API 路径字符串。',
+        '2. 需要引用接口时，只用中文名称（如「收银台订单创建」「订单查询」「支付结果通知」），并写「详见文末关键接口速览」。',
+        '3. 不要编造知识库没有的产品能力；不确定就写「需以开放平台文档为准」。',
+        '4. 不要输出参数列表或「根据知识库」；摘要由系统自动附在后面。',
+        ...agentPromptLayers(config).filter((l) => !l.startsWith('【人设】')),
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    },
+  ];
+
+  for (const item of history.slice(-6)) {
+    const role = item.role === 'assistant' ? 'assistant' : 'user';
+    const content = String(item.content || '').trim();
+    if (!content) continue;
+    messages.push({
+      role,
+      content:
+        role === 'assistant' && content.length > 800
+          ? `${content.slice(0, 400)}\n…\n${content.slice(-300)}`
+          : content.slice(0, 1500),
+    });
+  }
+  messages.push({ role: 'user', content: question });
+
+  let narrative =
+    '建议采用拉卡拉「聚合收银台」完成公众号订票收款：后端创建收银台订单，前端打开返回的收银台地址完成支付，并以异步通知 + 主动查询确认结果。详见文末关键接口速览。';
+  try {
+    const result = await chatCompletionResult({
+      baseUrl: config.base_url,
+      apiKey: config.api_key,
+      model: config.chat_model,
+      messages,
+      temperature: 0.4,
+      maxTokens: config.answer_style === 'tutorial' ? 700 : 520,
+    });
+    if (result.usage) enqueue({ usage: result.usage });
+    const cleaned = result.content.trim();
+    if (cleaned) narrative = cleaned;
+  } catch (err) {
+    console.warn('[rag] scenario narrative failed:', err);
+  }
+
+  // 强制 append，避免前端把附录当成「全文替换」冲掉叙事
+  enqueue({ content: narrative, append: true });
+  enqueue({ content: `\n\n---\n\n${lockedAppendix}`, append: true });
+}
+
+function buildGuidanceOnlySystemPrompt(config: RagProviderConfig): string {
+  const layers = agentPromptLayers(config);
+  return [
+    config.persona || '你是拉卡拉开放平台开发者助手。',
+    '当前处于 Skill 指导模式：请严格遵循【补充要求】中的 Skill 指引与用户对话。',
+    '聚焦 Skill 业务流程与追问；不要编造指引中未出现的接口路径、字段或 URL。',
+    '若用户问到具体 API 细节而指引未覆盖，可说明需查阅开放平台文档，勿臆造参数表。',
+    ...layers.filter((l) => !l.startsWith('【人设】')),
+  ].join('\n');
+}
+
+/**
+ * 指导类 Skill：仅包内 instructions 对话，不跑知识库检索。
+ */
+export async function streamGuidanceOnlyAnswer(params: {
+  message: string;
+  history?: HistoryItem[];
+  config: RagProviderConfig;
+}): Promise<ReadableStream> {
+  const { message, history = [], config } = params;
+
+  return new ReadableStream({
+    async start(controller) {
+      let closed = false;
+      const enqueue = (obj: unknown) => {
+        if (closed) return;
+        controller.enqueue(
+          new TextEncoder().encode(`data: ${JSON.stringify(obj)}\n\n`)
+        );
+      };
+      const close = () => {
+        if (closed) return;
+        closed = true;
+        try {
+          controller.enqueue(new TextEncoder().encode('data: [DONE]\n\n'));
+        } catch {
+          /* ignore */
+        }
+        controller.close();
+      };
+
+      try {
+        enqueue({ status: { phase: 'answering' } });
+        enqueue({
+          meta: {
+            answerMode: 'skill_guidance',
+            steps: ['回答模式：Skill 包内指引（未检索知识库）'],
+          },
+        });
+
+        const messages: Array<{
+          role: 'system' | 'user' | 'assistant';
+          content: string;
+        }> = [{ role: 'system', content: buildGuidanceOnlySystemPrompt(config) }];
+
+        const historyLimit = Math.max(0, config.history_turns ?? HISTORY_TURNS_DEFAULT);
+        for (const item of history.slice(-historyLimit)) {
+          const role = item.role === 'assistant' ? 'assistant' : 'user';
+          const content = String(item.content || '').trim();
+          if (!content) continue;
+          const clipped =
+            role === 'assistant' && content.length > 1800
+              ? `${content.slice(0, 900)}\n…\n${content.slice(-700)}`
+              : content.slice(0, 3000);
+          messages.push({ role, content: clipped });
+        }
+        messages.push({ role: 'user', content: message });
+
+        const upstream = await streamChatCompletion({
+          baseUrl: config.base_url,
+          apiKey: config.api_key,
+          model: config.chat_model,
+          messages,
+          temperature: 0.35,
+        });
+        await pipeOpenAiSseToEnqueue(upstream, enqueue);
+        close();
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : 'Skill 指引对话失败';
+        enqueue({ content: `\n\n[错误] ${msg}` });
+        close();
+      }
+    },
+  });
+}
+
+/**
+ * OxAgent 问答：
+ * - 事实题：模型短引导 + 锁定正文
+ * - 方案/对接题：模型写叙事 + 锁定接口附录
+ * - 其它：对话模型（带检索资料）
+ */
+export async function streamRagAnswer(params: {
+  message: string;
+  history?: HistoryItem[];
+  config: RagProviderConfig;
+}): Promise<ReadableStream> {
+  const { message, history = [], config } = params;
+  const encoder = new TextEncoder();
+
+  return new ReadableStream({
+    async start(controller) {
+      let closed = false;
+      const enqueue = (obj: unknown) => {
+        if (closed) return;
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
+      };
+      const close = () => {
+        if (closed) return;
+        closed = true;
+        try {
+          controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+        } catch {
+          /* ignore */
+        }
+        controller.close();
+      };
+
+      try {
+        const retrieval = await runRagRetrieval({
+          message,
+          history,
+          config,
+          onProgress: (event) => {
+            if (event.status) enqueue({ status: event.status });
+            if (event.meta) enqueue({ meta: event.meta });
+          },
+        });
+
+        if (retrieval.empty) {
+          enqueue({
+            content:
+              retrieval.emptyMessage ||
+              '知识库为空或条目均未启用。请管理员在「系统设置 → AI Agent → 知识与检索」中新增条目后再试。',
+          });
+          close();
+          return;
+        }
+
+        const {
+          turnHistory,
+          answerQuery,
+          retrievalQuery,
+          queryRewritten,
+          followupResolved,
+          preferred,
+          hits,
+          reranked,
+          steps: retrievalSteps,
+        } = retrieval;
+        const steps = [...retrievalSteps];
+        const preferredForAnswer = preferred || undefined;
+
+        const emitAnswerMode = (mode: string, label: string) => {
+          // runRagRetrieval 已写入预判模式；生成路径再发一次保证与实际分支一致
+          const last = steps[steps.length - 1] || '';
+          if (!last.startsWith('回答模式：')) {
+            steps.push(`回答模式：${label}`);
+          } else {
+            steps[steps.length - 1] = `回答模式：${label}`;
+          }
+          enqueue({
+            meta: {
+              answerMode: mode,
+              steps: [...steps],
+              retrievalQuery,
+              queryRewritten,
+              reranked,
+              followupResolved,
+              citations: hits.map((h) => ({
+                apiId: h.source_id,
+                title: h.title,
+                score: Number(h.score.toFixed(4)),
+                documentId: h.documentId,
+                sourceType: h.sourceType,
+              })),
+            },
+          });
+        };
+
+        enqueue({ status: { phase: 'answering' } });
+
+        const composed = tryComposeStructuredAnswer(
+          answerQuery,
+          hits,
+          preferredForAnswer
+        );
+
+        // API 事实题：参数/路径等仍锁定原文，仅短引导润色
+        if (composed) {
+          const topic =
+            preferredForAnswer?.title ||
+            preferredForAnswer?.apiId ||
+            hits[0]?.title ||
+            '接口资料';
+          emitAnswerMode('locked_polish', '事实锁定');
+          await streamPolishedLockedAnswer({
+            question: message,
+            lockedBody: composed,
+            topicLabel: topic,
+            config,
+            enqueue,
+          });
+          close();
+          return;
+        }
+
+        // SDK / 手册：仅当问题本身像手册/SDK 问法时才提炼，避免业务题误绑 PHP SDK
+        const wantsGuideSummarize =
+          isGuideDocQuery(message) || isGuideDocQuery(answerQuery);
+        if (
+          config.enable_guide_summarize !== false &&
+          wantsGuideSummarize &&
+          pickGuideHitsForSummarize(hits, 1).length > 0
+        ) {
+          emitAnswerMode('guide_summarize', '手册提炼');
+          await streamGuideSummarizedAnswer({
+            question: message,
+            hits,
+            history: turnHistory,
+            config,
+            enqueue,
+          });
+          close();
+          return;
+        }
+
+        // 方案/对接/业务怎么做：叙事走模型，接口细节锁定附录
+        if (
+          config.enable_scenario_locked !== false &&
+          (isScenarioOrIntegrationQuery(message) ||
+            isScenarioOrIntegrationQuery(answerQuery))
+        ) {
+          const appendix = buildScenarioLockedAppendix(hits, preferredForAnswer);
+          if (appendix) {
+            emitAnswerMode('scenario_locked', '方案附录');
+            await streamScenarioWithLockedAppendix({
+              question: message,
+              lockedAppendix: appendix,
+              history: turnHistory,
+              config,
+              enqueue,
+            });
+            close();
+            return;
+          }
+        }
+
+        // 其余问题尽可能走模型
+        emitAnswerMode('llm', '模型综合');
+        const focusHint = preferredForAnswer
+          ? [
+              preferredForAnswer.title,
+              preferredForAnswer.apiId ? `\`${preferredForAnswer.apiId}\`` : '',
+            ]
+              .filter(Boolean)
+              .join(' ')
+          : '';
+
+        const messages: Array<{
+          role: 'system' | 'user' | 'assistant';
+          content: string;
+        }> = [
+          {
+            role: 'system',
+            content: buildSystemPrompt(
+              hits,
+              answerQuery,
+              focusHint || undefined,
+              config
+            ),
+          },
+        ];
+
+        const historyLimit = Math.max(0, config.history_turns ?? HISTORY_TURNS_DEFAULT);
+        for (const item of turnHistory.slice(-historyLimit)) {
+          const role = item.role === 'assistant' ? 'assistant' : 'user';
+          const content = String(item.content || '').trim();
+          if (!content) continue;
+          const clipped =
+            role === 'assistant' && content.length > 1800
+              ? `${content.slice(0, 900)}\n…\n${content.slice(-700)}`
+              : content.slice(0, 3000);
+          messages.push({ role, content: clipped });
+        }
+        messages.push({ role: 'user', content: message });
+
+        const upstream = await streamChatCompletion({
+          baseUrl: config.base_url,
+          apiKey: config.api_key,
+          model: config.chat_model,
+          messages,
+          temperature: 0.3,
+        });
+        await pipeOpenAiSseToEnqueue(upstream, enqueue);
+
+        close();
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : 'OxAgent 问答失败';
+        enqueue({ content: `\n\n[错误] ${msg}` });
+        close();
+      }
+    },
+  });
+}

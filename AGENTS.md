@@ -1,9 +1,18 @@
-<!-- BEGIN:nextjs-agent-rules -->
+# 拉宝 · AI 开放平台（AGENTS）
 
-# This is NOT the Next.js you know
+## 定位
 
-This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+与 `LKL-developer`（开发者平台，本地 5001）同级的独立产品仓。本仓负责 Agent / Skill / RAG / MCP / 会话 / 凭证 / 运营。
 
-This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+## 本地
 
-<!-- END:nextjs-agent-rules -->
+```bash
+pnpm install
+pnpm dev   # http://localhost:5002 → /ai/labao
+```
+
+环境变量见 `.env.example`。过渡期可与开发者共用 MySQL；Skill 真实调拉卡拉走契约 C（`DEVELOPER_GATEWAY_*`）。
+
+## 边界
+
+详见 `docs/ai-platform-split.md`、`docs/two-platform-architecture.md`。
