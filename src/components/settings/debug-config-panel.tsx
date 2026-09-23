@@ -25,6 +25,7 @@ import {
 } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
 import { Check, Code, Database, Pencil, Plus, Star, Trash2 } from 'lucide-react';
+import { apiPath } from '@/lib/app-base-path';
 
 export type DebugConfig = {
   id: number;
@@ -158,7 +159,7 @@ export function DebugConfigPanel() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const response = await fetch('/api/debug-config');
+      const response = await fetch(apiPath('/api/debug-config'));
       const data = await response.json();
       if (data.success) {
         setConfigs(
@@ -220,7 +221,7 @@ export function DebugConfigPanel() {
       const body =
         formMode === 'edit' && editingId != null ? { ...form, id: editingId } : form;
 
-      const response = await fetch(url, {
+      const response = await fetch(apiPath(url), {
         method,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -246,7 +247,7 @@ export function DebugConfigPanel() {
     if (!confirm('确定要删除此配置吗？')) return;
     setMessage(null);
     try {
-      const response = await fetch(`/api/debug-config?id=${id}`, { method: 'DELETE' });
+      const response = await fetch(apiPath(`/api/debug-config?id=${id}`), { method: 'DELETE' });
       const data = await response.json();
       if (data.success) {
         setMessage({ type: 'success', text: '已删除' });
@@ -263,7 +264,7 @@ export function DebugConfigPanel() {
   const toggleEnabled = async (id: number, enabled: boolean) => {
     setMessage(null);
     try {
-      const response = await fetch('/api/debug-config', {
+      const response = await fetch(apiPath('/api/debug-config'), {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id, is_enabled: enabled }),
@@ -283,7 +284,7 @@ export function DebugConfigPanel() {
   const setAsDefault = async (id: number) => {
     setMessage(null);
     try {
-      const response = await fetch('/api/debug-config', {
+      const response = await fetch(apiPath('/api/debug-config'), {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id }),

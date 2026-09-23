@@ -7,6 +7,7 @@ import {
   debugConfigNeedsSync,
   type PublicDebugConfig,
 } from '@/lib/debug-config-client';
+import { apiPath } from '@/lib/app-base-path';
 
 // 环境配置接口
 export interface EnvironmentConfig {
@@ -106,7 +107,7 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch('/api/appid-config', { credentials: 'include' });
+        const res = await fetch(apiPath('/api/appid-config'), { credentials: 'include' });
         const data = await res.json().catch(() => ({}));
         if (cancelled || !res.ok || !data?.success) return;
 

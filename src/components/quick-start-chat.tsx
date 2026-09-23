@@ -131,6 +131,7 @@ import {
   type HomeUtilityEntry,
   type HomeUtilityIcon,
 } from '@/lib/home-welcome-entries';
+import { apiPath } from '@/lib/app-base-path';
 
 /** 工作区偏窄时自动收起左侧会话列表（像素，基于聊天根容器宽） */
 const WORKSPACE_SAFE_WITH_PREVIEW = 1100;
@@ -625,7 +626,7 @@ export function QuickStartChat({
 
   useEffect(() => {
     let cancelled = false;
-    fetch('/api/skills')
+    fetch(apiPath('/api/skills'))
       .then((r) => r.json())
       .then((json) => {
         if (cancelled) return;
@@ -1190,7 +1191,7 @@ export function QuickStartChat({
           ? sessionMeta.externalSessionId
           : null;
 
-      const response = await fetch('/api/smart-chat', {
+      const response = await fetch(apiPath('/api/smart-chat'), {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
@@ -1473,7 +1474,7 @@ export function QuickStartChat({
         persistedIds?.assistantMessageId
       ) {
         const trace = ragTraceByMsgRef.current[messageId] || null;
-        fetch('/api/ox-agent/quality', {
+        fetch(apiPath('/api/ox-agent/quality'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',

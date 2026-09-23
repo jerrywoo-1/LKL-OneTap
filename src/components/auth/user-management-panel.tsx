@@ -58,6 +58,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { formatUserIdForDisplay } from '@/lib/user-id';
+import { apiPath } from '@/lib/app-base-path';
 
 type UserMgmtTab = 'visitors' | 'members' | 'all';
 
@@ -161,7 +162,7 @@ export function UserManagementPanel({ active, embedded = false }: UserManagement
 
   const loadStats = useCallback(async () => {
     try {
-      const res = await fetch('/api/users?action=stats', { credentials: 'include' });
+      const res = await fetch(apiPath('/api/users?action=stats'), { credentials: 'include' });
       const data = await res.json();
       if (data.success) {
         setStats(data.data);
@@ -186,7 +187,7 @@ export function UserManagementPanel({ active, embedded = false }: UserManagement
       if (q) {
         params.set('q', q);
       }
-      const res = await fetch(`/api/users?${params}`, { credentials: 'include' });
+      const res = await fetch(apiPath(`/api/users?${params}`), { credentials: 'include' });
       const json = await res.json();
       if (json.success && json.data?.list) {
         return json.data as UsersPageData;
@@ -330,7 +331,7 @@ export function UserManagementPanel({ active, embedded = false }: UserManagement
 
       if (editingUser) {
         const isVisitor = editingUser.role === 'visitor';
-        const res = await fetch(`/api/users/${editingUser.id}`, {
+        const res = await fetch(apiPath(`/api/users/${editingUser.id}`), {
           ...fetchOpts,
           method: 'PUT',
           body: JSON.stringify(
@@ -352,7 +353,7 @@ export function UserManagementPanel({ active, embedded = false }: UserManagement
           setSaveError(data.message || '保存失败');
         }
       } else {
-        const res = await fetch('/api/users', {
+        const res = await fetch(apiPath('/api/users'), {
           ...fetchOpts,
           method: 'POST',
           body: JSON.stringify({
@@ -383,7 +384,7 @@ export function UserManagementPanel({ active, embedded = false }: UserManagement
 
     setSaving(true);
     try {
-      const res = await fetch(`/api/users/${deletingUser.id}`, {
+      const res = await fetch(apiPath(`/api/users/${deletingUser.id}`), {
         method: 'DELETE',
         credentials: 'include',
       });

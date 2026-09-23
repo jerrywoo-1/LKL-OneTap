@@ -17,6 +17,7 @@ import {
   Activity,
   ClipboardCheck,
 } from 'lucide-react';
+import { apiPath } from '@/lib/app-base-path';
 
 type Props = {
   onGoHealth?: () => void;
@@ -34,7 +35,7 @@ export function AgentPipelineDocPanel({ onGoHealth, onGoQuality }: Props) {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/ox-agent/pipeline-doc', { credentials: 'include' });
+      const res = await fetch(apiPath('/api/ox-agent/pipeline-doc'), { credentials: 'include' });
       const data = await res.json();
       if (!data.success) {
         setError(data.message || '加载失败');

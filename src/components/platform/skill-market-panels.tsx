@@ -39,6 +39,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { SkillLogo } from '@/components/chat/skill-logo';
+import { apiPath } from '@/lib/app-base-path';
 
 type CatalogTool = {
   id: string;
@@ -133,9 +134,9 @@ export function SkillMarketPanels({ onGotoApps, onGotoPlayground }: Props) {
     setLoading(true);
     try {
       const [cRes, aRes, eRes] = await Promise.all([
-        fetch('/api/skills?catalog=1', { credentials: 'include' }),
-        fetch('/api/skill-apps', { credentials: 'include' }),
-        fetch('/api/skill-entitlements', { credentials: 'include' }),
+        fetch(apiPath('/api/skills?catalog=1'), { credentials: 'include' }),
+        fetch(apiPath('/api/skill-apps'), { credentials: 'include' }),
+        fetch(apiPath('/api/skill-entitlements'), { credentials: 'include' }),
       ]);
       const cData = await cRes.json();
       const aData = await aRes.json();
@@ -169,7 +170,7 @@ export function SkillMarketPanels({ onGotoApps, onGotoPlayground }: Props) {
     if (!enableAppId || !enableSkillId) return;
     setBusy(true);
     try {
-      const res = await fetch('/api/skill-entitlements', {
+      const res = await fetch(apiPath('/api/skill-entitlements'), {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },

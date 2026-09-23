@@ -62,6 +62,7 @@ import {
 } from '@/lib/skills/skill-definition';
 import type { SkillPackageFileNode } from '@/lib/skills/skill-package-storage';
 import { cn } from '@/lib/utils';
+import { apiPath } from '@/lib/app-base-path';
 
 const PARAM_TYPES = [
   { value: 'fixed', label: '固定值' },
@@ -199,8 +200,8 @@ export function SkillDetailPanel({ skillId, onBack }: Props) {
     setLoading(true);
     try {
       const [skillRes, pkgRes] = await Promise.all([
-        fetch('/api/skills?manage=1', { credentials: 'include' }),
-        fetch(`/api/skills/${encodeURIComponent(skillId)}/package`, {
+        fetch(apiPath('/api/skills?manage=1'), { credentials: 'include' }),
+        fetch(apiPath(`/api/skills/${encodeURIComponent(skillId)}/package`), {
           credentials: 'include',
         }),
       ]);
@@ -241,7 +242,7 @@ export function SkillDetailPanel({ skillId, onBack }: Props) {
       const form = new FormData();
       form.set('skillId', def.id);
       form.set('file', file);
-      const res = await fetch('/api/skills/logo', {
+      const res = await fetch(apiPath('/api/skills/logo'), {
         method: 'POST',
         credentials: 'include',
         body: form,
@@ -264,7 +265,7 @@ export function SkillDetailPanel({ skillId, onBack }: Props) {
     if (!def) return;
     setSaving(true);
     try {
-      const res = await fetch('/api/skills', {
+      const res = await fetch(apiPath('/api/skills'), {
         method: 'PATCH',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },

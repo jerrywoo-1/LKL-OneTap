@@ -44,6 +44,7 @@ import {
   type CredentialProfilePublic,
   type CredentialSectionKey,
 } from '@/lib/credentials/types';
+import { apiPath } from '@/lib/app-base-path';
 
 type FormMode = 'create' | 'edit';
 
@@ -219,13 +220,13 @@ export function CredentialsWorkspace({ section }: CredentialsWorkspaceProps) {
     setLoading(true);
     try {
       const [mRes, oRes, dRes, pRes, msRes, osRes, dsRes] = await Promise.all([
-        fetch('/api/credentials/assets?category=merchant', { credentials: 'include' }),
-        fetch('/api/credentials/assets?category=org', { credentials: 'include' }),
-        fetch('/api/credentials/assets?category=developer', { credentials: 'include' }),
-        fetch('/api/credentials/profiles', { credentials: 'include' }),
-        fetch('/api/credentials/field-schema?category=merchant', { credentials: 'include' }),
-        fetch('/api/credentials/field-schema?category=org', { credentials: 'include' }),
-        fetch('/api/credentials/field-schema?category=developer', { credentials: 'include' }),
+        fetch(apiPath('/api/credentials/assets?category=merchant'), { credentials: 'include' }),
+        fetch(apiPath('/api/credentials/assets?category=org'), { credentials: 'include' }),
+        fetch(apiPath('/api/credentials/assets?category=developer'), { credentials: 'include' }),
+        fetch(apiPath('/api/credentials/profiles'), { credentials: 'include' }),
+        fetch(apiPath('/api/credentials/field-schema?category=merchant'), { credentials: 'include' }),
+        fetch(apiPath('/api/credentials/field-schema?category=org'), { credentials: 'include' }),
+        fetch(apiPath('/api/credentials/field-schema?category=developer'), { credentials: 'include' }),
       ]);
       const [mData, oData, dData, pData, msData, osData, dsData] = await Promise.all([
         mRes.json(),
@@ -311,7 +312,7 @@ export function CredentialsWorkspace({ section }: CredentialsWorkspaceProps) {
         is_enabled: assetForm.is_enabled,
         merge_fields: assetMode === 'edit',
       };
-      const res = await fetch('/api/credentials/assets', {
+      const res = await fetch(apiPath('/api/credentials/assets'), {
         method: assetMode === 'create' ? 'POST' : 'PUT',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
@@ -337,7 +338,7 @@ export function CredentialsWorkspace({ section }: CredentialsWorkspaceProps) {
   const deleteAsset = async (id: number) => {
     if (!confirm('确认删除该凭证？已被组合引用的条目可能无法使用。')) return;
     try {
-      const res = await fetch(`/api/credentials/assets/${id}`, {
+      const res = await fetch(apiPath(`/api/credentials/assets/${id}`), {
         method: 'DELETE',
         credentials: 'include',
       });
@@ -398,7 +399,7 @@ export function CredentialsWorkspace({ section }: CredentialsWorkspaceProps) {
         is_default: profileForm.is_default,
         is_enabled: profileForm.is_enabled,
       };
-      const res = await fetch('/api/credentials/profiles', {
+      const res = await fetch(apiPath('/api/credentials/profiles'), {
         method: profileMode === 'create' ? 'POST' : 'PUT',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
@@ -423,7 +424,7 @@ export function CredentialsWorkspace({ section }: CredentialsWorkspaceProps) {
 
   const setDefaultProfile = async (id: number) => {
     try {
-      const res = await fetch('/api/credentials/profiles', {
+      const res = await fetch(apiPath('/api/credentials/profiles'), {
         method: 'PATCH',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
@@ -444,7 +445,7 @@ export function CredentialsWorkspace({ section }: CredentialsWorkspaceProps) {
   const deleteProfile = async (id: number) => {
     if (!confirm('确认删除该凭证组合？')) return;
     try {
-      const res = await fetch(`/api/credentials/profiles?id=${id}`, {
+      const res = await fetch(apiPath(`/api/credentials/profiles?id=${id}`), {
         method: 'DELETE',
         credentials: 'include',
       });

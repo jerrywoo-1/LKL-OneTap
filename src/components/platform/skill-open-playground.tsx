@@ -36,6 +36,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
+import { apiPath } from '@/lib/app-base-path';
 
 type CatalogTool = {
   id: string;
@@ -193,7 +194,7 @@ export function SkillOpenPlayground({ onGotoApps, onGotoMcp }: Props) {
   const loadApps = useCallback(async () => {
     setAppsLoading(true);
     try {
-      const res = await fetch('/api/skill-apps', { credentials: 'include' });
+      const res = await fetch(apiPath('/api/skill-apps'), { credentials: 'include' });
       const data = await res.json();
       if (!data.success) {
         toast.error(data.message || '加载应用失败');
@@ -219,7 +220,7 @@ export function SkillOpenPlayground({ onGotoApps, onGotoMcp }: Props) {
   const loadCatalog = useCallback(async () => {
     setCatalogLoading(true);
     try {
-      const res = await fetch('/api/skills?catalog=1', { credentials: 'include' });
+      const res = await fetch(apiPath('/api/skills?catalog=1'), { credentials: 'include' });
       const data = await res.json();
       if (!data.success) {
         setCatalog([]);
@@ -306,7 +307,7 @@ export function SkillOpenPlayground({ onGotoApps, onGotoMcp }: Props) {
     setLastSentMessage(msg);
     setLastSummary(null);
     try {
-      const res = await fetch(`/api/skill-apps/${appId}/chat`, {
+      const res = await fetch(apiPath(`/api/skill-apps/${appId}/chat`), {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },

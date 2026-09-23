@@ -64,6 +64,7 @@ import {
   serializeModelProviderIds,
 } from '@/lib/ai-model-provider-ids';
 import { isMaskedSecretPlaceholder } from '@/lib/secret-mask';
+import { apiPath } from '@/lib/app-base-path';
 
 export type AIChannelConfig = {
   id: number;
@@ -192,7 +193,7 @@ export function AiAgentConfigPanel({
 
   const loadModels = useCallback(async () => {
     try {
-      const res = await fetch('/api/ai-models');
+      const res = await fetch(apiPath('/api/ai-models'));
       const data = await res.json();
       if (data.success && Array.isArray(data.data)) {
         setModelOptions(
@@ -221,7 +222,7 @@ export function AiAgentConfigPanel({
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/ai-channel?channel_type=${channelType}`);
+      const res = await fetch(apiPath(`/api/ai-channel?channel_type=${channelType}`));
       const data = await res.json();
       if (data.success) {
         setChannels((data.data || []) as AIChannelConfig[]);
@@ -324,7 +325,7 @@ export function AiAgentConfigPanel({
     const body = new FormData();
     body.append('file', file);
     body.append('channel_code', channelCode);
-    const res = await fetch('/api/ai-channel/avatar', {
+    const res = await fetch(apiPath('/api/ai-channel/avatar'), {
       method: 'POST',
       body,
       credentials: 'include',
@@ -362,7 +363,7 @@ export function AiAgentConfigPanel({
       setAvatarUploading(true);
       setFormError(null);
       try {
-        const res = await fetch('/api/ai-channel', {
+        const res = await fetch(apiPath('/api/ai-channel'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -450,7 +451,7 @@ export function AiAgentConfigPanel({
     setFormError(null);
     try {
       if (formMode === 'create') {
-        const res = await fetch('/api/ai-channel', {
+        const res = await fetch(apiPath('/api/ai-channel'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -486,7 +487,7 @@ export function AiAgentConfigPanel({
         }
         setMessage({ type: 'success', text: 'Agent 已创建' });
       } else if (editingCode) {
-        await fetch('/api/ai-channel', {
+        await fetch(apiPath('/api/ai-channel'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -498,7 +499,7 @@ export function AiAgentConfigPanel({
             tag_color: formTagColor,
           }),
         });
-        const res = await fetch('/api/ai-channel', {
+        const res = await fetch(apiPath('/api/ai-channel'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -526,7 +527,7 @@ export function AiAgentConfigPanel({
     if (!confirm('确定删除该 Agent？')) return;
     setMessage(null);
     try {
-      const res = await fetch('/api/ai-channel', {
+      const res = await fetch(apiPath('/api/ai-channel'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ op: 'delete', channel_code: channelCode }),
@@ -546,7 +547,7 @@ export function AiAgentConfigPanel({
 
   const toggleEnabled = async (channelCode: string, enabled: boolean) => {
     setMessage(null);
-    await fetch('/api/ai-channel', {
+    await fetch(apiPath('/api/ai-channel'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ channel_code: channelCode, is_enabled: enabled }),
@@ -557,7 +558,7 @@ export function AiAgentConfigPanel({
 
   const setDefault = async (channelCode: string) => {
     setMessage(null);
-    await fetch('/api/ai-channel', {
+    await fetch(apiPath('/api/ai-channel'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ channel_code: channelCode, is_default: true, is_enabled: true }),
@@ -576,7 +577,7 @@ export function AiAgentConfigPanel({
     setTesting(channel.channel_code);
     setMessage(null);
     try {
-      const res = await fetch('/api/ai-channel', {
+      const res = await fetch(apiPath('/api/ai-channel'), {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -600,7 +601,7 @@ export function AiAgentConfigPanel({
     if (!confirm('将记录审计日志。确定查看该密钥明文？')) return;
     setMessage(null);
     try {
-      const res = await fetch('/api/ai-channel/reveal-secret', {
+      const res = await fetch(apiPath('/api/ai-channel/reveal-secret'), {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },

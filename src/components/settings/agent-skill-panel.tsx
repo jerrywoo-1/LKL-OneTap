@@ -70,6 +70,7 @@ import { toast } from 'sonner';
 import { SkillLogo } from '@/components/chat/skill-logo';
 import { SkillPackageBrowser } from '@/components/settings/skill-package-browser';
 import type { SkillPackageFileNode } from '@/lib/skills/skill-package-storage';
+import { apiPath, withAppBasePath } from '@/lib/app-base-path';
 
 type SkillAdminRow = {
   id: string;
@@ -173,7 +174,7 @@ export function AgentSkillPanel({ onOpenSkillDetail }: AgentSkillPanelProps = {}
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/skills?manage=1', { credentials: 'include' });
+      const res = await fetch(apiPath('/api/skills?manage=1'), { credentials: 'include' });
       const data = await res.json();
       if (!data.success) {
         setError(data.message || '加载失败');
@@ -202,7 +203,7 @@ export function AgentSkillPanel({ onOpenSkillDetail }: AgentSkillPanelProps = {}
         if (invSkillFilter && invSkillFilter !== 'all') {
           params.set('skillId', invSkillFilter);
         }
-        const res = await fetch(`/api/skills?${params}`, { credentials: 'include' });
+        const res = await fetch(apiPath(`/api/skills?${params}`), { credentials: 'include' });
         const data = await res.json();
         if (!data.success) {
           toast.error(data.message || '加载调用记录失败');
@@ -239,7 +240,7 @@ export function AgentSkillPanel({ onOpenSkillDetail }: AgentSkillPanelProps = {}
   const loadApis = useCallback(async () => {
     setApiLoading(true);
     try {
-      const res = await fetch('/api/api-config', { credentials: 'include' });
+      const res = await fetch(apiPath('/api/api-config'), { credentials: 'include' });
       const data = await res.json();
       const docs = (data?.data?.documents || []) as Array<{
         apiId?: string;
@@ -275,7 +276,7 @@ export function AgentSkillPanel({ onOpenSkillDetail }: AgentSkillPanelProps = {}
   ) => {
     setSavingId(skillId);
     try {
-      const res = await fetch('/api/skills', {
+      const res = await fetch(apiPath('/api/skills'), {
         method: 'PATCH',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
@@ -311,7 +312,7 @@ export function AgentSkillPanel({ onOpenSkillDetail }: AgentSkillPanelProps = {}
     }
     setCreating(true);
     try {
-      const res = await fetch('/api/skills', {
+      const res = await fetch(apiPath('/api/skills'), {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
@@ -344,7 +345,9 @@ export function AgentSkillPanel({ onOpenSkillDetail }: AgentSkillPanelProps = {}
       onOpenSkillDetail(row.id);
       return;
     }
-    window.location.assign(`/ai/admin/skill/${encodeURIComponent(row.id)}`);
+    window.location.assign(
+      withAppBasePath(`/ai/admin/skill/${encodeURIComponent(row.id)}`)
+    );
   };
 
   const requestDeleteSkill = (skill: SkillAdminRow) => {
@@ -355,7 +358,7 @@ export function AgentSkillPanel({ onOpenSkillDetail }: AgentSkillPanelProps = {}
     if (!deleteTarget) return;
     setDeleting(true);
     try {
-      const res = await fetch('/api/skills', {
+      const res = await fetch(apiPath('/api/skills'), {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
@@ -390,7 +393,7 @@ export function AgentSkillPanel({ onOpenSkillDetail }: AgentSkillPanelProps = {}
       const form = new FormData();
       form.set('file', file);
       form.set('dryRun', '1');
-      const res = await fetch('/api/skills/import', {
+      const res = await fetch(apiPath('/api/skills/import'), {
         method: 'POST',
         credentials: 'include',
         body: form,
@@ -417,7 +420,7 @@ export function AgentSkillPanel({ onOpenSkillDetail }: AgentSkillPanelProps = {}
     try {
       const form = new FormData();
       form.set('file', importFile);
-      const res = await fetch('/api/skills/import', {
+      const res = await fetch(apiPath('/api/skills/import'), {
         method: 'POST',
         credentials: 'include',
         body: form,
@@ -461,7 +464,7 @@ export function AgentSkillPanel({ onOpenSkillDetail }: AgentSkillPanelProps = {}
         setTryRunning(false);
         return;
       }
-      const res = await fetch('/api/skills', {
+      const res = await fetch(apiPath('/api/skills'), {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },

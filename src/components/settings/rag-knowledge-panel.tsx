@@ -55,6 +55,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { parseUrlImportTable, type UrlImportRow } from '@/lib/rag/parse-url-import-table';
+import { apiPath } from '@/lib/app-base-path';
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50, 100] as const;
 
@@ -160,7 +161,7 @@ export function RagKnowledgePanel() {
 
   const loadSettings = useCallback(async () => {
     try {
-      const res = await fetch('/api/rag/settings');
+      const res = await fetch(apiPath('/api/rag/settings'));
       const data = await res.json();
       if (data.success && data.data) {
         setEmbKey(String(data.data.embedding_api_key || ''));
@@ -199,7 +200,7 @@ export function RagKnowledgePanel() {
         offset: String((page - 1) * pageSize),
       });
       if (q.trim()) params.set('q', q.trim());
-      const res = await fetch(`/api/rag/documents?${params}`);
+      const res = await fetch(apiPath(`/api/rag/documents?${params}`));
       const data = await res.json();
       if (data.success) {
         setItems(data.data.items || []);
@@ -236,7 +237,7 @@ export function RagKnowledgePanel() {
       const historyTurnsNum = Number(historyTurns);
       const dimTrim = embDimensions.trim();
       const dimNum = dimTrim === '' ? null : Number(dimTrim);
-      const res = await fetch('/api/rag/settings', {
+      const res = await fetch(apiPath('/api/rag/settings'), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -298,7 +299,7 @@ export function RagKnowledgePanel() {
     setMessage(null);
     try {
       if (editing) {
-        const res = await fetch(`/api/rag/documents/${editing.id}`, {
+        const res = await fetch(apiPath(`/api/rag/documents/${editing.id}`), {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -315,7 +316,7 @@ export function RagKnowledgePanel() {
         }
         setMessage({ type: 'success', text: '已更新' });
       } else {
-        const res = await fetch('/api/rag/documents', {
+        const res = await fetch(apiPath('/api/rag/documents'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -354,7 +355,7 @@ export function RagKnowledgePanel() {
     setDeleting(true);
     setMessage(null);
     try {
-      const res = await fetch(`/api/rag/documents/${deleteTarget.id}`, { method: 'DELETE' });
+      const res = await fetch(apiPath(`/api/rag/documents/${deleteTarget.id}`), { method: 'DELETE' });
       const data = await res.json();
       if (data.success) {
         setMessage({ type: 'success', text: '已删除' });
@@ -445,7 +446,7 @@ export function RagKnowledgePanel() {
       setBatchBanner(`正在导入 ${i + 1}/${working.length}：${working[i].title || working[i].url}`);
 
       try {
-        const res = await fetch('/api/rag/documents', {
+        const res = await fetch(apiPath('/api/rag/documents'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -510,7 +511,7 @@ export function RagKnowledgePanel() {
     setUrlFetching(true);
     setMessage(null);
     try {
-      const res = await fetch('/api/rag/fetch-url', {
+      const res = await fetch(apiPath('/api/rag/fetch-url'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: urlInput.trim() }),
@@ -543,7 +544,7 @@ export function RagKnowledgePanel() {
     setUrlImporting(true);
     setMessage(null);
     try {
-      const res = await fetch('/api/rag/documents', {
+      const res = await fetch(apiPath('/api/rag/documents'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -603,7 +604,7 @@ export function RagKnowledgePanel() {
     setImportOpen(true);
     setMessage(null);
     try {
-      const res = await fetch('/api/rag/documents?api_candidates=1');
+      const res = await fetch(apiPath('/api/rag/documents?api_candidates=1'));
       const data = await res.json();
       if (data.success) {
         const list = (data.data || []) as ApiCandidate[];
@@ -639,7 +640,7 @@ export function RagKnowledgePanel() {
     setImporting(true);
     setMessage(null);
     try {
-      const res = await fetch('/api/rag/documents', {
+      const res = await fetch(apiPath('/api/rag/documents'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -667,7 +668,7 @@ export function RagKnowledgePanel() {
     setReembedding(true);
     setMessage(null);
     try {
-      const res = await fetch('/api/rag/documents', {
+      const res = await fetch(apiPath('/api/rag/documents'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ op: 'reembed', force: true }),

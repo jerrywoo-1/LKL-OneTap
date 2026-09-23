@@ -13,6 +13,7 @@ import {
   RefreshCw,
   Search,
 } from 'lucide-react';
+import { apiPath } from '@/lib/app-base-path';
 
 type HealthAlert = {
   level: 'error' | 'warn' | 'info';
@@ -136,7 +137,7 @@ export function AgentRagHealthPanel({
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/rag/health');
+      const res = await fetch(apiPath('/api/rag/health'));
       const data = await res.json();
       if (!data.success) {
         setError(data.message || '加载失败');
@@ -167,7 +168,7 @@ export function AgentRagHealthPanel({
     setDebugError(null);
     setDebugResult(null);
     try {
-      const res = await fetch('/api/rag/retrieve-debug', {
+      const res = await fetch(apiPath('/api/rag/retrieve-debug'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

@@ -23,6 +23,7 @@ import {
 import { Loader2, Plus, Settings2, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { CredentialFieldDefinition } from '@/lib/credentials/field-schema';
+import { apiPath } from '@/lib/app-base-path';
 
 type SchemaRow = CredentialFieldDefinition & { aliasesText: string };
 
@@ -72,7 +73,7 @@ export function CredentialFieldSchemaDialog({
     (async () => {
       setLoading(true);
       try {
-        const res = await fetch(`/api/credentials/field-schema?category=${category}`, {
+        const res = await fetch(apiPath(`/api/credentials/field-schema?category=${category}`), {
           credentials: 'include',
         });
         const data = await res.json();
@@ -112,7 +113,7 @@ export function CredentialFieldSchemaDialog({
     }
     setSaving(true);
     try {
-      const res = await fetch('/api/credentials/field-schema', {
+      const res = await fetch(apiPath('/api/credentials/field-schema'), {
         method: 'PUT',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },

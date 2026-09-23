@@ -49,6 +49,7 @@ import {
 } from '@/lib/platform-ai-nav';
 import { PlatformMcpServersPanel } from '@/components/platform/platform-mcp-servers-panel';
 import { AgentAvatar } from '@/components/chat/agent-avatar';
+import { apiPath } from '@/lib/app-base-path';
 
 type CatalogItem = {
   id: string;
@@ -182,7 +183,7 @@ export function PlatformAgentOpenPanel({
   const loadApps = useCallback(async () => {
     setAppsLoading(true);
     try {
-      const res = await fetch('/api/agent-apps', { credentials: 'include' });
+      const res = await fetch(apiPath('/api/agent-apps'), { credentials: 'include' });
       const data = await res.json();
       if (data.success) {
         const list = (Array.isArray(data.data) ? data.data : []) as AgentAppRow[];
@@ -204,7 +205,7 @@ export function PlatformAgentOpenPanel({
   const loadCatalog = useCallback(async () => {
     setCatalogLoading(true);
     try {
-      const res = await fetch('/api/agent-entitlements', { credentials: 'include' });
+      const res = await fetch(apiPath('/api/agent-entitlements'), { credentials: 'include' });
       const data = await res.json();
       if (data.success && Array.isArray(data.data)) {
         setCatalog(data.data as CatalogItem[]);
@@ -283,7 +284,7 @@ export function PlatformAgentOpenPanel({
         pageSize: '20',
       });
       if (logsAppFilter !== 'all') params.set('appId', logsAppFilter);
-      const res = await fetch(`/api/agent-apps/invocations?${params}`, {
+      const res = await fetch(apiPath(`/api/agent-apps/invocations?${params}`), {
         credentials: 'include',
       });
       const data = await res.json();
@@ -364,7 +365,7 @@ export function PlatformAgentOpenPanel({
     }
     setEntitling(channelCode);
     try {
-      const res = await fetch('/api/agent-entitlements', {
+      const res = await fetch(apiPath('/api/agent-entitlements'), {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
@@ -394,7 +395,7 @@ export function PlatformAgentOpenPanel({
     }
     setCreating(true);
     try {
-      const res = await fetch('/api/agent-apps', {
+      const res = await fetch(apiPath('/api/agent-apps'), {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
@@ -435,7 +436,7 @@ export function PlatformAgentOpenPanel({
     }
     setCreatingKey(true);
     try {
-      const res = await fetch(`/api/agent-apps/${createKeyAppId}/keys`, {
+      const res = await fetch(apiPath(`/api/agent-apps/${createKeyAppId}/keys`), {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
@@ -461,7 +462,7 @@ export function PlatformAgentOpenPanel({
   const revokeKey = async (appId: number, keyId: number) => {
     if (!confirm('确认撤销该 API Key？撤销后不可恢复。')) return;
     try {
-      const res = await fetch(`/api/agent-apps/${appId}/keys?keyId=${keyId}`, {
+      const res = await fetch(apiPath(`/api/agent-apps/${appId}/keys?keyId=${keyId}`), {
         method: 'DELETE',
         credentials: 'include',
       });
@@ -480,7 +481,7 @@ export function PlatformAgentOpenPanel({
   const disableApp = async (appId: number) => {
     if (!confirm('确认停用该应用？停用后 API Key 将无法调用。')) return;
     try {
-      const res = await fetch(`/api/agent-apps/${appId}`, {
+      const res = await fetch(apiPath(`/api/agent-apps/${appId}`), {
         method: 'DELETE',
         credentials: 'include',
       });
@@ -510,7 +511,7 @@ export function PlatformAgentOpenPanel({
     }
     setSavingEdit(true);
     try {
-      const res = await fetch(`/api/agent-apps/${editAppId}`, {
+      const res = await fetch(apiPath(`/api/agent-apps/${editAppId}`), {
         method: 'PATCH',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
@@ -569,7 +570,7 @@ export function PlatformAgentOpenPanel({
     setDocsSending(true);
     setDocsResult('');
     try {
-      const res = await fetch(`/api/agent-apps/${docsAppId}/chat`, {
+      const res = await fetch(apiPath(`/api/agent-apps/${docsAppId}/chat`), {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },

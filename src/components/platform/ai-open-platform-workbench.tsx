@@ -63,6 +63,7 @@ import {
   isCredentialsPath,
   type CredentialSectionKey,
 } from '@/lib/credentials/types';
+import { apiPath, stripAppBasePath, withAppBasePath } from '@/lib/app-base-path';
 
 type PrimaryRail = 'labao' | 'open' | 'credentials' | 'admin';
 
@@ -273,15 +274,17 @@ function railFromPath(path: string, isAdminUser: boolean): PrimaryRail {
 
 function replaceWorkbenchUrl(href: string) {
   if (typeof window === 'undefined') return;
-  if (window.location.pathname !== href) {
-    window.history.replaceState(null, '', href);
+  const full = withAppBasePath(href);
+  if (window.location.pathname !== full) {
+    window.history.replaceState(null, '', full);
   }
 }
 
 function pushWorkbenchUrl(href: string) {
   if (typeof window === 'undefined') return;
-  if (window.location.pathname !== href) {
-    window.history.pushState(null, '', href);
+  const full = withAppBasePath(href);
+  if (window.location.pathname !== full) {
+    window.history.pushState(null, '', full);
   }
 }
 
@@ -341,7 +344,7 @@ export function AiOpenPlatformWorkbench() {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch('/api/ai-platform/runtime');
+        const res = await fetch(apiPath('/api/ai-platform/runtime'));
         const data = await res.json();
         if (!cancelled && data.success && data.data) {
           setRuntime(data.data as AiPlatformRuntimePublic);
@@ -366,7 +369,7 @@ export function AiOpenPlatformWorkbench() {
   useEffect(() => {
     const onPopState = () => {
       applyPathToState(
-        window.location.pathname,
+        stripAppBasePath(window.location.pathname),
         window.location.search.replace(/^\?/, '')
       );
     };
@@ -469,7 +472,7 @@ export function AiOpenPlatformWorkbench() {
       <header className="z-50 flex h-16 shrink-0 items-center gap-4 border-b border-border bg-card px-4 shadow-sm">
         <div className="flex items-center gap-2.5">
           <img
-            src="/lakala-logo.png"
+            src={withAppBasePath('/lakala-logo.png')}
             alt="拉卡拉"
             className="h-6 object-contain"
           />

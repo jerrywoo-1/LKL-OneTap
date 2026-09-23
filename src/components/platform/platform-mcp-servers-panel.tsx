@@ -25,6 +25,7 @@ import {
   mcpServersForKind,
 } from '@/lib/open-api/mcp-servers';
 import { AI_KIND_META, type AiCapabilityKind } from '@/lib/platform-ai-nav';
+import { apiPath } from '@/lib/app-base-path';
 
 type AppKey = {
   id: number;
@@ -99,7 +100,7 @@ export function PlatformMcpServersPanel({
     setAppsLoading(true);
     try {
       const url = kind === 'agent' ? '/api/agent-apps' : '/api/skill-apps';
-      const res = await fetch(url, { credentials: 'include' });
+      const res = await fetch(apiPath(url), { credentials: 'include' });
       const data = await res.json();
       if (!data.success) {
         toast.error(data.message || '加载应用失败');
@@ -133,7 +134,7 @@ export function PlatformMcpServersPanel({
               `/api/agent-entitlements?appId=${encodeURIComponent(selectedAppId)}`,
               { credentials: 'include' }
             ),
-            fetch('/api/agent-entitlements', { credentials: 'include' }),
+            fetch(apiPath('/api/agent-entitlements'), { credentials: 'include' }),
           ]);
           const entsData = await entsRes.json();
           const catalogData = await catalogRes.json();

@@ -39,6 +39,7 @@ import {
   getMeaningfulClientIp,
   formatConsultationContentForDisplay,
 } from '@/lib/activity-log-view';
+import { apiPath } from '@/lib/app-base-path';
 
 type ActivityLog = ActivityLogPresented;
 
@@ -416,7 +417,7 @@ export function UsageRecordsPanel() {
           params.append('keyword', kw);
         }
 
-        const response = await fetch(`/api/activity-logs?${params.toString()}`, {
+        const response = await fetch(apiPath(`/api/activity-logs?${params.toString()}`), {
           credentials: 'include',
         });
         const result: ActivityLogsResponse = await response.json().catch(() => ({
@@ -458,7 +459,7 @@ export function UsageRecordsPanel() {
         params.append('keyword', keyword);
       }
 
-      const response = await fetch(`/api/activity-logs/export?${params.toString()}`, {
+      const response = await fetch(apiPath(`/api/activity-logs/export?${params.toString()}`), {
         credentials: 'include',
       });
       if (!response.ok) throw new Error('导出失败');

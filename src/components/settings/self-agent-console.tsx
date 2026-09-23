@@ -17,6 +17,7 @@ import { AgentSkillPanel } from '@/components/settings/agent-skill-panel';
 import { SkillDetailPanel } from '@/components/settings/skill-detail-panel';
 import { AgentPipelineDocPanel } from '@/components/settings/agent-pipeline-doc-panel';
 import { ExperienceConfigPanel } from '@/components/settings/experience-config-panel';
+import { apiPath, withAppBasePath } from '@/lib/app-base-path';
 
 export type SelfAgentSection =
   | 'agent'
@@ -235,7 +236,7 @@ export function SelfAgentConsole({
 
   const refreshOxPresence = useCallback(async () => {
     try {
-      const res = await fetch('/api/ai-channel?channel_type=home_ai');
+      const res = await fetch(apiPath('/api/ai-channel?channel_type=home_ai'));
       const data = await res.json();
       if (!data.success || !Array.isArray(data.data)) {
         setHasOxAgent(false);
@@ -258,7 +259,7 @@ export function SelfAgentConsole({
 
   const goOps = (section: SelfAgentSection) => {
     if (surface === 'settings') {
-      window.location.assign(buildAiAdminHref(section));
+      window.location.assign(withAppBasePath(buildAiAdminHref(section)));
       return;
     }
     onNavigate(section);

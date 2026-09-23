@@ -48,6 +48,7 @@ import {
   normalizeSettingsSection,
   type SettingsSectionKey,
 } from '@/lib/platform-settings-nav';
+import { apiPath } from '@/lib/app-base-path';
 
 export {
   SETTINGS_SECTION_KEYS,
@@ -125,8 +126,8 @@ export function PlatformSettingsWorkspace({
     (async () => {
       try {
         const [menuRes, aiRes] = await Promise.all([
-          fetch('/api/platform-menu-config'),
-          fetch('/api/ai-channel'),
+          fetch(apiPath('/api/platform-menu-config')),
+          fetch(apiPath('/api/ai-channel')),
         ]);
         const menuData = await menuRes.json();
         const aiData = await aiRes.json();
@@ -154,7 +155,7 @@ export function PlatformSettingsWorkspace({
     setInitializing(true);
     setMessage(null);
     try {
-      const res = await fetch('/api/ai-channel', { method: 'PUT' });
+      const res = await fetch(apiPath('/api/ai-channel'), { method: 'PUT' });
       const data = await res.json();
       if (data.success) {
         setMessage({ type: 'success', text: '配置表初始化成功' });
@@ -216,7 +217,7 @@ export function PlatformSettingsWorkspace({
     setSaving('platform-menu');
     setMessage(null);
     try {
-      const response = await fetch('/api/platform-menu-config', {
+      const response = await fetch(apiPath('/api/platform-menu-config'), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ menus: menuConfig }),

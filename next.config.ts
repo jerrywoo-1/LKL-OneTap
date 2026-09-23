@@ -1,5 +1,13 @@
 import type { NextConfig } from 'next';
 
+/** 与 src/lib/app-base-path.ts 一致。未配置时默认 /ai-open-platform。 */
+const appBasePath =
+  (process.env.NEXT_PUBLIC_BASE_PATH ?? '').trim().replace(/\/$/, '') ||
+  '/ai-open-platform';
+if (!appBasePath.startsWith('/')) {
+  throw new Error('NEXT_PUBLIC_BASE_PATH 必须以 / 开头，例如 /ai-open-platform');
+}
+
 const cspHeader = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
@@ -40,6 +48,7 @@ const reportHtmlCsp = [
 
 const nextConfig: NextConfig = {
   // outputFileTracingRoot: path.resolve(__dirname, '../../'),
+  basePath: appBasePath,
   /* config options here */
   /**
    * MCP SDK 的 ajv 分包在 Webpack 下会误判为「无 exports」。
@@ -62,6 +71,12 @@ const nextConfig: NextConfig = {
         source: '/ai/admin',
         destination: '/ai/admin/skill',
         permanent: false,
+      },
+      {
+        source: '/',
+        destination: appBasePath,
+        permanent: false,
+        basePath: false,
       },
     ];
   },

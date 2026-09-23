@@ -28,6 +28,7 @@ import { ACTIVITY_TYPE_BADGE_BASE_CLASS } from '@/lib/activity-type-styles';
 import { getAgentTagColorClass } from '@/lib/agent-tag-colors';
 import { cn } from '@/lib/utils';
 import { ClipboardCheck, Eye, Loader2, RefreshCw } from 'lucide-react';
+import { apiPath } from '@/lib/app-base-path';
 
 type TurnListItem = {
   id: number;
@@ -86,7 +87,7 @@ export function AgentQualityPanel() {
         offset: String((page - 1) * pageSize),
       });
       if (q.trim()) params.set('q', q.trim());
-      const res = await fetch(`/api/ox-agent/quality?${params}`);
+      const res = await fetch(apiPath(`/api/ox-agent/quality?${params}`));
       const data = await res.json();
       if (!data.success) {
         setError(data.message || '加载失败');
@@ -114,7 +115,7 @@ export function AgentQualityPanel() {
     setDetailLoading(true);
     setDetail(null);
     try {
-      const res = await fetch(`/api/ox-agent/quality/${id}`);
+      const res = await fetch(apiPath(`/api/ox-agent/quality/${id}`));
       const data = await res.json();
       if (!data.success) {
         setError(data.message || '加载详情失败');
@@ -138,7 +139,7 @@ export function AgentQualityPanel() {
     if (!detail) return;
     setSaving(true);
     try {
-      const res = await fetch(`/api/ox-agent/quality/${detail.turn.id}`, {
+      const res = await fetch(apiPath(`/api/ox-agent/quality/${detail.turn.id}`), {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

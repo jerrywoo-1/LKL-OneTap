@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { SkillPackageFileNode } from '@/lib/skills/skill-package-storage';
+import { apiPath } from '@/lib/app-base-path';
 
 export type SkillPackagePreviewData = {
   path: string;
@@ -142,7 +143,7 @@ export function SkillPackageBrowser({
           const form = new FormData();
           form.set('file', uploadFile);
           form.set('path', path);
-          const res = await fetch('/api/skills/import/file', {
+          const res = await fetch(apiPath('/api/skills/import/file'), {
             method: 'POST',
             credentials: 'include',
             body: form,

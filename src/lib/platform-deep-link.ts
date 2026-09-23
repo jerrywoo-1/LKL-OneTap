@@ -11,6 +11,7 @@ import {
   type AiCapabilityKind,
   type AiSectionKey,
 } from '@/lib/platform-ai-nav';
+import { stripAppBasePath } from '@/lib/app-base-path';
 import {
   normalizeSettingsSection,
   type SettingsSectionKey,
@@ -262,7 +263,7 @@ export function hasLegacyPlatformQuery(searchParams: URLSearchParams): boolean {
 export function readClientPlatformLink(): PlatformDeepLinkState {
   if (typeof window === 'undefined') return { menu: 'home' };
   return parsePlatformUrl(
-    window.location.pathname,
+    stripAppBasePath(window.location.pathname),
     new URLSearchParams(window.location.search)
   );
 }

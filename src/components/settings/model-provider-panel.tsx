@@ -36,6 +36,7 @@ import {
 } from 'lucide-react';
 import { isMaskedSecretPlaceholder } from '@/lib/secret-mask';
 import { cn } from '@/lib/utils';
+import { apiPath } from '@/lib/app-base-path';
 
 type ModelVendorId = 'deepseek' | 'qwen' | 'custom';
 
@@ -96,7 +97,7 @@ export function ModelProviderPanel() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/ai-models');
+      const res = await fetch(apiPath('/api/ai-models'));
       const data = await res.json();
       if (!data.success) {
         setMessage({ type: 'error', text: data.message || '加载失败' });
@@ -185,7 +186,7 @@ export function ModelProviderPanel() {
     setSaving(true);
     setMessage(null);
     try {
-      const res = await fetch('/api/ai-models', {
+      const res = await fetch(apiPath('/api/ai-models'), {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
@@ -215,7 +216,7 @@ export function ModelProviderPanel() {
 
   const toggleEnabled = async (row: ModelRow, enabled: boolean) => {
     try {
-      const res = await fetch('/api/ai-models', {
+      const res = await fetch(apiPath('/api/ai-models'), {
         method: 'PATCH',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },

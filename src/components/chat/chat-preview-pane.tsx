@@ -7,6 +7,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { AiMessageMarkdown } from '@/components/chat/ai-message-markdown';
 import type { ChatPreviewItem } from '@/lib/chat-preview-types';
 import { cn } from '@/lib/utils';
+import { apiPath } from '@/lib/app-base-path';
 
 type ChatPreviewPaneProps = {
   item: ChatPreviewItem;
@@ -79,7 +80,7 @@ function LakalaDocPreview({
     let cancelled = false;
     setLoading(true);
     setError(null);
-    fetch(`/api/chat-preview/lakala-doc?contentId=${encodeURIComponent(contentId)}`, {
+    fetch(apiPath(`/api/chat-preview/lakala-doc?contentId=${encodeURIComponent(contentId)}`), {
       credentials: 'include',
     })
       .then(async (res) => {
@@ -218,7 +219,7 @@ function SpreadsheetPreview({ url, title }: { url: string; title: string }) {
       url: url.startsWith('/') ? url : `/${url}`,
       title,
     });
-    fetch(`/api/chat-preview/spreadsheet?${qs.toString()}`, {
+    fetch(apiPath(`/api/chat-preview/spreadsheet?${qs.toString()}`), {
       credentials: 'include',
     })
       .then(async (res) => {

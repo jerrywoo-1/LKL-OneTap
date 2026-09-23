@@ -4,6 +4,7 @@ import {
   chatSessionsApiBase,
   type ChatWorkspace,
 } from '@/lib/chat-workspace';
+import { apiPath } from '@/lib/app-base-path';
 
 const LOCAL_CACHE_KEYS: Record<ChatSessionChannel, string> = {
   'quick-start': 'lkl_quick_start_sessions',
@@ -18,7 +19,7 @@ function localCacheKey(channel: ChatSessionChannel): string {
 }
 
 async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, { credentials: 'include', ...init });
+  const res = await fetch(apiPath(url), { credentials: 'include', ...init });
   const json = await res.json();
   if (!json.success) {
     throw new Error(json.message || '请求失败');
@@ -93,7 +94,7 @@ export async function fetchAiAgentOptions(channelType = 'home_ai'): Promise<{
   options: AiAgentOption[];
   defaultCode: string | null;
 }> {
-  const res = await fetch(`/api/ai-channel/options?channel_type=${channelType}`, {
+  const res = await fetch(apiPath(`/api/ai-channel/options?channel_type=${channelType}`), {
     credentials: 'include',
   });
   const json = await res.json();

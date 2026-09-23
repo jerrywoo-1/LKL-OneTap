@@ -13,6 +13,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useAuth } from '@/contexts/auth-context';
 import { Loader2, Mail, Lock, Info } from 'lucide-react';
+import { apiPath } from '@/lib/app-base-path';
 
 interface LoginDialogProps {
   open: boolean;
@@ -85,7 +86,7 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
     setIsLoading(true);
     setMessage(null);
     try {
-      const res = await fetch('/api/auth/change-password', {
+      const res = await fetch(apiPath('/api/auth/change-password'), {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },

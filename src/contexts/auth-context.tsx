@@ -2,10 +2,11 @@
 
 import { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import type { User, LoginResponse, RegisterRequest, AuthContextType } from '@/types/auth';
+import { apiPath } from '@/lib/app-base-path';
 
 async function syncVisitorProfile(): Promise<User | null> {
   try {
-    const res = await fetch('/api/visitor/sync', { credentials: 'include' });
+    const res = await fetch(apiPath('/api/visitor/sync'), { credentials: 'include' });
     const data = await res.json();
     if (data.success && data.data?.user) {
       return data.data.user as User;
@@ -31,7 +32,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const checkAuth = async () => {
       try {
         // 调用 /api/auth/me 验证 cookie 中的 token
-        const res = await fetch('/api/auth/me', { credentials: 'include' });
+        const res = await fetch(apiPath('/api/auth/me'), { credentials: 'include' });
         const data = await res.json();
         
         if (data.success && data.user) {
@@ -53,7 +54,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // 登录
   const login = useCallback(async (email: string, password: string): Promise<LoginResponse> => {
     try {
-      const res = await fetch('/api/auth/login', {
+      const res = await fetch(apiPath('/api/auth/login'), {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
@@ -98,7 +99,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // 注册
   const register = useCallback(async (data: RegisterRequest): Promise<LoginResponse> => {
     try {
-      const res = await fetch('/api/users', {
+      const res = await fetch(apiPath('/api/users'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
@@ -134,7 +135,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const logout = useCallback(async () => {
     try {
       // 调用登出 API 清除 httpOnly cookie
-      await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' });
+      await fetch(apiPath('/api/auth/logout'), { method: 'POST', credentials: 'include' });
     } catch {
       // 忽略错误
     }
@@ -150,7 +151,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return { success: false, message: '当前非访客身份' };
       }
       try {
-        const res = await fetch('/api/visitor/profile', {
+        const res = await fetch(apiPath('/api/visitor/profile'), {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
@@ -171,7 +172,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const refreshUser = useCallback(async () => {
     try {
-      const res = await fetch('/api/auth/me', { credentials: 'include' });
+      const res = await fetch(apiPath('/api/auth/me'), { credentials: 'include' });
       const data = await res.json();
       if (data.success && data.user) {
         setUser(data.user);

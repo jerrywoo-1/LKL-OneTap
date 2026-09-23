@@ -1,5 +1,7 @@
 /** Skill Logo：空则用首字色块；否则为 /uploads/skills/… 或 http(s) URL */
 
+import { withAppBasePath } from '@/lib/app-base-path';
+
 const UPLOADS_PREFIX = '/uploads/skills/';
 const API_FILE_PREFIX = '/api/skills/logo-file/';
 
@@ -39,14 +41,14 @@ export function skillLogoImageSrc(logo: string): string {
   if (base.startsWith(UPLOADS_PREFIX)) {
     const filename = base.slice(UPLOADS_PREFIX.length);
     if (filename && !filename.includes('/')) {
-      return `${API_FILE_PREFIX}${filename}${query}`;
+      return withAppBasePath(`${API_FILE_PREFIX}${filename}${query}`);
     }
   }
   if (base.startsWith(API_FILE_PREFIX)) {
-    return `${base}${query}`;
+    return withAppBasePath(`${base}${query}`);
   }
-  if (base.startsWith('/')) return `${base}${query}`;
-  return `/${base.replace(/^\//, '')}${query}`;
+  if (base.startsWith('/')) return withAppBasePath(`${base}${query}`);
+  return withAppBasePath(`/${base.replace(/^\//, '')}${query}`);
 }
 
 /** 入库：上传路径统一到 /uploads/skills/…，可带 ?v= 刷新缓存 */

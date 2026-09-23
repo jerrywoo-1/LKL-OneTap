@@ -47,6 +47,7 @@ import {
 import { SkillOpenPlayground } from '@/components/platform/skill-open-playground';
 import { SkillMarketPanels } from '@/components/platform/skill-market-panels';
 import { PlatformMcpServersPanel } from '@/components/platform/platform-mcp-servers-panel';
+import { apiPath } from '@/lib/app-base-path';
 
 type CredentialProfileLite = {
   id: number;
@@ -154,8 +155,8 @@ export function PlatformSkillsPanel({
     setAppsLoading(true);
     try {
       const [appsRes, profilesRes] = await Promise.all([
-        fetch('/api/skill-apps', { credentials: 'include' }),
-        fetch('/api/credentials/profiles?enabled=1', { credentials: 'include' }),
+        fetch(apiPath('/api/skill-apps'), { credentials: 'include' }),
+        fetch(apiPath('/api/credentials/profiles?enabled=1'), { credentials: 'include' }),
       ]);
       const appsData = await appsRes.json();
       const profilesData = await profilesRes.json();
@@ -191,7 +192,7 @@ export function PlatformSkillsPanel({
         pageSize: '20',
       });
       if (logsAppFilter !== 'all') params.set('appId', logsAppFilter);
-      const res = await fetch(`/api/skill-apps/invocations?${params}`, {
+      const res = await fetch(apiPath(`/api/skill-apps/invocations?${params}`), {
         credentials: 'include',
       });
       const data = await res.json();
@@ -227,7 +228,7 @@ export function PlatformSkillsPanel({
     }
     setCreating(true);
     try {
-      const res = await fetch('/api/skill-apps', {
+      const res = await fetch(apiPath('/api/skill-apps'), {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
@@ -271,7 +272,7 @@ export function PlatformSkillsPanel({
     }
     setCreatingKey(true);
     try {
-      const res = await fetch(`/api/skill-apps/${createKeyAppId}/keys`, {
+      const res = await fetch(apiPath(`/api/skill-apps/${createKeyAppId}/keys`), {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
@@ -297,7 +298,7 @@ export function PlatformSkillsPanel({
   const revokeKey = async (appId: number, keyId: number) => {
     if (!confirm('确认撤销该 API Key？撤销后不可恢复。')) return;
     try {
-      const res = await fetch(`/api/skill-apps/${appId}/keys?keyId=${keyId}`, {
+      const res = await fetch(apiPath(`/api/skill-apps/${appId}/keys?keyId=${keyId}`), {
         method: 'DELETE',
         credentials: 'include',
       });
@@ -316,7 +317,7 @@ export function PlatformSkillsPanel({
   const disableApp = async (appId: number) => {
     if (!confirm('确认停用该应用？停用后 API Key 将无法调用。')) return;
     try {
-      const res = await fetch(`/api/skill-apps/${appId}`, {
+      const res = await fetch(apiPath(`/api/skill-apps/${appId}`), {
         method: 'DELETE',
         credentials: 'include',
       });
@@ -351,7 +352,7 @@ export function PlatformSkillsPanel({
     }
     setSavingEdit(true);
     try {
-      const res = await fetch(`/api/skill-apps/${editAppId}`, {
+      const res = await fetch(apiPath(`/api/skill-apps/${editAppId}`), {
         method: 'PATCH',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },

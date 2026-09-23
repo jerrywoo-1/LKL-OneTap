@@ -25,6 +25,7 @@ import {
 } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
 import { Check, Code, Database, Pencil, Plus, Star, Trash2 } from 'lucide-react';
+import { apiPath } from '@/lib/app-base-path';
 
 export type ExperienceConfig = {
   id: number;
@@ -158,7 +159,7 @@ export function ExperienceConfigPanel() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const response = await fetch('/api/ox-experience-config', {
+      const response = await fetch(apiPath('/api/ox-experience-config'), {
         credentials: 'include',
       });
       const data = await response.json();
@@ -222,7 +223,7 @@ export function ExperienceConfigPanel() {
       const body =
         formMode === 'edit' && editingId != null ? { ...form, id: editingId } : form;
 
-      const response = await fetch(url, {
+      const response = await fetch(apiPath(url), {
         credentials: 'include',
         method,
         headers: { 'Content-Type': 'application/json' },
@@ -249,7 +250,7 @@ export function ExperienceConfigPanel() {
     if (!confirm('确定要删除此配置吗？')) return;
     setMessage(null);
     try {
-      const response = await fetch(`/api/ox-experience-config?id=${id}`, {
+      const response = await fetch(apiPath(`/api/ox-experience-config?id=${id}`), {
         method: 'DELETE',
         credentials: 'include',
       });
@@ -269,7 +270,7 @@ export function ExperienceConfigPanel() {
   const toggleEnabled = async (id: number, enabled: boolean) => {
     setMessage(null);
     try {
-      const response = await fetch('/api/ox-experience-config', {
+      const response = await fetch(apiPath('/api/ox-experience-config'), {
         method: 'PATCH',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
@@ -290,7 +291,7 @@ export function ExperienceConfigPanel() {
   const setAsDefault = async (id: number) => {
     setMessage(null);
     try {
-      const response = await fetch('/api/ox-experience-config', {
+      const response = await fetch(apiPath('/api/ox-experience-config'), {
         method: 'PATCH',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },

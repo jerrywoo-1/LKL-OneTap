@@ -1,6 +1,7 @@
 import type { NextRequest } from 'next/server';
 import type { NextResponse } from 'next/server';
 import { resolveAuthCookieSecure } from '@/lib/jwt-utils';
+import { appCookiePath } from '@/lib/app-base-path';
 import {
   VISITOR_ID_LENGTH,
   VISITOR_ID_REGEX,
@@ -43,7 +44,7 @@ export function ensureVisitorCookie(response: NextResponse, request: NextRequest
     secure: resolveAuthCookieSecure(request),
     sameSite: 'lax',
     maxAge: VISITOR_COOKIE_MAX_AGE,
-    path: '/',
+    path: appCookiePath(),
   });
   return visitorId;
 }

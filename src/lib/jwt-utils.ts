@@ -6,6 +6,7 @@
 import { SignJWT, jwtVerify } from 'jose';
 import type { NextRequest } from 'next/server';
 import { cookies } from 'next/headers';
+import { appCookiePath } from '@/lib/app-base-path';
 import type { User, UserRole } from '@/types/auth';
 
 // JWT 密钥（从环境变量获取，必须配置）
@@ -120,7 +121,7 @@ export async function setAuthCookie(token: string, request?: NextRequest): Promi
     secure: resolveAuthCookieSecure(request),
     sameSite: 'strict', // CSRF 防护
     maxAge: 60 * 60 * 24 * 7, // 7天
-    path: '/',
+    path: appCookiePath(),
   });
 }
 
@@ -144,6 +145,6 @@ export async function clearAuthCookie(request?: NextRequest): Promise<void> {
     sameSite: 'strict',
     maxAge: 0, // 立即过期
     expires: new Date(0), // 设置过期日期为过去
-    path: '/',
+    path: appCookiePath(),
   });
 }

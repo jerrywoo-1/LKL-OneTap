@@ -1,3 +1,4 @@
+import { apiPath } from '@/lib/app-base-path';
 /**
  * 用户活动日志记录工具
  */
@@ -23,7 +24,7 @@ export interface ActivityLogParams {
  */
 export async function logActivity(params: ActivityLogParams): Promise<number | null> {
   try {
-    const response = await fetch('/api/activity-logs', {
+    const response = await fetch(apiPath('/api/activity-logs'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
@@ -127,7 +128,7 @@ export async function submitActivityFeedback(
   feedbackContent?: string | null
 ): Promise<boolean> {
   try {
-    const response = await fetch(`/api/activity-logs/${logId}`, {
+    const response = await fetch(apiPath(`/api/activity-logs/${logId}`), {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
