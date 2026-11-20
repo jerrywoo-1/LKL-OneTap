@@ -442,7 +442,7 @@ export function ExperienceConfigPanel() {
               <div>
                 <CardTitle>体验参数配置</CardTitle>
                 <CardDescription className="mt-1">
-                  Skill 试跑 / Playground 用沙箱商户与签名材料；与开发者平台「调试参数」隔离
+                  Skill 试跑 / Playground 用沙箱商户与签名材料
                 </CardDescription>
               </div>
             </div>
@@ -473,7 +473,7 @@ export function ExperienceConfigPanel() {
             <div className="rounded-md border">{renderConfigTable()}</div>
           )}
           <p className="text-xs text-muted-foreground">
-            供拉宝 Skill App 绑定与 Playground 试跑；请保留一个「默认」体验参数。
+            供 OneTap Skill App 绑定与 Playground 试跑；请保留一个「默认」体验参数。
           </p>
         </CardContent>
       </Card>

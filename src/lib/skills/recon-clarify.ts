@@ -56,7 +56,10 @@ function messageHasContinueOrId(t: string): boolean {
  */
 export function detectReconClarifyNeed(
   message: string,
-  opts?: { skillId?: string }
+  opts?: {
+    skillId?: string;
+    context?: Record<string, unknown> | null;
+  }
 ): { reason: ReconClarifyReason; prompt: string } | null {
   if (opts?.skillId && opts.skillId !== 'recon-download-center') return null;
   const t = String(message || '').trim();
@@ -67,16 +70,35 @@ export function detectReconClarifyNeed(
   // 不要拦截「打开预览 / 加载文件」等交付续跑
   if (/打开预览|加载文件|拉取文件|OSS|凭证|继续交付/.test(t)) return null;
 
-  // 「6月对账单」无年份
-  if (
-    /(?:^|[^\d])([1-9]|1[0-2])\s*月/.test(t) &&
-    !/\d{4}\s*年/.test(t) &&
-    /对账|账单/.test(t)
-  ) {
-    return {
-      reason: 'DATE_AMBIGUOUS',
-      prompt: CLARIFY_PROMPTS.DATE_AMBIGUOUS,
-    };
+  const now = new Date();
+  const thisMonth = now.getMonth() + 1;
+  const ctxYearRaw = Number(
+    String(opts?.context?.startDate || opts?.context?.endDate || '').slice(0, 4)
+  );
+  const ctxYear =
+    Number.isFinite(ctxYearRaw) && ctxYearRaw >= 2000 ? ctxYearRaw : 0;
+  const bareMonth = t.match(/(?:^|[^\d])([1-9]|1[0-2])\s*月/);
+
+  // 「8月对账单」无年份：
+  // - 会话已有年份且与默认推断一致 → 直接用（不打断）
+  // - 会话年份与默认推断冲突，或未来月份无上下文 → 才反问
+  if (bareMonth && !/\d{4}\s*年/.test(t) && /对账|账单/.test(t)) {
+    const m = Number(bareMonth[1]);
+    const parserYear = m > thisMonth ? now.getFullYear() - 1 : now.getFullYear();
+    if (ctxYear && ctxYear === parserYear) return null;
+    if (ctxYear && ctxYear !== parserYear) {
+      return {
+        reason: 'DATE_AMBIGUOUS',
+        prompt: CLARIFY_PROMPTS.DATE_AMBIGUOUS,
+      };
+    }
+    if (m > thisMonth) {
+      return {
+        reason: 'DATE_AMBIGUOUS',
+        prompt: CLARIFY_PROMPTS.DATE_AMBIGUOUS,
+      };
+    }
+    return null;
   }
 
   // 仅「对账单」等泛词
@@ -91,11 +113,12 @@ export function detectReconClarifyNeed(
     };
   }
 
-  // 有对账意图但无类型且无相对日
+  // 有对账意图但无类型且无日期（已给月份则按默认明细处理，不再反问）
   if (
     /对账|账单/.test(t) &&
     !/明细|汇总|按日|按商户|TRAN_/i.test(t) &&
-    !/昨天|今天|前天|\d{4}\s*年|\d{8}/.test(t)
+    !/昨天|今天|前天|\d{4}\s*年|\d{8}/.test(t) &&
+    !/(?:^|[^\d])([1-9]|1[0-2])\s*月/.test(t)
   ) {
     return {
       reason: 'TASKTYPE_UNCLEAR',

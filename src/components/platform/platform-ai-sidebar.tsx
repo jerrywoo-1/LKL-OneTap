@@ -51,7 +51,7 @@ export function PlatformAiSidebar({
         </div>
       </div>
       <div className="flex-1 min-h-0 overflow-y-auto flex flex-col bg-muted/30 p-3">
-        <nav className="space-y-4" aria-label="AI 开放平台目录">
+        <nav className="space-y-4" aria-label="OneTap 目录">
           <div>
             <div className="mb-1.5 px-1">
               <h3 className="text-xs font-semibold text-foreground">能力市场</h3>

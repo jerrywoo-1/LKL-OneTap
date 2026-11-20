@@ -123,7 +123,7 @@ export function LoginDialog({ open, onOpenChange }: LoginDialogProps) {
       <DialogContent className="sm:max-w-[400px]">
         <DialogHeader>
           <DialogTitle className="text-center text-xl">
-            {step === 'login' ? '欢迎来到拉卡拉开发者平台' : '修改密码'}
+            {step === 'login' ? '欢迎来到 OneTap' : '修改密码'}
           </DialogTitle>
           <DialogDescription className="text-center">
             {step === 'login'

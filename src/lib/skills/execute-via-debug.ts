@@ -1,6 +1,7 @@
 /**
- * Skill 发起请求：与 /api/debug 同等签名链路。
- * 网关环境由凭证组合中的开发参数 `env` 决定（test / prod），真实 fetch，无模拟。
+ * Skill 发起请求：本仓用凭证组合本地签名，再直连拉卡拉开放平台。
+ * 环境由凭证组合中的开发参数 `env` 决定（test / prod）。
+ * 不经过开发者平台网关。
  */
 import { spawn } from 'child_process';
 import path from 'path';
@@ -10,8 +11,12 @@ import { validateRequiredApiParams } from '@/lib/api-debug-params';
 import { resolveRequestUrlByGatewayEnv } from '@/lib/api-endpoint-resolve';
 import { isSm4EncryptedApi } from '@/lib/lakala-encry-api';
 import { resolveSkillExecutionCredentials } from '@/lib/credentials/resolve-credentials';
-import { resolveCredentialParamValue } from '@/lib/credentials/field-schema';
 import { publicErrorMessage } from '@/lib/api-error-response';
+import { parseLakalaResponseJson } from '@/lib/lakala-json';
+import {
+  omitSatisfiedRoleParams,
+  shapeLakalaBusinessParams,
+} from '@/lib/lakala-invoke-contract';
 import { extractLakalaBizMessage } from '@/lib/lakala-api-response';
 import { resolveSignScriptPython } from '@/lib/sign-request-python';
 import { getMysqlConnection } from '@/storage/database/mysql-client';
@@ -237,38 +242,18 @@ export async function executeViaPlatformDebug(params: {
     return emptyDebugError('该接口需要 SM4 密钥，请在开发参数 / 体验参数中配置');
   }
 
-  const requestParams: Record<string, unknown> = { ...(params.bodyParams || {}) };
-  delete requestParams.vpos_id;
-
-  const apiParamNames = Array.isArray(apiDoc.requestParams)
-    ? apiDoc.requestParams.map((p) => p.name).filter(Boolean)
-    : Object.keys(apiDoc.requestParams || {});
+  const requestParams = shapeLakalaBusinessParams({
+    params: params.bodyParams || {},
+    schema: Array.isArray(apiDoc.requestParams)
+      ? apiDoc.requestParams
+          .filter((field) => field?.name)
+          .map((field) => ({ name: field.name, required: field.required }))
+      : [],
+    credentials,
+    apiPath: params.apiPath || apiDoc.path,
+  });
   const leanByTaskId =
     requestParams.taskId != null && String(requestParams.taskId).trim() !== '';
-  for (const name of apiParamNames) {
-    if (requestParams[name] != null && requestParams[name] !== '') continue;
-    if (leanByTaskId && (name === 'merIds' || name === 'orgNos')) continue;
-    const val = resolveCredentialParamValue(name, credentials.paramMap);
-    if (val !== undefined) requestParams[name] = val;
-  }
-  for (const name of [
-    'merchant_no',
-    'term_no',
-    'org_no',
-    'channel_no',
-    'channel_id',
-    'merIds',
-    'orgNos',
-    'userId',
-  ]) {
-    if (requestParams[name] != null && requestParams[name] !== '') continue;
-    // 已按 taskId 精查时不要回填 merIds/orgNos，否则易滤空
-    if (leanByTaskId && (name === 'merIds' || name === 'orgNos')) {
-      continue;
-    }
-    const val = resolveCredentialParamValue(name, credentials.paramMap);
-    if (val !== undefined) requestParams[name] = val;
-  }
 
   // askForTask：档案必填 taskType/账单日；Skill 未组入时兜底，避免空参卡死
   const isAskForTask =
@@ -317,15 +302,8 @@ export async function executeViaPlatformDebug(params: {
     const missing0 = leanByTaskId
       ? paramCheck.missing.filter((name) => !leanSkip.has(name))
       : paramCheck.missing;
-    // 申请：档案可能把 merIds/orgNos 都标必填，实际二选一即可
-    const hasMer =
-      requestParams.merIds != null && String(requestParams.merIds).trim() !== '';
-    const hasOrg =
-      requestParams.orgNos != null && String(requestParams.orgNos).trim() !== '';
-    const missing =
-      isAskForTask && (hasMer || hasOrg)
-        ? missing0.filter((name) => name !== 'merIds' && name !== 'orgNos')
-        : missing0;
+    // merIds / orgNos / merchant_no 有其一即可，档案常把两侧都标成必填
+    const missing = omitSatisfiedRoleParams(missing0, requestParams);
     if (missing.length) {
       const hints = missing.map((name) => {
         if (name === 'userId' || name === 'user_id') {
@@ -337,62 +315,6 @@ export async function executeViaPlatformDebug(params: {
       });
       return emptyDebugError(
         `请填写必填参数：${hints.join('；')}`,
-        apiDoc.method
-      );
-    }
-  }
-
-  // 契约 C：优先走开发者网关（签名 + 档案真相源）
-  const gatewayBase = String(process.env.DEVELOPER_GATEWAY_BASE_URL || '')
-    .trim()
-    .replace(/\/$/, '');
-  const gatewayToken = String(process.env.DEVELOPER_GATEWAY_TOKEN || '').trim();
-  if (gatewayBase && gatewayToken) {
-    try {
-      const res = await fetch(`${gatewayBase}/api/internal/gateway/invoke`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${gatewayToken}`,
-        },
-        body: JSON.stringify({
-          api_id: apiId,
-          api_path: params.apiPath || apiDoc.path,
-          env: credentials.env === 'prod' ? 'prod' : 'test',
-          body: requestParams,
-          credential_ref: {
-            appid: credentials.appid,
-            serial_no: credentials.serial_no,
-            merchant_no: credentials.merchant_no,
-            term_no: credentials.term_no || '',
-            private_key: credentials.private_key,
-            ...(credentials.sm4_key?.trim()
-              ? { sm4_key: credentials.sm4_key.trim() }
-              : {}),
-          },
-        }),
-      });
-      const json = (await res.json()) as {
-        ok?: boolean;
-        error?: string | null;
-        debug?: DebugResponse;
-      };
-      if (json.debug && typeof json.debug === 'object') {
-        return json.debug;
-      }
-      if (!res.ok) {
-        return emptyDebugError(
-          json.error || `开发者网关 HTTP ${res.status}`,
-          apiDoc.method
-        );
-      }
-      return emptyDebugError(
-        json.error || '开发者网关返回异常',
-        apiDoc.method
-      );
-    } catch (err) {
-      return emptyDebugError(
-        publicErrorMessage(err, '调用开发者网关失败'),
         apiDoc.method
       );
     }
@@ -516,7 +438,7 @@ export async function executeViaPlatformDebug(params: {
     const responseText = await response.text();
     let responseData: unknown;
     try {
-      responseData = JSON.parse(responseText);
+      responseData = parseLakalaResponseJson(responseText);
     } catch {
       responseData = { raw: responseText };
     }

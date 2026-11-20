@@ -200,7 +200,7 @@ export async function resolveExperienceCredentials(options: {
     return {
       credentials: null,
       error:
-        '未配置可用的体验参数，请管理员在拉宝运营 → 体验参数配置中添加并设为默认',
+        '未配置可用的体验参数，请管理员在 OneTap 运营 → 体验参数配置中添加并设为默认',
     };
   }
 

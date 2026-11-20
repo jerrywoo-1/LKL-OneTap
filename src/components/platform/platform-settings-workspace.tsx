@@ -370,7 +370,7 @@ export function PlatformSettingsWorkspace({
                 <CardTitle>一级菜单可见性</CardTitle>
               </div>
               <CardDescription>
-                开关控制是否启用；启用后可限制可见角色。「AI服务」同时控制侧栏入口与顶栏「拉宝」；
+                开关控制是否启用；启用后可限制可见角色。「AI服务」同时控制侧栏入口与顶栏「OneTap」；
                 「设置」为本页入口。
               </CardDescription>
             </CardHeader>

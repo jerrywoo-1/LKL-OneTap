@@ -26,12 +26,15 @@ interface RagTracePanelProps {
   className?: string;
   /** 流式进行中时默认展开 */
   defaultOpen?: boolean;
+  /** 是否展示模型思考（默认仅调试/管理员开启） */
+  showModelThinking?: boolean;
 }
 
 export function RagTracePanel({
   trace,
   className,
   defaultOpen = false,
+  showModelThinking = false,
 }: RagTracePanelProps) {
   const [open, setOpen] = useState(defaultOpen);
   const isTask =
@@ -41,6 +44,9 @@ export function RagTracePanel({
       !trace.citations?.length &&
       Boolean(trace.steps?.length) &&
       trace.answerMode === 'skill');
+  const visibleSteps = (trace.steps || []).filter(
+    (s) => showModelThinking || !/^模型思考/.test(s)
+  );
   const modeLabel = trace.answerMode
     ? ANSWER_MODE_LABEL[trace.answerMode] || trace.answerMode
     : null;
@@ -48,11 +54,11 @@ export function RagTracePanel({
     Boolean(trace.retrievalQuery) ||
     Boolean(trace.citations?.length) ||
     Boolean(modeLabel) ||
-    Boolean(trace.steps?.length);
+    visibleSteps.length > 0;
 
   if (!hasBody) return null;
 
-  const title = isTask ? '任务执行过程' : '检索过程';
+  const title = isTask ? '执行详情' : '检索过程';
   const Icon = isTask ? ListTree : Search;
 
   return (
@@ -74,10 +80,10 @@ export function RagTracePanel({
         )}
         <Icon className="h-3.5 w-3.5 shrink-0" />
         <span className="font-medium text-foreground/80">{title}</span>
-        {modeLabel ? <span className="truncate">· {modeLabel}</span> : null}
-        {trace.steps?.length ? (
+        {!isTask && modeLabel ? <span className="truncate">· {modeLabel}</span> : null}
+        {visibleSteps.length ? (
           <span className="ml-auto tabular-nums shrink-0">
-            {trace.steps.length} 步
+            {visibleSteps.length} 步
           </span>
         ) : trace.citations?.length ? (
           <span className="ml-auto tabular-nums shrink-0">
@@ -88,9 +94,23 @@ export function RagTracePanel({
 
       {open ? (
         <div className="space-y-2 border-t border-border/60 px-2.5 py-2">
-          {trace.steps && trace.steps.length > 0 ? (
+          {visibleSteps.length > 0 ? (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                className="rounded border border-border/70 px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-muted/60"
+                title="复制执行轨迹，便于排障"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(visibleSteps.join('\n'));
+                }}
+              >
+                复制轨迹
+              </button>
+            </div>
+          ) : null}
+          {visibleSteps.length > 0 ? (
             <ol className="list-decimal space-y-1.5 pl-4">
-              {trace.steps.map((s, i) => {
+              {visibleSteps.map((s, i) => {
                 const isThinking = /^模型思考/.test(s);
                 const body = isThinking
                   ? s.replace(/^模型思考（[^）]+）：/, '').replace(/^模型思考：/, '')
@@ -141,7 +161,7 @@ export function RagTracePanel({
             </p>
           ) : null}
 
-          {modeLabel ? (
+          {modeLabel && (!isTask || showModelThinking) ? (
             <p>
               <span className="text-foreground/70">
                 {isTask ? '执行模式：' : '回答模式：'}

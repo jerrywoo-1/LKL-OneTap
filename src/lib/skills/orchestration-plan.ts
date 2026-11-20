@@ -725,7 +725,8 @@ export async function requestLlmRoutePlan(params: {
       apiKey: creds.apiKey,
       model: creds.model,
       temperature: 0,
-      maxTokens: 180,
+      // 推理模型会先消耗思考 token；180 会截断 JSON，导致 Auto 路由降级
+      maxTokens: 1000,
       messages: [
         {
           role: 'system',
@@ -744,6 +745,8 @@ export async function requestLlmRoutePlan(params: {
             '7. 「获取/下载/生成账单、昨天的账单、交易汇总/明细」→ recon-download-center',
             '8. 要 HTML/可视化表格报告且语境已有文件 → spreadsheet-html-report；否则申请账单仍用 recon-download-center',
             '9. 用户只补日期且最近对话在谈账单/对账 → recon-download-center',
+            '10. 会话已有表格/账单文件，用户要分析、总结、解读、统计、趋势 → spreadsheet-qa',
+            '11. 没有文件却要分析账单 → 先 recon-download-center 取数，不要直接选分析类 Skill',
           ].join('\n'),
         },
         {

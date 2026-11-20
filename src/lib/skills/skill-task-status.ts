@@ -19,7 +19,8 @@ export function classifyTaskStatus(
     return 'fail';
   }
   if (
-    /^(INIT|NEW|WAIT|WAITING|PENDING|RUNNING|PROCESSING|PROCESS|DOING|QUEUE|QUEUED)$/.test(
+    // EXECUTE/EXECUTING 是下载中心实际返回的“执行中”（实测 2026-11，勿删）
+    /^(INIT|NEW|WAIT|WAITING|PENDING|RUNNING|PROCESSING|PROCESS|DOING|QUEUE|QUEUED|EXECUTE|EXECUTING|EXEC)$/.test(
       u
     ) ||
     /处理中|进行中|排队|等待|生成中|执行中/.test(s)

@@ -68,7 +68,7 @@ export const CREDENTIAL_SECTIONS = CREDENTIAL_SECTION_KEYS.map((key) => {
     return {
       key,
       label: '凭证组合',
-      description: '引用商户、渠道与开发参数，供拉宝与开放应用复用',
+      description: '引用商户、渠道与开发参数，供 OneTap 与开放应用复用',
     };
   }
   const meta = CREDENTIAL_CATEGORY_META[key];

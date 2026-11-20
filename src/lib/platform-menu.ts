@@ -45,7 +45,7 @@ export const MAIN_MENU_HINTS: Record<MainMenuKey, string> = {
   api: '接口文档与在线调试',
   scenario: '业务场景接入指引',
   sign: '密钥、报文与验签等工具',
-  ai: '说明与引流：侧栏「AI服务」与顶栏「拉宝」共用本项角色可见性',
+  ai: '说明与引流：侧栏「AI服务」与顶栏「OneTap」共用本项角色可见性',
   settings: '系统设置（用户、菜单、Agent 渠道、调试参数、使用记录）',
 };
 

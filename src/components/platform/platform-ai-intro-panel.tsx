@@ -55,27 +55,19 @@ export function PlatformAiIntroPanel({ runtime }: PlatformAiIntroPanelProps) {
     <div className="mx-auto w-full max-w-3xl space-y-8 px-1 py-2">
       <div className="space-y-3">
         <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-          开发者平台 · 拉宝调用入口
+          OneTap
         </p>
         <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-          AI 开放平台 · 拉宝
+          OneTap
         </h1>
         <p className="text-sm leading-relaxed text-muted-foreground">
-          拉宝是独立 AI 产品（Agent / Skill / 知识 / 作业台）；本站是 API
-          档案与调试真相源，并通过顶栏「拉宝」或本页进入拉宝工作台。开发调试类
-          OxAgent 与 api-doc 知识由拉宝托管，开发者平台侧调用消费。架构说明见{' '}
-          <code className="rounded bg-muted px-1.5 py-0.5 text-xs">
-            docs/two-platform-architecture.md
-          </code>
-          。验证期同站路径{' '}
-          <code className="rounded bg-muted px-1.5 py-0.5 text-xs">/ai</code>
-          。
+          OneTap 提供 Agent / Skill / 知识与作业台。从本页进入工作台。
         </p>
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
         <Button type="button" size="lg" className="gap-2" onClick={openWorkbench}>
-          进入 AI 开放平台
+          进入 OneTap
           {external || runtime?.publicOrigin ? (
             <ExternalLink className="h-4 w-4" />
           ) : (
@@ -112,14 +104,9 @@ export function PlatformAiIntroPanel({ runtime }: PlatformAiIntroPanelProps) {
       </ul>
 
       <div className="rounded-lg border border-dashed bg-muted/30 px-4 py-3 text-xs text-muted-foreground space-y-1">
-        <p className="font-medium text-foreground">与开发者工作台的边界</p>
+        <p className="font-medium text-foreground">能力边界</p>
         <p>
-          API 档案、调试、签名工具留在本站；AI
-          编排、Skill、知识库与对客 Keys/MCP 在开放平台工作台。独立域名上线后，仅需将入口
-          URL 改为外链（环境变量{' '}
-          <code className="rounded bg-muted px-1">AI_PUBLIC_ORIGIN</code> /{' '}
-          <code className="rounded bg-muted px-1">FEATURE_AI_MENU_ENTRY=external</code>
-          ）。
+          AI 编排、Skill、知识库与对客 Keys/MCP 都在 OneTap 工作台。
         </p>
       </div>
     </div>

@@ -49,6 +49,10 @@ export type AgentJob = {
   cursor: number;
   /** 与 SkillContext.pending 同步；写操作确认门 */
   pending?: SkillPendingAction | null;
+  /** 对账查询已消耗的轮询毫秒（跨自动续跑累计） */
+  pollSpentMs?: number;
+  /** 已安排的自动续跑次数 */
+  autoResumeCount?: number;
   createdAt: string;
   updatedAt: string;
 };
@@ -171,6 +175,10 @@ export type SkillTurnResult = {
   credentialSource?: 'profile' | 'experience';
   /** 回退体验参数等提示文案（展示给用户） */
   credentialTip?: string;
+  /**
+   * 账单等工作流：本轮未交付完成，前端应静默再发一轮，不必等用户点「继续」。
+   */
+  autoContinue?: boolean;
   /** 成功加载文件后，前端打开右侧预览 */
   chatPreview?: {
     type: 'spreadsheet' | 'link' | 'pdf' | 'markdown';

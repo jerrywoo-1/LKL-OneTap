@@ -176,7 +176,7 @@ const SECTION_META: Record<
   agent: {
     title: 'Agent 渠道',
     description:
-      '扣子 / 拉卡拉填写连接凭证；OxAgent 仅启用与角色可见性。Ox 本体配置在 AI 开放平台「OxAgent」维护。',
+      '扣子 / 拉卡拉填写连接凭证；OxAgent 仅启用与角色可见性。Ox 本体配置在 OneTap「OxAgent」维护。',
   },
   model: {
     title: '会话模型',
@@ -186,7 +186,7 @@ const SECTION_META: Record<
   knowledge: {
     title: '知识与检索',
     description:
-      'Ox 知识条目、向量与检索。API 档案由开发者平台发布后投影至此。',
+      'Ox 知识条目、向量与检索。API 档案发布后投影至此。',
   },
   skill: {
     title: 'Skills',
@@ -195,7 +195,7 @@ const SECTION_META: Record<
   experience: {
     title: '体验参数配置',
     description:
-      'Skills 试跑 / Playground 用沙箱商户与签名材料；与开发者平台「调试参数」隔离，不对客暴露。',
+      'Skills 试跑 / Playground 用沙箱商户与签名材料，不对客暴露。',
   },
   quality: {
     title: '质量管控',
@@ -230,7 +230,7 @@ export function SelfAgentConsole({
       ? {
           title: 'OxAgent',
           description:
-            '创建与维护本平台 OxAgent（模型白名单、人设、启用）。扣子 / 拉卡拉等外部渠道在开发者平台「系统设置 → Agent 渠道」配置。',
+            '创建与维护本平台 OxAgent（模型白名单、人设、启用）。扣子 / 拉卡拉等外部渠道在「系统设置 → Agent 渠道」配置。',
         }
       : SECTION_META[effectiveSection];
 
@@ -378,8 +378,8 @@ export function SelfAgentConsole({
           title={surface === 'settings' ? 'Agent 渠道' : 'OxAgent'}
           description={
             surface === 'settings'
-              ? '扣子 / 拉卡拉 / 拉宝 Ox（Open API）。调用拉宝请填 oxak_ Key，不要在此运营 Ox 本体。'
-              : '仅管理本平台 OxAgent 本体（人设、模型、知识、Skills）。开发者平台用 Open API 渠道调用。'
+              ? '扣子 / 拉卡拉 / OneTap Ox（Open API）。调用 OneTap 请填 oxak_ Key，不要在此运营 Ox 本体。'
+              : '仅管理本平台 OxAgent 本体（人设、模型、知识、Skills）。外部系统用 Open API 渠道调用。'
           }
           icon={
             <MessageSquare className="h-5 w-5 text-blue-600 dark:text-blue-400" />

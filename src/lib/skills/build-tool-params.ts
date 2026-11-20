@@ -3,6 +3,7 @@
  */
 import { resolveSkillExecutionCredentials } from '@/lib/credentials/resolve-credentials';
 import { resolveCredentialParamValue } from '@/lib/credentials/field-schema';
+import { resolveOpenPlatformUserId } from '@/lib/lakala-invoke-contract';
 import { normalizeCheckoutUrl } from '@/lib/skills/normalize-checkout-url';
 import type {
   SkillParamSource,
@@ -39,24 +40,12 @@ function maybeAsArray(value: unknown, asArray?: boolean): unknown {
   return [value];
 }
 
-/** 下载中心 userId：拒绝把平台登录名当 userId（WorkBuddy 用商户号） */
-function resolveNbillUserId(
-  credentials: {
-    paramMap: Record<string, string>;
-    merchant_no: string;
-  }
-): string | undefined {
-  const fromMap = resolveCredentialParamValue('userId', credentials.paramMap);
-  const mer = (credentials.merchant_no || '').trim();
-  const candidate = String(fromMap || '').trim();
-  const looksLikeLogin =
-    candidate.length > 0 &&
-    /^[a-zA-Z][a-zA-Z0-9._-]*$/.test(candidate) &&
-    !/^822/.test(candidate) &&
-    !/^\d{8,}$/.test(candidate);
-  if (candidate && !looksLikeLogin) return candidate;
-  if (mer) return mer;
-  return candidate || undefined;
+/** 下载中心 userId 与其它开放平台 userId 同一规则：拒绝登录名。 */
+function resolveNbillUserId(credentials: {
+  paramMap: Record<string, string>;
+  merchant_no: string;
+}): string | undefined {
+  return resolveOpenPlatformUserId(credentials);
 }
 
 /** 下载中心 merIds/orgNos：WorkBuddy/档案侧多为逗号分隔字符串，勿强行包数组 */
@@ -623,6 +612,19 @@ export async function buildParamsFromToolDef(options: {
       if (o) params.orgNos = coerceNbillIdList('orgNos', o);
     }
     applyNbillMerOrgXor(params);
+  } else if (
+    /ossTokenRequest/i.test(tool.api_path || '') ||
+    /oss_token/i.test(tool.id) ||
+    /oss_token/i.test(tool.api_id)
+  ) {
+    // 网关把 merIds（或 orgNos）当作角色权限校验参数；只传 userId 会 OP90001
+    if (!nbillHasMerIds(params) && !nbillHasOrgNos(params)) {
+      if (credentials.merchant_no) params.merIds = credentials.merchant_no;
+      else if (credentials.org_no) params.orgNos = credentials.org_no;
+    }
+    applyNbillMerOrgXor(params);
+    const nbillUid = resolveNbillUserId(credentials);
+    if (nbillUid) params.userId = nbillUid;
   } else if (leanTaskQuery) {
     for (const k of TASK_ID_QUERY_OPTIONAL_CONTEXT) {
       delete params[k];

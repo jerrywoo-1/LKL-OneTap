@@ -82,7 +82,7 @@ export function labaoRemoteMisconfigMessage(
 
 export function oxOpenMissingBaseUrlMessage(): string {
   return (
-    '未配置拉宝 API 根地址：请在渠道「拉宝 API 根地址」填写，或设置环境变量 OX_AGENT_BASE_URL' +
+    '未配置 OneTap API 根地址：请在渠道「OneTap API 根地址」填写，或设置环境变量 OX_AGENT_BASE_URL' +
     '（同仓验证可填本机 Origin，例如 http://localhost:5001）。进程内捷径已关闭。'
   );
 }
@@ -121,11 +121,11 @@ async function proxyOxOpenChatHttp(params: {
       detail = (await res.text().catch(() => '')).slice(0, 200);
     }
     throw new Error(
-      detail || `拉宝 Ox Open API 调用失败（HTTP ${res.status}）`
+      detail || `OneTap Ox Open API 调用失败（HTTP ${res.status}）`
     );
   }
   if (!res.body) {
-    throw new Error('拉宝 Ox Open API 未返回流式响应');
+    throw new Error('OneTap Ox Open API 未返回流式响应');
   }
   return res.body;
 }
@@ -142,10 +142,10 @@ export async function runOxOpenAgentChat(params: {
 }): Promise<ReadableStream> {
   const apiKey = params.config.api_key;
   if (!apiKey) {
-    throw new Error('请配置拉宝 Ox API Key（oxak_…）');
+    throw new Error('请配置 OneTap Ox API Key（oxak_…）');
   }
   if (!apiKey.startsWith('oxak_')) {
-    throw new Error('Ox Open API Key 须以 oxak_ 开头（在拉宝 APP & Keys 创建）');
+    throw new Error('Ox Open API Key 须以 oxak_ 开头（在 OneTap APP & Keys 创建）');
   }
 
   const baseUrl = resolveOxOpenBaseUrl(params.config);

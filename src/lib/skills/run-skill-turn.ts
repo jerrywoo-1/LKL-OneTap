@@ -5,6 +5,8 @@ import {
 import { runAssembledSkillTurn } from '@/lib/skills/run-assembled-skill';
 import { parseAgentJob } from '@/lib/skills/agent-job';
 import { tryRunAgentLoop } from '@/lib/skills/agent-loop';
+import { createAskOnAnomalyEscalator } from '@/lib/skills/agent-observation';
+import { saveAgentRun } from '@/lib/skills/agent-run-store';
 import {
   getSkillDefinition,
   isSkillEnabled,
@@ -13,12 +15,15 @@ import {
   isGuidanceSkill,
   type SkillDefinition,
 } from '@/lib/skills/skill-definition';
-import { AUTO_SKILL_ID, isAutoSkillId } from '@/lib/skills/constants';
+import { AUTO_SKILL_ID, isAutoSkillId, SPREADSHEET_QA_SKILL_ID } from '@/lib/skills/constants';
+import { buildSheetAnalysisSummary } from '@/lib/skills/artifact/summarize-sheet-analysis';
 import {
   routeSkillForMessage,
   type SkillRouteResult,
 } from '@/lib/skills/route-skill-auto';
 import { resolveComposeHandoff } from '@/lib/skills/skill-compose';
+import { messageWantsHtmlReport } from '@/lib/skills/skill-compose';
+import { intentForReconciliation } from '@/lib/skills/skill-turn-intent';
 import type {
   SkillContext,
   SkillCredentialBinding,
@@ -132,8 +137,15 @@ async function executeSkill(
     credentials,
     config,
     onProgress,
+    // 仅当 Skill 配置 agent.escalate_on 且命中异常时生效
+    escalate: createAskOnAnomalyEscalator(),
   });
-  if (looped) return looped;
+  if (looped) {
+    if (looped.context?.job) {
+      void saveAgentRun({ definition: def, context: looped.context });
+    }
+    return looped;
+  }
 
   if (def.kind === 'template' && (def.template === 'counter-checkout' || def.id === 'counter-checkout')) {
     return runCounterCheckoutTurn({ message, context, credentials });
@@ -374,10 +386,17 @@ export async function runSkillAwareChat(params: {
   let composeStep: string | null = null;
 
   {
+    // 「生成某月账单 + 生成 html」：文件尚未就绪时先留在源 Skill 交付，交付后再 handoff
+    const composeDefer =
+      intentForReconciliation(
+        params.message,
+        (context || {}) as Record<string, unknown>
+      ) === 'GENERATE';
     const handoff = await resolveComposeHandoff({
       from: def,
       message: params.message,
       context,
+      deferUntilReady: composeDefer,
     });
     if (handoff) {
       effectiveSkillId = handoff.target.id;
@@ -463,7 +482,7 @@ export async function runSkillAwareChat(params: {
         const binding = await resolveLabaoSkillCredentialBinding({
           ownerUserId: params.ownerUserId,
         });
-        const turn = applyCredentialNotice(
+        let turn = applyCredentialNotice(
           await executeSkill(
             effectiveSkillId,
             params.message,
@@ -479,6 +498,91 @@ export async function runSkillAwareChat(params: {
           ),
           binding
         );
+
+        // 表格问答：把工具画像压成一段可读总结，避免用户看到字段清单
+        if (turn.handled && effectiveSkillId === SPREADSHEET_QA_SKILL_ID) {
+          const analysis =
+            typeof (turn.context as Record<string, unknown> | undefined)
+              ?.sheetAnalysisMarkdown === 'string'
+              ? String(
+                  (turn.context as Record<string, unknown>).sheetAnalysisMarkdown
+                )
+              : '';
+          const summary = analysis ? buildSheetAnalysisSummary(analysis) : null;
+          if (summary) {
+            turn = {
+              ...turn,
+              content: summary,
+              steps: [...(turn.steps || []), '分析总结：基于表格画像生成'],
+              suggestions: ['按交易类型拆分', '按日期看趋势', '生成 HTML 报告'],
+            };
+          }
+        }
+
+        // 交付后组合：本轮已拿到可预览文件，且话术还要 HTML 报告 → 继续 handoff 到产物 Skill。
+        // 仅当目标 Skill 已就绪（有 source_file）才执行，避免空文件出报告。
+        // 注意：完成交付的一轮可能是「确认」/「继续」，此时 params.message 不含 html，
+        // 需要回看 job.goal（原始目标）；纯产物回放（无工具调用）不重复生成。
+        const jobGoal =
+          typeof turn.context?.job?.goal === 'string'
+            ? turn.context.job.goal
+            : '';
+        const composeMessage = messageWantsHtmlReport(params.message)
+          ? params.message
+          : messageWantsHtmlReport(jobGoal)
+            ? jobGoal
+            : '';
+        if (
+          turn.handled &&
+          turn.context &&
+          (turn.context as Record<string, unknown>).filePublicUrl &&
+          composeMessage &&
+          (turn.tools?.length || 0) > 0
+        ) {
+          const post = await resolveComposeHandoff({
+            from: effectiveDef,
+            message: composeMessage,
+            context: turn.context,
+            deferUntilReady: true,
+          });
+          if (post) {
+            pushLiveStep(
+              `交付后组合：${effectiveDef.id} → ${post.target.id}`,
+              post.target.displayName
+            );
+            const composed = await executeSkill(
+              post.target.id,
+              composeMessage,
+              post.context,
+              {
+                ownerUserId: binding.ownerUserId,
+                profileId: binding.profileId,
+              },
+              params.config,
+              (ev) => pushLiveStep(ev.step, ev.toolName, ev.phase)
+            );
+            if (composed.handled) {
+              turn = {
+                ...turn,
+                content: [turn.content, composed.content]
+                  .filter(Boolean)
+                  .join('\n\n---\n\n'),
+                context: composed.context || turn.context,
+                tools: [...(turn.tools || []), ...(composed.tools || [])],
+                steps: [
+                  ...(turn.steps || []),
+                  `交付后组合：→ ${post.target.id}`,
+                  ...(composed.steps || []),
+                ],
+                suggestions: composed.suggestions?.length
+                  ? composed.suggestions
+                  : turn.suggestions,
+                chatPreview: composed.chatPreview || turn.chatPreview,
+                autoContinue: turn.autoContinue,
+              };
+            }
+          }
+        }
 
         if (!turn.handled) {
           enqueue({
@@ -559,6 +663,7 @@ export async function runSkillAwareChat(params: {
             credentialSource: turn.credentialSource,
             credentialTip: turn.credentialTip,
             awaitingConfirm,
+            ...(turn.autoContinue ? { autoContinue: true } : {}),
             ...(turn.chatPreview ? { chatPreview: turn.chatPreview } : {}),
             ...routeMeta,
           },

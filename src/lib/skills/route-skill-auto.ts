@@ -15,6 +15,7 @@ import {
   messageLooksLikeReconDateFollowup,
   messageWantsReconBill,
 } from '@/lib/skills/recon-bill-intent';
+import { intentForReconciliation } from '@/lib/skills/skill-turn-intent';
 import { OPEN_LAST_DELIVERY_ACTION } from '@/lib/skills/skill-delivery-persist';
 import type { SkillContext } from '@/lib/skills/types';
 
@@ -114,6 +115,41 @@ function routeByHeuristicFallback(params: {
       skills,
       'recon-download-center',
       '打开上次交付 → recon-download-center'
+    );
+  }
+
+  // 已有表格/账单文件时，「分析/总结/解读」应进表格问答，而不是报告 Skill
+  const ctxBag = (context || {}) as Record<string, unknown>;
+  const hasFileForAnalysis = Boolean(
+    ctxBag.filePublicUrl || ctxBag.fileLocalPath
+  );
+  if (
+    hasFileForAnalysis &&
+    /分析|总结|解读|统计|趋势|环比|同比|洞察/.test(message) &&
+    /表格|账单|流水|数据|明细|文件|excel|xlsx|csv/i.test(message) &&
+    !messageWantsHtmlReport(message)
+  ) {
+    return tryRouteSkill(
+      skills,
+      'spreadsheet-qa',
+      '降级：表格分析话术 → spreadsheet-qa'
+    );
+  }
+
+  // 「生成某月账单 + html」应先走对账（文件交付后再 composes 出报告）；
+  // 否则会被下面 html 分支抢到报告 Skill，而报告 Skill 没有申请能力。
+  const billish = /账单|对账|明细|汇总|流水|TRAN_|下载中心|交易/i.test(message);
+  if (
+    billish &&
+    intentForReconciliation(
+      message,
+      (context || {}) as Record<string, unknown>
+    ) === 'GENERATE'
+  ) {
+    return tryRouteSkill(
+      skills,
+      'recon-download-center',
+      '降级：账单生成意图 → recon-download-center'
     );
   }
 
@@ -300,7 +336,7 @@ export async function routeSkillForMessage(params: {
   if (fallback) {
     return {
       ...fallback,
-      reason: `${llm.llmFailed ? '路由模型不可用' : '路由模型未命中'}｜${fallback.reason}`,
+      reason: `${llm.llmFailed ? '路由模型未给出有效结果' : '路由模型未命中'}｜${fallback.reason}`,
     };
   }
 

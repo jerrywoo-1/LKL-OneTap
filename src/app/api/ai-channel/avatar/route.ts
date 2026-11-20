@@ -103,22 +103,6 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: '请选择图片文件' }, { status: 400 });
     }
 
-    const mime = file.type;
-    const nameLower = file.name.toLowerCase();
-    let ext: AgentAvatarExt | null = null;
-    if (mime === 'image/png' || nameLower.endsWith('.png')) ext = 'png';
-    else if (mime === 'image/jpeg' || nameLower.endsWith('.jpg') || nameLower.endsWith('.jpeg'))
-      ext = 'jpg';
-    else if (mime === 'image/webp' || nameLower.endsWith('.webp')) ext = 'webp';
-    else if (mime === 'image/svg+xml' || nameLower.endsWith('.svg')) ext = 'svg';
-
-    if (!ext) {
-      return NextResponse.json(
-        { success: false, error: '仅支持 PNG / JPG / WebP / SVG' },
-        { status: 400 }
-      );
-    }
-
     const buffer = Buffer.from(await file.arrayBuffer());
     if (buffer.length > MAX_BYTES) {
       return NextResponse.json(
@@ -127,17 +111,27 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (ext === 'png' && !isPngBuffer(buffer)) {
-      return NextResponse.json({ success: false, error: 'PNG 文件校验失败' }, { status: 400 });
+    // 以文件头为准。扩展名或 MIME 写成 PNG、内容却是 JPG 时，旧逻辑会误报「PNG 文件校验失败」。
+    let ext: AgentAvatarExt | null = null;
+    if (isPngBuffer(buffer)) ext = 'png';
+    else if (isJpegBuffer(buffer)) ext = 'jpg';
+    else if (isWebpBuffer(buffer)) ext = 'webp';
+    else {
+      const text = buffer.toString('utf8');
+      if (text.slice(0, 8000).toLowerCase().includes('<svg')) {
+        assertSafeSvgContent(text);
+        ext = 'svg';
+      }
     }
-    if (ext === 'jpg' && !isJpegBuffer(buffer)) {
-      return NextResponse.json({ success: false, error: 'JPG 文件校验失败' }, { status: 400 });
-    }
-    if (ext === 'webp' && !isWebpBuffer(buffer)) {
-      return NextResponse.json({ success: false, error: 'WebP 文件校验失败' }, { status: 400 });
-    }
-    if (ext === 'svg') {
-      assertSafeSvgContent(buffer.toString('utf8'));
+
+    if (!ext) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: '无法识别图片内容。请上传真实的 PNG、JPG、WebP 或 SVG，不要只改扩展名。',
+        },
+        { status: 400 }
+      );
     }
 
     const filename = `${channelCode}.${ext}`;

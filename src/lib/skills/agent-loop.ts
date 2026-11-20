@@ -71,6 +71,7 @@ import {
   resolveSkillTurnIntent,
 } from '@/lib/skills/skill-turn-intent';
 import {
+  isSkillAutoContinue,
   isSkillCancel,
   isSkillConfirm,
   isSkillContinue,
@@ -91,6 +92,25 @@ import {
   isNbillAskForTaskTool,
   tryReuseNbillAskTask,
 } from '@/lib/skills/recon-ask-reuse';
+import { recordSkillInvocation } from '@/lib/skills/skill-invocation-log';
+import {
+  buildCodedReconTools,
+  canAutoResumeReconJob,
+  isReconWorkflowSkill,
+  reconPollSliceMs,
+} from '@/lib/skills/recon-workflow';
+import {
+  classifyStepOutcome,
+  type StepOutcome,
+} from '@/lib/skills/step-outcome';
+import {
+  AgentTrace,
+  buildObservation,
+  shouldEscalate,
+  type EscalationDecision,
+  type EscalationHandler,
+  type ToolObservation,
+} from '@/lib/skills/agent-observation';
 import { evaluateTerminalGate } from '@/lib/skills/terminal-gate';
 import { detectReconClarifyNeed } from '@/lib/skills/recon-clarify';
 import type {
@@ -103,6 +123,16 @@ import type {
 const MAX_STEPS_PER_TURN = 10;
 /** 申请成功后稍等再查，给下载中心入库时间 */
 const AFTER_ASK_SETTLE_MS = 4000;
+
+/** 工具执行器签名；测试/回放可注入假实现，生产用 executeSkillTool */
+export type SkillToolExecutor = (params: {
+  skillId: string;
+  tool: SkillToolDefinition;
+  context: SkillContext;
+  maxAmountFen: number;
+  overrides?: Record<string, unknown>;
+  credentials?: SkillCredentialBinding | null;
+}) => Promise<{ result: SkillToolResult; context: SkillContext }>;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -210,7 +240,11 @@ function buildChatPreview(
   return undefined;
 }
 
-function deliveryFooter(ctx: SkillContext, jobStatus: string): string {
+function deliveryFooter(
+  ctx: SkillContext,
+  jobStatus: string,
+  opts?: { autoContinue?: boolean; terminalAsk?: boolean }
+): string {
   const bag = ctx as Record<string, unknown>;
   const reportUrl =
     typeof bag.reportPublicUrl === 'string' ? bag.reportPublicUrl.trim() : '';
@@ -239,7 +273,9 @@ function deliveryFooter(ctx: SkillContext, jobStatus: string): string {
     return '任务步骤已跑完。若尚未生成文件，请检查查询是否返回 filePath。';
   }
   if (jobStatus === 'failed') {
-    return '任务已停止（某步失败）。可点「继续」从失败步重试，或重新描述目标。';
+    return opts?.terminalAsk
+      ? '任务已停止。再点「继续」不会恢复这一步。请根据上面的原因调整后重新开始。'
+      : '任务已停止（某步失败）。可点「继续」从失败步重试，或重新描述目标。';
   }
   if (jobStatus === 'running') {
     const bag2 = ctx as Record<string, unknown>;
@@ -248,9 +284,13 @@ function deliveryFooter(ctx: SkillContext, jobStatus: string): string {
     const hasReport =
       typeof bag2.reportPublicUrl === 'string' && bag2.reportPublicUrl.trim();
     if (!hasFile && !hasReport) {
-      return '交付尚未完成（终态产物未就绪）。可点「继续」接着拉取/加载，勿当作已成功。';
+      return opts?.autoContinue
+        ? '交付尚未完成。系统会自动继续查询，不必点「继续」。'
+        : '交付尚未完成（终态产物未就绪）。可点「继续」接着拉取/加载，勿当作已成功。';
     }
-    return '本轮步骤未全部跑完，可点「继续」接着交付。';
+    return opts?.autoContinue
+      ? '本轮步骤未全部跑完，系统会自动接着执行。'
+      : '本轮步骤未全部跑完，可点「继续」接着交付。';
   }
   return '';
 }
@@ -293,6 +333,8 @@ function formatEmptyQueryPollSummary(opts: {
   elapsedSec: number;
   lastResult: SkillToolResult;
   canContinue: boolean;
+  /** 将由前端静默再发一轮 */
+  autoContinue?: boolean;
 }): string {
   const filters =
     typeof opts.lastResult.summary?.queryFilters === 'string'
@@ -306,9 +348,11 @@ function formatEmptyQueryPollSummary(opts: {
   if (filters) lines.push(`- 条件：${filters}`);
   lines.push('');
   lines.push(
-    opts.canContinue
-      ? '可点「继续」再查，或稍后再试。若长期为空，请核对凭证 **userId（商户号）** 与 **环境（测试/生产）** 后点「重新开始」。'
-      : '请核对凭证 userId 与环境后，重新描述账单条件再申请。'
+    opts.autoContinue
+      ? '任务可能仍在入库。系统会自动继续查询，不必点「继续」。若长时间仍为空，请核对凭证 **userId（商户号）** 与 **环境（测试/生产）**。'
+      : opts.canContinue
+        ? '可点「继续」再查，或稍后再试。若长期为空，请核对凭证 **userId（商户号）** 与 **环境（测试/生产）** 后点「重新开始」。'
+        : '请核对凭证 userId 与环境后，重新描述账单条件再申请。'
   );
   return lines.join('\n');
 }
@@ -463,8 +507,8 @@ function explainGatewayFailure(code?: string, error?: string): string {
     return [
       '',
       '**说明**：`OP90001` 来自拉卡拉开放平台网关（常见：上游异常、签名/证书与环境不匹配、或必填参数不符合档案）。',
-      '请核对凭证组合「开发参数.env」与 AppID/证书是否同属生产；也可到「调试」用同一参数试跑 `askForTask`。',
-      '点「继续」可从失败步重试；点「重新开始」会按原目标重开任务。',
+      '请核对凭证组合「开发参数.env」与 AppID/证书是否同属同一环境；也可到「调试」用同一参数试跑。',
+      '核对后再点「重新开始」。重复点「继续」不会绕过这次网关错误。',
     ].join('\n');
   }
   return '';
@@ -483,6 +527,58 @@ function findTool(def: SkillDefinition, toolId: string): SkillToolDefinition | n
   return def.tools.find((t) => t.id === toolId) || null;
 }
 
+function outcomeFromFailedStep(
+  def: SkillDefinition,
+  job: AgentJob | null | undefined
+): StepOutcome | null {
+  if (!job) return null;
+  const step = job.steps.find((s) => s.status === 'failed');
+  if (!step) return null;
+  const tool = findTool(def, step.toolId);
+  if (!tool) return { kind: 'retry_step', reason: step.note || 'tool_missing' };
+  return classifyStepOutcome({
+    definition: def,
+    tool,
+    result: { ok: false, code: step.note, msg: step.note, error: step.note },
+  });
+}
+
+/** 策略给出改道工具后：当前步记完成，游标切到新工具序列。 */
+function applySwitchPath(
+  job: AgentJob,
+  def: SkillDefinition,
+  outcome: Extract<StepOutcome, { kind: 'switch_path' }>
+): AgentJob | null {
+  const pipe = outcome.toolIds
+    .map((id) => findTool(def, id))
+    .filter((tool): tool is SkillToolDefinition => Boolean(tool));
+  if (!pipe.length) return null;
+  const steps = job.steps.map((s) => ({ ...s }));
+  const failedIdx = steps.findIndex((s) => s.status === 'failed');
+  const idx =
+    failedIdx >= 0
+      ? failedIdx
+      : Math.min(Math.max(0, job.cursor), Math.max(0, steps.length - 1));
+  const cur = steps[idx];
+  if (cur) {
+    cur.status = 'done';
+    cur.note = outcome.reason;
+  }
+  const nextId = steps[idx + 1]?.toolId;
+  const nextSteps =
+    nextId === pipe[0]!.id
+      ? steps
+      : [...steps.slice(0, idx + 1), ...toSteps(pipe)];
+  if (idx + 1 >= nextSteps.length) return null;
+  return touchJob({
+    ...job,
+    steps: nextSteps,
+    cursor: idx + 1,
+    status: 'running',
+    pending: null,
+  });
+}
+
 /**
  * 尝试以 AgentLoop 处理本轮；返回 null 表示未接管，调用方走原 Skill。
  */
@@ -498,9 +594,17 @@ export async function tryRunAgentLoop(params: {
     phase?: 'understanding' | 'tool' | 'reasoning' | 'answering';
     toolName?: string;
   }) => void;
+  /** 回合轨迹（可选）；调用方决定落库/打印 */
+  trace?: AgentTrace;
+  /** 观察层升级处理器（可选）；仅当 Skill 配置了 escalate_on 时被调用 */
+  escalate?: EscalationHandler;
+  /** 测试/回放注入；缺省用真实执行器 */
+  deps?: { executeTool?: SkillToolExecutor };
 }): Promise<SkillTurnResult | null> {
   const def = params.definition;
   const message = params.message.trim();
+  const runTool: SkillToolExecutor =
+    params.deps?.executeTool ?? executeSkillTool;
   let ctx: SkillContext = { ...(params.context || {}) };
   if (ctx.job && !parseAgentJob(ctx.job)) {
     ctx.job = null;
@@ -811,15 +915,27 @@ export async function tryRunAgentLoop(params: {
     !messageHasTaskIdHint(message) &&
     !ctx.pendingClarify
   ) {
-    const clarify = detectReconClarifyNeed(message, { skillId: def.id });
+    const clarify = detectReconClarifyNeed(message, {
+      skillId: def.id,
+      context: ctx as Record<string, unknown>,
+    });
     if (clarify) {
+      const monthMatch = message.match(/(?:^|[^\d])([1-9]|1[0-2])\s*月/);
+      const nowYear = new Date().getFullYear();
+      const clarifySuggestions =
+        clarify.reason === 'DATE_AMBIGUOUS' && monthMatch
+          ? [
+              `${nowYear}年${monthMatch[1]}月`,
+              `${nowYear - 1}年${monthMatch[1]}月`,
+            ]
+          : clarify.reason === 'TASKTYPE_UNCLEAR'
+            ? ['交易明细', '按日汇总', '按商户汇总']
+            : clarify.reason === 'TOO_VAGUE'
+              ? ['昨天的交易明细', '2026年9月按日汇总']
+              : [];
       return {
         handled: true,
-        content: [
-          `需要补充一下信息再继续（\`${clarify.reason}\`）：`,
-          '',
-          clarify.prompt,
-        ].join('\n'),
+        content: ['需要补充一下信息再继续：', '', clarify.prompt].join('\n'),
         context: {
           ...ctx,
           pendingClarify: {
@@ -829,7 +945,9 @@ export async function tryRunAgentLoop(params: {
         },
         tools: [],
         steps: [turnIntent.reason, `澄清：${clarify.reason}`],
-        suggestions: await suggest(clarify.prompt, { context: ctx }),
+        suggestions: clarifySuggestions.length
+          ? clarifySuggestions
+          : await suggest(clarify.prompt, { context: ctx }),
       };
     }
   }
@@ -1054,12 +1172,44 @@ export async function tryRunAgentLoop(params: {
     (isSkillContinue(message) || slotFillRetry) &&
     ctx.job?.status === 'failed'
   ) {
-    ctx.job = resumeFailedJob(ctx.job);
-    ctx.pending = null;
-    stepsLog.push(
-      slotFillRetry ? '补参后自动续跑：从失败步骤重试' : '续跑：从失败步骤重试'
-    );
+    const failedOutcome = outcomeFromFailedStep(def, ctx.job);
+    if (failedOutcome?.kind === 'switch_path') {
+      const diverted = applySwitchPath(ctx.job, def, failedOutcome);
+      if (diverted) {
+        ctx.job = diverted;
+        ctx.pending = null;
+        stepsLog.push(`续跑：${failedOutcome.message}`);
+        emit(stepsLog[stepsLog.length - 1]!);
+      } else {
+        ctx.job = resumeFailedJob(ctx.job);
+        ctx.pending = null;
+        stepsLog.push('续跑：从失败步骤重试');
+      }
+    } else if (failedOutcome?.kind === 'terminal' && !slotFillRetry) {
+      return {
+        handled: true,
+        content: [formatJobProgress(ctx.job), '', failedOutcome.message].join('\n'),
+        context: ctx,
+        tools: toolsAcc,
+        steps: [...stepsLog, `终态失败：${failedOutcome.reason}`],
+        suggestions: await suggest(failedOutcome.message, { gate: 'restart' }),
+      };
+    } else {
+      ctx.job = resumeFailedJob(ctx.job);
+      ctx.pending = null;
+      stepsLog.push(
+        slotFillRetry ? '补参后自动续跑：从失败步骤重试' : '续跑：从失败步骤重试'
+      );
+    }
   } else if (isSkillContinue(message) && ctx.job?.status === 'running') {
+    if (
+      agentPolicy.runtime === 'workflow' &&
+      !isSkillAutoContinue(message)
+    ) {
+      ctx.job = { ...ctx.job, pollSpentMs: 0, autoResumeCount: 0 };
+      stepsLog.push('用户继续：重置查询时长后接着跑');
+      emit(stepsLog[stepsLog.length - 1]!);
+    }
     if (ctx.job.cursor < ctx.job.steps.length) {
       stepsLog.push('续跑：继续未完成步骤');
     } else {
@@ -1084,7 +1234,8 @@ export async function tryRunAgentLoop(params: {
     }
 
     stepsLog.push(`确认执行：${tool.label}`);
-    const { result, context: next } = await executeSkillTool({
+    const beforeConfirm = { ...(ctx as Record<string, unknown>) };
+    const { result, context: next } = await runTool({
       skillId: def.id,
       tool,
       context: ctx,
@@ -1100,6 +1251,16 @@ export async function tryRunAgentLoop(params: {
       result,
     });
     blocks.push(formatToolBlock(tool, result));
+    params.trace?.push('observation', {
+      ...buildObservation({
+        seq: 0,
+        tool,
+        result,
+        context: ctx,
+        before: beforeConfirm,
+      }),
+      phase: 'confirm',
+    });
 
     if (ctx.job) {
       const job = { ...ctx.job, steps: [...ctx.job.steps] };
@@ -1109,16 +1270,49 @@ export async function tryRunAgentLoop(params: {
         cur.note = result.ok ? result.code || 'ok' : result.error || result.msg;
       }
       job.pending = null;
-      if (result.ok) {
+      const outcome = classifyStepOutcome({ definition: def, tool, result });
+      if (outcome.kind === 'advance') {
         job.cursor = job.cursor + 1;
         job.status = 'running';
+        ctx.job = touchJob(job);
+        ctx.pending = null;
+      } else if (outcome.kind === 'switch_path') {
+        const diverted = applySwitchPath(touchJob(job), def, outcome);
+        if (!diverted) {
+          job.status = 'failed';
+          ctx.job = touchJob(job);
+          ctx.pending = null;
+          return {
+            handled: true,
+            content: `${blocks.join('\n\n')}\n\n${formatJobProgress(ctx.job)}\n\n改道失败：没有可执行的后续工具。请点「重新开始」。`,
+            context: syncPendingFromJob(ctx),
+            tools: toolsAcc,
+            steps: stepsLog,
+            suggestions: await suggest('改道失败', { gate: 'restart' }),
+          };
+        }
+        ctx.job = diverted;
+        ctx.pending = null;
+        blocks.push(`### ${tool.label}\n${outcome.message}`);
+        stepsLog.push(`改道：${outcome.reason}`);
+        emit(stepsLog[stepsLog.length - 1]!, tool.label);
+      } else if (outcome.kind === 'terminal') {
+        job.status = 'failed';
+        ctx.job = touchJob(job);
+        ctx.pending = null;
+        return {
+          handled: true,
+          content: `${blocks.join('\n\n')}\n\n${formatJobProgress(ctx.job)}\n\n${outcome.message}`,
+          context: syncPendingFromJob(ctx),
+          tools: toolsAcc,
+          steps: stepsLog,
+          suggestions: await suggest(outcome.message, { gate: 'restart' }),
+        };
       } else {
         // 失败留在当前步，便于「继续」重试，勿前移 cursor
         job.status = 'failed';
-      }
-      ctx.job = touchJob(job);
-      ctx.pending = null;
-      if (!result.ok) {
+        ctx.job = touchJob(job);
+        ctx.pending = null;
         return {
           handled: true,
           content: `${blocks.join('\n\n')}\n\n${formatJobProgress(ctx.job)}\n\n步骤失败，任务已停止。可点「继续」重试本步，或「重新开始」。`,
@@ -1130,8 +1324,46 @@ export async function tryRunAgentLoop(params: {
       }
     } else {
       ctx.pending = null;
-      // 无 job 的遗留 pending：确认成功后由规划器根据 Memory 续跑
-      if (result.ok) {
+      const outcome = classifyStepOutcome({ definition: def, tool, result });
+      if (outcome.kind === 'switch_path') {
+        const pipe = outcome.toolIds
+          .map((id) => findTool(def, id))
+          .filter((item): item is SkillToolDefinition => Boolean(item));
+        if (!pipe.length) {
+          return {
+            handled: true,
+            content: `${blocks.join('\n\n')}\n\n改道失败：没有可执行的后续工具。请点「重新开始」。`,
+            context: ctx,
+            tools: toolsAcc,
+            steps: stepsLog,
+            suggestions: await suggest('改道失败', { gate: 'restart' }),
+          };
+        }
+        const now = new Date().toISOString();
+        ctx.job = {
+          id: newJobId(),
+          goal: outcome.reason,
+          skillId: def.id,
+          status: 'running',
+          steps: toSteps(pipe),
+          cursor: 0,
+          pending: null,
+          createdAt: now,
+          updatedAt: now,
+        };
+        blocks.push(`### ${tool.label}\n${outcome.message}`);
+        stepsLog.push(`改道：${outcome.reason}`);
+        emit(stepsLog[stepsLog.length - 1]!, tool.label);
+      } else if (outcome.kind === 'terminal') {
+        return {
+          handled: true,
+          content: `${blocks.join('\n\n')}\n\n${outcome.message}`,
+          context: ctx,
+          tools: toolsAcc,
+          steps: stepsLog,
+          suggestions: await suggest(outcome.message, { gate: 'restart' }),
+        };
+      } else if (outcome.kind === 'advance') {
         ctx = recordToolResultInMemory({
           ctx,
           def,
@@ -1210,13 +1442,34 @@ export async function tryRunAgentLoop(params: {
       ctx as Record<string, unknown>
     );
 
-    // —— 新建计划（LLM + Memory；启发式仅降级）——
-    let { tools: planned, plan } = await resolveToolOrchestrationPlan({
-      message: planMessage,
-      definition: def,
-      config: params.config,
-      context: ctx as Record<string, unknown>,
-    });
+    // 账单：代码工作流。其它 Skill 仍走 LLM 规划。
+    let { tools: planned, plan } = isReconWorkflowSkill(def.id)
+      ? (() => {
+          const coded = buildCodedReconTools({
+            def,
+            message: planMessage,
+            context: ctx as Record<string, unknown>,
+            routeIntent: planRoute,
+          });
+          return {
+            tools: coded.tools,
+            plan: {
+              intent: 'multi_step' as const,
+              skillId: def.id,
+              steps: coded.tools.map((t) => ({ toolId: t.id })),
+              confidence: 0.95,
+              source: 'heuristic' as const,
+              reason: coded.notes.join('；') || '账单工作流',
+              modelThinking: undefined as string | undefined,
+            },
+          };
+        })()
+      : await resolveToolOrchestrationPlan({
+          message: planMessage,
+          definition: def,
+          config: params.config,
+          context: ctx as Record<string, unknown>,
+        });
     {
       const checked = preflightCheckForReconciliation({
         tools: planned,
@@ -1226,7 +1479,11 @@ export async function tryRunAgentLoop(params: {
         routeIntent: planRoute,
       });
       planned = checked.tools;
-      for (const n of checked.notes) stepsLog.push(n);
+      if (!isReconWorkflowSkill(def.id)) {
+        for (const n of checked.notes) stepsLog.push(n);
+      } else if (!stepsLog.some((s) => s.includes('账单工作流'))) {
+        stepsLog.push('账单工作流：代码编排，不使用模型规划');
+      }
       if (checked.error === 'ROUTE_REPLAY') {
         // 交给上方 replay 已处理；此处若落到规划则再试产物回放
         const served = tryServeArtifactFromMemory({
@@ -1278,14 +1535,21 @@ export async function tryRunAgentLoop(params: {
       emit(`模型思考（规划）：${plan.modelThinking}`, '规划', 'reasoning');
     }
 
-    // 「继续」但无残留 job：按会话 Memory 请规划器补齐；再降级到文件管线启发式
+    // 「继续」但无残留 job：账单用代码管线；其它 Skill 再请规划器
     if (planned.length < 1 && isSkillContinue(message)) {
-      const cont = await resolveToolOrchestrationPlan({
-        message: '根据当前会话 Memory，继续完成尚未完成的步骤',
-        definition: def,
-        config: params.config,
-        context: ctx as Record<string, unknown>,
-      });
+      const cont = isReconWorkflowSkill(def.id)
+        ? {
+            tools: [] as SkillToolDefinition[],
+            plan: {
+              reason: '账单续跑：不调用模型规划',
+            },
+          }
+        : await resolveToolOrchestrationPlan({
+            message: '根据当前会话 Memory，继续完成尚未完成的步骤',
+            definition: def,
+            config: params.config,
+            context: ctx as Record<string, unknown>,
+          });
       if (cont.tools.length) {
         planned = cont.tools;
         stepsLog.push(cont.plan.reason);
@@ -1330,6 +1594,25 @@ export async function tryRunAgentLoop(params: {
         stepsLog.push(
           `启发式降级管线：${pipe.map((t) => t.id).join('→')}`
         );
+      }
+    }
+
+    if (planned.length < 1) {
+      // 表格分析：已有文件时直接落 analyze_spreadsheet，
+      // 避免「分析总结」被当成未识别工具
+      const qaTool = def.tools.find(
+        (t) => t.id === 'analyze_spreadsheet' || t.api_id === 'analyze_spreadsheet'
+      );
+      const hasFileForQa =
+        typeof (ctx as Record<string, unknown>).filePublicUrl === 'string' &&
+        String((ctx as Record<string, unknown>).filePublicUrl).trim();
+      if (
+        qaTool &&
+        hasFileForQa &&
+        /分析|总结|解读|统计|趋势|环比|同比/.test(planMessage)
+      ) {
+        planned = [qaTool];
+        stepsLog.push(`分析降级：直接执行 ${qaTool.id}`);
       }
     }
 
@@ -1396,6 +1679,10 @@ export async function tryRunAgentLoop(params: {
 
   // —— 执行循环 ——
   let executed = 0;
+  let autoContinue = false;
+  let agentReplans = 0;
+  const observations: ToolObservation[] = [];
+  let escalationUsed = false;
   while (ctx.job && ctx.job.status === 'running' && executed < MAX_STEPS_PER_TURN) {
     const job = { ...ctx.job, steps: [...ctx.job.steps] };
     if (job.cursor >= job.steps.length) {
@@ -1554,6 +1841,7 @@ export async function tryRunAgentLoop(params: {
         context: ctx,
         credentials: params.credentials,
         formatBlock: formatToolBlock,
+        executeTool: params.deps?.executeTool,
       });
       if (recovered.tools.length) {
         toolsAcc.push(...recovered.tools);
@@ -1573,7 +1861,8 @@ export async function tryRunAgentLoop(params: {
       }
     }
 
-    const { result, context: next } = await executeSkillTool({
+    const beforeExec = { ...(ctx as Record<string, unknown>) };
+    const { result, context: next } = await runTool({
       skillId: def.id,
       tool,
       context: ctx,
@@ -1590,6 +1879,75 @@ export async function tryRunAgentLoop(params: {
     });
     blocks.push(formatToolBlock(tool, result));
     executed += 1;
+
+    // —— 观察层：把工具结果归一化，异常时升级给模型/用户（默认不启用）——
+    const observation = buildObservation({
+      seq: observations.length + 1,
+      tool,
+      result,
+      context: ctx,
+      before: beforeExec,
+      previous: observations[observations.length - 1] || null,
+    });
+    observations.push(observation);
+    params.trace?.push('observation', { ...observation });
+
+    if (
+      !escalationUsed &&
+      params.escalate &&
+      shouldEscalate(agentPolicy.escalate_on, observation)
+    ) {
+      escalationUsed = true;
+      let decision: EscalationDecision | null = null;
+      try {
+        decision = await params.escalate({
+          definition: def,
+          context: ctx,
+          observation,
+          recent: observations,
+        });
+      } catch (err) {
+        stepsLog.push(
+          `升级失败：${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+      params.trace?.push('escalation', { observation, decision });
+
+      if (decision?.kind === 'ask_user') {
+        if (ctx.job) {
+          const paused = { ...ctx.job, steps: [...ctx.job.steps] };
+          const cur = { ...paused.steps[paused.cursor] };
+          cur.status = 'pending';
+          cur.note = observation.rawStatus || observation.status;
+          paused.steps[paused.cursor] = cur;
+          paused.status = 'running';
+          paused.pending = null;
+          ctx.job = touchJob(paused);
+          ctx.pending = null;
+        }
+        stepsLog.push(`升级询问：${decision.reason}`);
+        return {
+          handled: true,
+          content: [
+            blocks.join('\n\n'),
+            decision.question,
+            ctx.job ? formatJobProgress(ctx.job) : '',
+          ]
+            .filter(Boolean)
+            .join('\n\n'),
+          context: syncPendingFromJob(ctx),
+          tools: toolsAcc,
+          steps: stepsLog,
+          suggestions: ['继续', '重新开始'],
+        };
+      }
+      if (decision?.kind === 'retry') {
+        stepsLog.push(`升级重试：${decision.reason}`);
+        emit(stepsLog[stepsLog.length - 1]!, tool.label);
+        continue;
+      }
+      stepsLog.push(`升级继续：${decision?.reason || '未给出决策'}`);
+    }
 
     let lastResult = result;
 
@@ -1615,6 +1973,13 @@ export async function tryRunAgentLoop(params: {
         String(r.error || r.summary?.message || '')
       );
     const queryNeedsAutoPoll = (r: SkillToolResult) => {
+      const outcome = classifyStepOutcome({
+        definition: def,
+        tool,
+        result: r,
+        context: ctx as Record<string, unknown>,
+      });
+      if (outcome.kind === 'wait') return Boolean(ctxTaskId()) && !ctx.filePath;
       if (!(tool.capture || []).includes('filePath')) return false;
       if (!ctxTaskId()) return false;
       if (ctx.filePath) return false;
@@ -1626,11 +1991,19 @@ export async function tryRunAgentLoop(params: {
       return kind === 'progress' || kind === 'unknown' || !ctx.filePath;
     };
 
-    // 对账查询：同轮自动轮询至拿到 filePath 或终态/超时（退避 + 总时长上限，不占用步骤配额）
+    // 对账查询：本请求只轮询一个时间片；未完成则自动续跑，不在一次请求里睡满总时长
     let pollCount = 0;
     let pollElapsedMs = 0;
-    if (queryNeedsAutoPoll(lastResult)) {
-      const pollCfg = agentPolicy.poll;
+    const pollCfg = agentPolicy.poll;
+    const spentBefore = ctx.job?.pollSpentMs || 0;
+    const sliceMs =
+      agentPolicy.runtime === 'workflow'
+        ? reconPollSliceMs({
+            spentMs: spentBefore,
+            maxDurationMs: pollCfg.maxDurationMs,
+          })
+        : pollCfg.maxDurationMs;
+    if (queryNeedsAutoPoll(lastResult) && sliceMs > 0) {
       // 轮询过程只进 steps 进度，不把每次空查询长文刷进用户气泡
       if (isEmptyListResult(lastResult) && blocks.length) {
         blocks.pop();
@@ -1643,7 +2016,7 @@ export async function tryRunAgentLoop(params: {
         await sleep(AFTER_ASK_SETTLE_MS);
       }
       const pollStarted = Date.now();
-      const pollDeadline = pollStarted + pollCfg.maxDurationMs;
+      const pollDeadline = pollStarted + sliceMs;
       let interval = pollCfg.baseIntervalMs;
       while (Date.now() < pollDeadline) {
         if (!queryNeedsAutoPoll(lastResult)) break;
@@ -1653,7 +2026,7 @@ export async function tryRunAgentLoop(params: {
         );
         emit(stepsLog[stepsLog.length - 1]!, tool.label);
         await sleep(interval);
-        const polled = await executeSkillTool({
+        const polled = await runTool({
           skillId: def.id,
           tool,
           context: ctx,
@@ -1702,8 +2075,18 @@ export async function tryRunAgentLoop(params: {
       pollElapsedMs = Date.now() - pollStarted;
     }
 
+    if (ctx.job && pollElapsedMs > 0) {
+      ctx.job = {
+        ...ctx.job,
+        pollSpentMs: (ctx.job.pollSpentMs || 0) + pollElapsedMs,
+      };
+    }
+
     const pollElapsedSec = () =>
-      Math.max(1, Math.round((pollElapsedMs || agentPolicy.poll.maxDurationMs) / 1000));
+      Math.max(
+        1,
+        Math.round(((ctx.job?.pollSpentMs || pollElapsedMs) || 1000) / 1000)
+      );
 
     const job2 = ctx.job
       ? { ...ctx.job, steps: [...ctx.job.steps] }
@@ -1717,13 +2100,70 @@ export async function tryRunAgentLoop(params: {
         )
       : lastResult.error || lastResult.msg;
     job2.steps[job2.cursor] = st;
+    const armAutoResume = () => {
+      if (agentPolicy.runtime !== 'workflow') return false;
+      if (!canAutoResumeReconJob(job2, pollCfg.maxDurationMs)) return false;
+      job2.autoResumeCount = (job2.autoResumeCount || 0) + 1;
+      autoContinue = true;
+      return true;
+    };
     if (!lastResult.ok) {
+      const outcome = classifyStepOutcome({
+        definition: def,
+        tool,
+        result: lastResult,
+      });
+      if (
+        outcome.kind === 'switch_path' &&
+        !looksLikeNbillTaskId((ctx as Record<string, unknown>).taskId)
+      ) {
+        const diverted = applySwitchPath(job2, def, outcome);
+        if (diverted) {
+          ctx.job = diverted;
+          blocks.push(`### ${tool.label}\n${outcome.message}`);
+          stepsLog.push(`改道：${outcome.reason}`);
+          emit(stepsLog[stepsLog.length - 1]!, tool.label);
+          continue;
+        }
+      }
+      if (
+        outcome.kind === 'retry_step' &&
+        agentPolicy.runtime === 'agent' &&
+        agentReplans < 1
+      ) {
+        agentReplans += 1;
+        const cont = await resolveToolOrchestrationPlan({
+          message: `上一步 ${tool.label}（${tool.id}）失败：${outcome.reason}。改选后续工具完成目标，不要重复刚刚失败的同一次调用。`,
+          definition: def,
+          config: params.config,
+          context: ctx as Record<string, unknown>,
+        });
+        const nextTools = cont.tools.filter((item) => item.id !== tool.id);
+        if (nextTools.length) {
+          st.status = 'failed';
+          st.note = outcome.reason.slice(0, 180);
+          job2.steps[job2.cursor] = st;
+          job2.steps = [
+            ...job2.steps.slice(0, job2.cursor + 1),
+            ...toSteps(nextTools),
+          ];
+          job2.cursor += 1;
+          job2.status = 'running';
+          ctx.job = touchJob(job2);
+          stepsLog.push(
+            `有界 Agent 改选：${nextTools.map((item) => item.label).join(' → ')}`
+          );
+          emit(stepsLog[stepsLog.length - 1]!, tool.label);
+          continue;
+        }
+      }
       const emptyFail = isEmptyListResult(lastResult);
-      // 超时仍空：保持 running，可点继续；不算成功也不立刻当永久失败
+      // 超时仍空：保持 running。账单在时长内自动续跑，不立刻当永久失败
       if (emptyFail && ctxTaskId() && (tool.capture || []).includes('filePath')) {
         st.status = 'pending';
-        st.note = '任务生成超时（查询仍空）';
+        st.note = '任务生成中（查询仍空）';
         job2.steps[job2.cursor] = st;
+        const willResume = armAutoResume();
         job2.status = 'running';
         ctx.job = touchJob(job2);
         blocks.push(
@@ -1734,9 +2174,12 @@ export async function tryRunAgentLoop(params: {
             elapsedSec: pollElapsedSec(),
             lastResult,
             canContinue: true,
+            autoContinue: willResume,
           })
         );
-        stepsLog.push('轮询超时：查询仍空（可继续）');
+        stepsLog.push(
+          willResume ? '轮询时间片结束：自动续跑' : '轮询超时：查询仍空'
+        );
         emit(stepsLog[stepsLog.length - 1]!, tool.label);
         break;
       }
@@ -1768,20 +2211,25 @@ export async function tryRunAgentLoop(params: {
         st.status = 'pending';
         st.note = String(lastResult.summary?.status || '处理中');
         job2.steps[job2.cursor] = st;
+        const willResume = armAutoResume();
         job2.status = 'running';
         ctx.job = touchJob(job2);
         blocks.push(
           [
             `### ${tool.label}`,
-            `任务仍在生成（尚无文件路径），已自动查询 ${Math.max(pollCount, 1)} 次（约 ${pollElapsedSec()} 秒）。`,
+            `任务仍在生成（尚无文件路径），已查询约 ${pollElapsedSec()} 秒。`,
             ctxTaskId() ? `- 任务 Id：\`${ctxTaskId()}\`` : '',
             '',
-            '可点「继续」接着拉取。',
+            willResume
+              ? '系统会自动继续查询，不必点「继续」。'
+              : '可点「继续」接着拉取。',
           ]
             .filter(Boolean)
             .join('\n')
         );
-        stepsLog.push('轮询超时：仍无 filePath（可继续）');
+        stepsLog.push(
+          willResume ? '轮询时间片结束：仍无 filePath，自动续跑' : '轮询超时：仍无 filePath'
+        );
         emit(stepsLog[stepsLog.length - 1]!, tool.label);
         break;
       }
@@ -1826,13 +2274,55 @@ export async function tryRunAgentLoop(params: {
     return null;
   }
 
-  const chatPreview = buildChatPreview(ctx);
-  const footer = deliveryFooter(ctx, ctx.job.status);
+  // 只有声明了终态产物的 Skill 才输出「交付完成」页脚/预览；
+  // 否则表格问答这类只读 Skill 会复用会话里上一笔交付，误显示成新的交付。
+  const requiresArtifact = agentPolicy.required_artifact_keys.length > 0;
+  const chatPreview = requiresArtifact ? buildChatPreview(ctx) : undefined;
+  const terminalAsk = outcomeFromFailedStep(def, ctx.job)?.kind === 'terminal';
+  const footer = requiresArtifact
+    ? deliveryFooter(ctx, ctx.job.status, { autoContinue, terminalAsk })
+    : '';
   const content = [blocks.join('\n\n'), '', formatJobProgress(ctx.job), footer && `\n${footer}`]
     .filter(Boolean)
     .join('\n');
   const suggestions = await suggest(content.slice(0, 800), {
     context: syncPendingFromJob(ctx),
+    gate: terminalAsk ? 'restart' : undefined,
+  });
+
+  if (agentPolicy.required_artifact_keys.length > 0) {
+    const keys = agentPolicy.required_artifact_keys;
+    const delivered =
+      ctx.job.status === 'completed' &&
+      keys.every((key) => {
+        const value = (ctx as Record<string, unknown>)[key];
+        return typeof value === 'string' ? value.trim().length > 0 : value != null && value !== '';
+      });
+    const settled =
+      ctx.job.status === 'completed' ||
+      ctx.job.status === 'failed' ||
+      (ctx.job.status === 'running' && !autoContinue);
+    if (settled) {
+      void recordSkillInvocation({
+        skillId: def.id,
+        toolName: '__delivery__',
+        apiId: 'agent_run',
+        ok: delivered,
+        code: delivered
+          ? 'DELIVERED'
+          : ctx.job.status === 'failed'
+            ? 'FAILED'
+            : 'BLOCKED',
+      });
+    }
+  }
+
+  params.trace?.push('final', {
+    jobId: ctx.job.id,
+    status: ctx.job.status,
+    stepCount: ctx.job.steps.length,
+    hasFile: Boolean((ctx as Record<string, unknown>).filePublicUrl),
+    contentLength: content.length,
   });
 
   return {
@@ -1843,5 +2333,6 @@ export async function tryRunAgentLoop(params: {
     steps: stepsLog,
     suggestions,
     chatPreview,
+    autoContinue: autoContinue || undefined,
   };
 }

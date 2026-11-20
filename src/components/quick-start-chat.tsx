@@ -49,6 +49,11 @@ import { ChatWithPreviewLayout } from '@/components/chat/chat-with-preview-layou
 import { parseSmartChatSsePayload, type CozeStreamStatus, type RagTrace } from '@/lib/coze-stream-status';
 import { ChatStreamStatusIndicator } from '@/components/chat-stream-status-indicator';
 import { RagTracePanel } from '@/components/rag-trace-panel';
+import {
+  TaskDeliveryCard,
+  fmtDay,
+  taskTypeLabel,
+} from '@/components/chat/task-delivery-card';
 import { AiMessageActions } from '@/components/ai-message-actions';
 import { AiMessageMarkdown } from '@/components/chat/ai-message-markdown';
 import {
@@ -337,6 +342,11 @@ interface Message {
   ragTrace?: RagTrace;
   /** Skill / 引导用的可点击快捷选项 */
   suggestions?: string[];
+  /**
+   * 本条消息完成交付时的上下文快照。
+   * 用于后续追问后仍保留交付卡片，而不是退回原始 Markdown。
+   */
+  deliveryContext?: SkillContext;
   /** 写操作待确认：确认后原地替换，不新开对话轮次 */
   awaitingConfirm?: boolean;
   /** 用户本条附带的历史消息引用（仅展示） */
@@ -352,6 +362,27 @@ interface OnboardingForm {
   accountType: string;
   transactionVolume: string;
   scenario: string;
+}
+
+/** 待确认操作 → 业务摘要（不把原始参数直接甩给用户） */
+function pendingFacts(
+  params: Record<string, unknown>
+): Array<[string, string]> {
+  const out: Array<[string, string]> = [];
+  const start = fmtDay(params.startDate);
+  const end = fmtDay(params.endDate) || start;
+  if (start) out.push(['账期', end && end !== start ? `${start} ~ ${end}` : start]);
+  if (params.taskType) out.push(['类型', taskTypeLabel(params.taskType)]);
+  if (params.merIds) out.push(['商户号', String(params.merIds)]);
+  if (params.orgNos) out.push(['机构号', String(params.orgNos)]);
+  if (params.out_order_no) out.push(['订单号', String(params.out_order_no)]);
+  if (params.pay_order_no) out.push(['支付单号', String(params.pay_order_no)]);
+  if (params.refund_amount != null) {
+    out.push(['退款金额', `${params.refund_amount} 分`]);
+  } else if (params.total_amount != null) {
+    out.push(['金额', `${params.total_amount} 分`]);
+  }
+  return out;
 }
 
 function renderFaqIcon(source: HomeFaqSuggestion['source'], index: number) {
@@ -456,6 +487,16 @@ export function QuickStartChat({
   const [selectedSkillId, setSelectedSkillId] = useState<string>(AUTO_SKILL_ID);
   const [skillContext, setSkillContext] = useState<SkillContext | null>(null);
   const skillContextRef = useRef<SkillContext | null>(null);
+  const handleSendRef = useRef<
+    | ((
+        text?: string,
+        aiHint?: string,
+        sendOptions?: { silent?: boolean }
+      ) => Promise<void>)
+    | null
+  >(null);
+  /** 账单轮询未完成：等本轮 loading 结束后静默再发「自动继续」 */
+  const pendingAutoContinueRef = useRef(false);
   /** 进会话异步恢复预览时，避免切走会话后仍打开旧文件 */
   const deliveryRestoreGenRef = useRef(0);
   const [selectedModelId, setSelectedModelId] = useState<string | null>(null);
@@ -475,6 +516,7 @@ export function QuickStartChat({
   );
   const [messages, setMessages] = useState<Message[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const isLoadingRef = useRef(false);
   const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
   const [isDragOverComposer, setIsDragOverComposer] = useState(false);
   /** 扣子 / OxAgent 记忆模式：是否将本对话历史参与推理 */
@@ -1337,7 +1379,14 @@ export function QuickStartChat({
                   const nextCtx = skillMeta.skillContext as SkillContext;
                   setSkillContext(nextCtx);
                   skillContextRef.current = nextCtx;
+                  // 快照到本条消息：后续追问时卡片仍可用
+                  setMessages((prev) =>
+                    prev.map((m) =>
+                      m.id === messageId ? { ...m, deliveryContext: nextCtx } : m
+                    )
+                  );
                 }
+                pendingAutoContinueRef.current = skillMeta.autoContinue === true;
                 if (skillMeta.awaitingConfirm === true) {
                   setMessages((prev) =>
                     prev.map((m) =>
@@ -1582,7 +1631,7 @@ export function QuickStartChat({
     const hasAttachments = pendingAttachments.length > 0;
     const activeQuote = sendOptions?.silent ? null : quotedMessage;
 
-    if ((!messageText && !hasAttachments && !activeQuote) || isLoading) return;
+    if ((!messageText && !hasAttachments && !activeQuote) || isLoadingRef.current) return;
 
     if (hasAttachments && !agentSupportsImages) {
       toast.error('当前 Agent（拉卡拉）不支持图片识别，请切换到扣子智能体');
@@ -1665,6 +1714,7 @@ export function QuickStartChat({
     setInputValue('');
     setQuotedMessage(null);
     setPendingAttachments([]);
+    isLoadingRef.current = true;
     setIsLoading(true);
 
     const withQuote = buildMessageWithQuote(messageText, activeQuote);
@@ -1682,9 +1732,25 @@ export function QuickStartChat({
         skillIdOverride: skillIdForSend !== selectedSkillId ? skillIdForSend : undefined,
       });
     } finally {
+      const shouldAuto = pendingAutoContinueRef.current;
+      pendingAutoContinueRef.current = false;
+      isLoadingRef.current = false;
       setIsLoading(false);
+      if (shouldAuto) {
+        window.setTimeout(() => {
+          const job = skillContextRef.current?.job;
+          if (
+            job?.status === 'running' &&
+            job.skillId === 'recon-download-center' &&
+            !skillContextRef.current?.pending
+          ) {
+            void handleSendRef.current?.('自动继续', undefined, { silent: true });
+          }
+        }, 400);
+      }
     }
   };
+  handleSendRef.current = handleSend;
 
   const handleQuoteMessage = useCallback((msg: Message) => {
     if (msg.role !== 'assistant') return;
@@ -1938,7 +2004,27 @@ export function QuickStartChat({
     return (
       <ScrollArea className="h-full w-full min-w-0 [&_[data-slot=scroll-area-viewport]]:min-w-0 [&_[data-slot=scroll-area-viewport]>div]:!block [&_[data-slot=scroll-area-viewport]>div]:max-w-full [&_[data-slot=scroll-area-viewport]>div]:min-w-0">
         <div className={cn(CHAT_MAIN_COLUMN_CLASS, 'space-y-6 py-6')}>
-          {messages.map((msg) => {
+          {(() => {
+            const isDeliveryContent = (m: Message) => {
+              const text = String(m.content || '');
+              // 真正的交付轮次必须同时具备：任务进度 + 交付完成 + 产物链接；
+              // 仅“能力介绍/检索回答”里提到「生成 HTML 报告」不算。
+              return (
+                m.role === 'assistant' &&
+                /任务进度/.test(text) &&
+                /##\s*交付完成/.test(text) &&
+                /\]\((?:\/uploads\/|https?:\/\/)/.test(text) &&
+                !/分析表格/.test(text)
+              );
+            };
+            let lastDeliveryMessageId = '';
+            for (let i = messages.length - 1; i >= 0; i--) {
+              if (isDeliveryContent(messages[i])) {
+                lastDeliveryMessageId = messages[i].id;
+                break;
+              }
+            }
+            return messages.map((msg) => {
             const visibleSuggestions =
               msg.role === 'assistant' &&
               msg.suggestions?.length &&
@@ -1946,6 +2032,22 @@ export function QuickStartChat({
               msg.id === lastAssistantMessageId
                 ? msg.suggestions.filter((s) => s !== '确认' && s !== '取消')
                 : msg.suggestions;
+            const deliveryCtx =
+              msg.deliveryContext ||
+              (msg.id === lastDeliveryMessageId ? skillContext : null);
+            const isCompletedDelivery =
+              msg.role === 'assistant' &&
+              !msg.isStreaming &&
+              deliveryCtx?.job?.status === 'completed' &&
+              Boolean(deliveryCtx.filePublicUrl || deliveryCtx.reportPublicUrl) &&
+              // 用内容形态判定交付轮次，避免表格问答复用会话里的旧产物
+              isDeliveryContent(msg);
+            const pendingTitle = (
+              skillContext?.pending?.summary || '写操作'
+            ).replace(/\s*\([^)]*\)\s*$/, '');
+            const pendingParamList = skillContext?.pending?.params
+              ? pendingFacts(skillContext.pending.params)
+              : [];
             return (
             <div
               key={msg.id}
@@ -2011,15 +2113,25 @@ export function QuickStartChat({
                         startedAt={msg.streamStartedAt ?? Date.now()}
                       />
                       {msg.ragTrace ? (
-                        <RagTracePanel trace={msg.ragTrace} defaultOpen />
+                        <RagTracePanel
+                          trace={msg.ragTrace}
+                          defaultOpen={false}
+                          showModelThinking={user?.role === 'admin'}
+                        />
                       ) : null}
                     </div>
                   ) : (
                     <>
                       {msg.role === 'assistant' ? (
-                        msg.awaitingConfirm &&
-                        skillContext?.pending &&
-                        msg.id === lastAssistantMessageId ? null : (
+                        isCompletedDelivery ? (
+                          <TaskDeliveryCard
+                            context={deliveryCtx!}
+                            rawContent={msg.content}
+                            onSend={(text) => void handleSend(text)}
+                          />
+                        ) : msg.awaitingConfirm &&
+                          skillContext?.pending &&
+                          msg.id === lastAssistantMessageId ? null : (
                           <AiMessageMarkdown
                             content={msg.content}
                             isStreaming={msg.isStreaming}
@@ -2046,8 +2158,13 @@ export function QuickStartChat({
                             aria-label="任务进度"
                           >
                             <p className="mb-1.5 text-xs font-medium text-sky-900/90 dark:text-sky-100/90">
-                              多步任务进行中
+                              正在办理
                             </p>
+                            {skillContext.job.skillId === 'recon-download-center' ? (
+                              <p className="mb-1.5 text-[11px] leading-relaxed text-sky-900/70 dark:text-sky-100/70">
+                                查询未完成时会自动接着查，不必点「继续」。
+                              </p>
+                            ) : null}
                             <ol className="mb-2 space-y-0.5 text-xs text-sky-900/80 dark:text-sky-100/80">
                               {skillContext.job.steps.map((s, i) => (
                                 <li key={s.id}>
@@ -2085,45 +2202,40 @@ export function QuickStartChat({
                           >
                             <p className="mb-1 text-xs font-medium text-amber-950 dark:text-amber-50">
                               {skillContext.job
-                                ? `任务步骤待确认：${skillContext.pending.summary || '写操作'}`
-                                : `待确认：${skillContext.pending.summary || '写操作'}`}
+                                ? `任务步骤待确认：${pendingTitle}`
+                                : `待确认：${pendingTitle}`}
                             </p>
                             <p className="mb-2 text-[11px] leading-relaxed text-amber-900/70 dark:text-amber-100/70">
-                              确认后将在本条回复内执行并更新结果，不会新增对话轮次。
+                              确认后会在本条回复内执行，并自动继续后续步骤。
                             </p>
-                            {skillContext.job?.steps?.length ? (
-                              <ol className="mb-2 space-y-0.5 text-xs text-amber-900/75 dark:text-amber-100/75">
-                                {skillContext.job.steps.map((s, i) => (
-                                  <li key={s.id}>
-                                    {i + 1}.{' '}
-                                    {s.status === 'done'
-                                      ? '✅'
-                                      : s.status === 'failed'
-                                        ? '❌'
-                                        : s.status === 'awaiting_confirm'
-                                          ? '⏸'
-                                          : '⬜'}{' '}
-                                    {s.label}
-                                  </li>
+                            {pendingParamList.length > 0 ? (
+                              <div className="mb-2 space-y-1 text-[11px] text-amber-900/85 dark:text-amber-100/85">
+                                {pendingParamList.map(([label, value]) => (
+                                  <div key={label} className="flex gap-2">
+                                    <span className="w-14 shrink-0 text-amber-900/60 dark:text-amber-100/60">
+                                      {label}
+                                    </span>
+                                    <span className="min-w-0 break-words font-medium">
+                                      {value}
+                                    </span>
+                                  </div>
                                 ))}
-                              </ol>
+                              </div>
                             ) : null}
                             {skillContext.pending.params &&
                             Object.keys(skillContext.pending.params).length > 0 ? (
-                              <ul className="mb-2 max-h-28 space-y-0.5 overflow-y-auto text-[11px] text-amber-900/80 dark:text-amber-100/80">
-                                {Object.entries(skillContext.pending.params)
-                                  .slice(0, 8)
-                                  .map(([k, v]) => (
-                                    <li key={k}>
-                                      <span className="font-medium">{k}</span>：
-                                      <code className="rounded bg-amber-100/80 px-1 dark:bg-amber-900/40">
-                                        {typeof v === 'string'
-                                          ? v
-                                          : JSON.stringify(v)}
-                                      </code>
-                                    </li>
-                                  ))}
-                              </ul>
+                              <details className="mb-2 text-[11px] text-amber-900/70 dark:text-amber-100/70">
+                                <summary className="cursor-pointer select-none hover:underline">
+                                  查看原始参数
+                                </summary>
+                                <pre className="mt-1 max-h-28 overflow-auto rounded bg-amber-100/60 p-1.5 text-[10px] leading-snug dark:bg-amber-900/30">
+                                  {JSON.stringify(
+                                    skillContext.pending.params,
+                                    null,
+                                    2
+                                  )}
+                                </pre>
+                              </details>
                             ) : null}
                             <div className="flex flex-wrap gap-2">
                               <Button
@@ -2149,7 +2261,8 @@ export function QuickStartChat({
                       {msg.role === 'assistant' &&
                         !msg.isStreaming &&
                         visibleSuggestions &&
-                        visibleSuggestions.length > 0 && (
+                        visibleSuggestions.length > 0 &&
+                        !isCompletedDelivery && (
                           <div
                             className="mt-3 flex flex-wrap gap-2"
                             role="group"
@@ -2189,7 +2302,8 @@ export function QuickStartChat({
                       {msg.role === 'assistant' && msg.ragTrace ? (
                         <RagTracePanel
                           trace={msg.ragTrace}
-                          defaultOpen={Boolean(msg.isStreaming)}
+                          defaultOpen={false}
+                          showModelThinking={user?.role === 'admin'}
                         />
                       ) : null}
                     </>
@@ -2217,7 +2331,8 @@ export function QuickStartChat({
               )}
             </div>
             );
-          })}
+            });
+          })()}
           <div ref={messagesEndRef} />
         </div>
       </ScrollArea>

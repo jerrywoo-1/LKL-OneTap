@@ -37,12 +37,12 @@ export const AI_AGENT_PROVIDER_META: Record<
   openai_rag: {
     label: 'OxAgent',
     description:
-      '拉宝侧 OxAgent 本体：人设 / 模型 / 知识 / Skill 在 AI 开放平台运营',
+      'OneTap 侧 OxAgent 本体：人设 / 模型 / 知识 / Skill 在 OneTap 运营',
   },
   ox_open: {
-    label: '拉宝 Ox（Open API）',
+    label: 'OneTap Ox（Open API）',
     description:
-      '开发者平台调用方：填写拉宝 APP & Keys 的 oxak_，经 Open API 对话（不在此运营 Ox）',
+      '调用方：填写 OneTap APP & Keys 的 oxak_，经 Open API 对话（不在此运营 Ox）',
   },
 };
 
@@ -161,11 +161,11 @@ export const AI_AGENT_PROVIDER_SCHEMAS: Record<
         required: true,
         placeholder: 'oxak_…',
         description:
-          '在拉宝「开放 → OxAgents → APP & Keys」创建应用后复制；须以 oxak_ 开头',
+          '在 OneTap「开放 → OxAgents → APP & Keys」创建应用后复制；须以 oxak_ 开头',
       },
       {
         key: 'base_url',
-        label: '拉宝 API 根地址',
+        label: 'OneTap API 根地址',
         type: 'text',
         required: false,
         placeholder: 'https://ai.example.com 或同仓 http://localhost:5001',
@@ -179,7 +179,7 @@ export const AI_AGENT_PROVIDER_SCHEMAS: Record<
         required: false,
         placeholder: 'openai_rag_xxxx（可选）',
         description:
-          '已开通多个 OxAgent 时建议指定 channel_code；不填则由拉宝按开通列表自动选择',
+          '已开通多个 OxAgent 时建议指定 channel_code；不填则由 OneTap 按开通列表自动选择',
       },
     ],
   },
@@ -253,7 +253,7 @@ export function validateAgentConfig(
     const key = String(config.api_key || '').trim();
     if (!key) return '请填写「API Key」';
     if (!key.startsWith('oxak_')) {
-      return 'API Key 须以 oxak_ 开头（拉宝 APP & Keys）';
+      return 'API Key 须以 oxak_ 开头（OneTap APP & Keys）';
     }
     return null;
   }

@@ -11,12 +11,17 @@ description: >-
 category: recon
 profile: api_orchestration
 agent:
+  runtime: workflow
   replan_every_turn: true
-  prefer_llm_plan: true
+  # 账单步骤固定，由 recon-workflow 代码编排；模型只抽槽位
+  prefer_llm_plan: false
   allow_heuristic_fallback: true
   # L3：无本地预览 URL 不得 completed
   required_artifact_keys:
     - filePublicUrl
+  # 未识别任务状态：先问用户，不再盲轮询满时间片
+  escalate_on:
+    - unknown_status
   poll:
     maxDurationMs: 180000
     baseIntervalMs: 2000

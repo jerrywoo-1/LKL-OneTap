@@ -98,7 +98,18 @@ type SkillAdminRow = {
     side_effect?: string;
   }>;
   definition: SkillDefinition;
-  stats: { total: number; success: number; fail: number };
+  stats: {
+    total: number;
+    success: number;
+    fail: number;
+    delivery?: {
+      delivered: number;
+      running: number;
+      needsHuman: number;
+      failed: number;
+      blocked: number;
+    };
+  };
 };
 
 type InvocationRow = {
@@ -588,7 +599,7 @@ export function AgentSkillPanel({ onOpenSkillDetail }: AgentSkillPanelProps = {}
                         <TableHead className="w-[100px]">类型</TableHead>
                         <TableHead className="w-[72px]">API 数</TableHead>
                         <TableHead className="w-[72px]">上限(分)</TableHead>
-                        <TableHead className="w-[120px]">调用</TableHead>
+                        <TableHead className="w-[160px]">调用 / 交付</TableHead>
                         <TableHead className="w-[88px]">对话可选</TableHead>
                         <TableHead className="w-[88px]">对客上架</TableHead>
                         <TableHead className="w-[120px] text-right">操作</TableHead>
@@ -684,15 +695,26 @@ export function AgentSkillPanel({ onOpenSkillDetail }: AgentSkillPanelProps = {}
                               {skill.config.max_amount_fen}
                             </TableCell>
                             <TableCell className="text-xs text-muted-foreground">
-                              <span className="tabular-nums">{skill.stats.total}</span>
-                              <span className="mx-1 text-border">·</span>
-                              <span className="text-emerald-600 dark:text-emerald-400 tabular-nums">
-                                {skill.stats.success}
-                              </span>
-                              <span className="mx-1 text-border">/</span>
-                              <span className="text-amber-700 dark:text-amber-300 tabular-nums">
-                                {skill.stats.fail}
-                              </span>
+                              <div>
+                                <span className="tabular-nums">{skill.stats.total}</span>
+                                <span className="mx-1 text-border">·</span>
+                                <span className="text-emerald-600 dark:text-emerald-400 tabular-nums">
+                                  {skill.stats.success}
+                                </span>
+                                <span className="mx-1 text-border">/</span>
+                                <span className="text-amber-700 dark:text-amber-300 tabular-nums">
+                                  {skill.stats.fail}
+                                </span>
+                              </div>
+                              {skill.stats.delivery ? (
+                                <div className="mt-1 tabular-nums">
+                                  交付 {skill.stats.delivery.delivered} 成功
+                                  <span className="mx-1 text-border">·</span>
+                                  {skill.stats.delivery.running + skill.stats.delivery.blocked} 未完成
+                                  <span className="mx-1 text-border">·</span>
+                                  {skill.stats.delivery.failed} 失败
+                                </div>
+                              ) : null}
                             </TableCell>
                             <TableCell>
                               <Switch

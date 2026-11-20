@@ -15,6 +15,7 @@ import {
   listSkillInvocationsPaged,
   skillInvocationStats,
 } from '@/lib/skills/skill-invocation-log';
+import { agentRunDeliveryStats } from '@/lib/skills/agent-run-store';
 import { tryRunSkillTool } from '@/lib/skills/run-assembled-skill';
 import type { SkillParamSource, SkillToolDefinition } from '@/lib/skills/skill-definition';
 
@@ -175,7 +176,10 @@ export async function GET(request: NextRequest) {
             side_effect: t.side_effect,
           })),
           definition: s,
-          stats: await skillInvocationStats(s.id),
+          stats: {
+            ...(await skillInvocationStats(s.id)),
+            delivery: await agentRunDeliveryStats(s.id),
+          },
         };
       })
     );

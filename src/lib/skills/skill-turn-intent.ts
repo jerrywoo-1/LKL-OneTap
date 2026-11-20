@@ -468,8 +468,40 @@ export function intentForReconciliation(
     return 'QUERY';
   }
 
-  // REPORT 优先
-  if (/报告|可视化|html|分析/i.test(raw)) return 'REPORT';
+  // REPORT 与 GENERATE 同时出现时（如「生成9月账单并生成html」）：先交付账单再出报告。
+  // 仅当「已有同区间文件」或话术明确指向已有文件时，才直接走 REPORT。
+  const wantsReport = /报告|可视化|html|分析/i.test(raw);
+  const billAsk =
+    /生成|申请|拉一份|下载|获取|导出|给我/.test(raw) &&
+    /账单|对账|明细|汇总|流水/.test(raw);
+  const hasPeriod =
+    /\d{4}\s*年\s*\d{1,2}\s*月|\d{1,2}\s*月|昨天|今天|前天|上月|本月|\d{4}[-/]\d{1,2}/.test(
+      raw
+    );
+  const refsExistingFile = /刚才|之前|已有|这份|该文件|根据.*文件|上传|引用/.test(
+    raw
+  );
+  const slotsBag = (slots || {}) as Record<string, unknown>;
+  const hasSourceFile = Boolean(slotsBag.filePublicUrl || slotsBag.fileLocalPath);
+  const ctxStart = String(slotsBag.startDate || '');
+  const ctxEnd = String(slotsBag.endDate || '');
+  const reqDates = parseBillDatesFromText(raw);
+  const periodMismatch = Boolean(
+    reqDates.startDate &&
+      (reqDates.startDate !== ctxStart || reqDates.endDate !== ctxEnd)
+  );
+  if (wantsReport) {
+    if (
+      billAsk &&
+      hasPeriod &&
+      (!hasSourceFile || periodMismatch) &&
+      !refsExistingFile
+    ) {
+      return 'GENERATE';
+    }
+    // REPORT 优先
+    return 'REPORT';
+  }
 
   // 明确生成/新建/没有任务 id 也要建 → GENERATE（最高优先）
   if (

@@ -593,7 +593,7 @@ export async function PATCH(request: NextRequest) {
             const t = await res.text().catch(() => '');
             return NextResponse.json({
               success: false,
-              message: `拉宝校验失败（HTTP ${res.status}）：${t.slice(0, 120)}`,
+              message: `OneTap 校验失败（HTTP ${res.status}）：${t.slice(0, 120)}`,
             });
           }
           const j = (await res.json()) as { data?: unknown[] };

@@ -1,10 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import {
-  ArrowLeft,
   Activity,
   BookOpen,
   Bot,
@@ -459,10 +457,7 @@ export function AiOpenPlatformWorkbench() {
   if (runtime && !runtime.featureEnabled) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-background px-4">
-        <p className="text-sm text-muted-foreground">AI 开放平台暂未开放</p>
-        <Button asChild variant="outline">
-          <Link href="/">返回开发者平台</Link>
-        </Button>
+        <p className="text-sm text-muted-foreground">OneTap 暂未开放</p>
       </div>
     );
   }
@@ -478,20 +473,13 @@ export function AiOpenPlatformWorkbench() {
           />
           <Separator orientation="vertical" className="h-4 opacity-30" />
           <span className="hidden text-sm font-semibold text-foreground sm:inline">
-            AI开放平台 · 拉宝
+            OneTap
           </span>
         </div>
         <div className="flex-1" />
         <div className="flex items-center gap-0.5 lg:hidden">
           <ThemeToggle className="h-9 w-9" />
         </div>
-        <Button asChild variant="ghost" size="sm" className="gap-1 shrink-0">
-          <Link href="/ai-guide">
-            <ArrowLeft className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">开发者平台</span>
-          </Link>
-        </Button>
-        <Separator orientation="vertical" className="h-4 opacity-30" />
         <UserMenu onOpenLogin={() => setLoginDialogOpen(true)} />
       </header>
 
@@ -529,7 +517,7 @@ export function AiOpenPlatformWorkbench() {
               className={railButtonClass(primaryRail === 'labao')}
             >
               <Bot className="h-5 w-5" />
-              <span className="text-[11px] font-medium">拉宝</span>
+              <span className="text-[11px] font-medium">OneTap</span>
             </button>
             <button
               type="button"
@@ -647,7 +635,7 @@ export function AiOpenPlatformWorkbench() {
           )}
         >
           <Bot className="h-5 w-5" />
-          拉宝
+          OneTap
         </button>
         <button
           type="button"
@@ -684,13 +672,6 @@ export function AiOpenPlatformWorkbench() {
             运营
           </button>
         ) : null}
-        <Link
-          href="/ai-guide"
-          className="flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px] font-medium text-muted-foreground transition-colors"
-        >
-          <ArrowLeft className="h-5 w-5" />
-          开发者
-        </Link>
       </nav>
 
       <LoginDialog open={loginDialogOpen} onOpenChange={setLoginDialogOpen} />

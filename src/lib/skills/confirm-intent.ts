@@ -12,10 +12,16 @@ export function isSkillCancel(message: string): boolean {
   );
 }
 
+/** 前端在账单轮询未完成时静默续跑；不重置查询时长 */
+export function isSkillAutoContinue(message: string): boolean {
+  return /^自动继续[!！。.\s]*$/.test(message.trim());
+}
+
 /** 续跑长任务（失败重试 / 同轮未跑完） */
 export function isSkillContinue(message: string): boolean {
-  return /^(继续|接着|往下|下一步|重试|再试一次)[!！。.\s]*$/i.test(
-    message.trim()
+  return (
+    isSkillAutoContinue(message) ||
+    /^(继续|接着|往下|下一步|重试|再试一次)[!！。.\s]*$/i.test(message.trim())
   );
 }
 

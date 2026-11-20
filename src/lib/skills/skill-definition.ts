@@ -232,7 +232,24 @@ export type SkillAgentPollConfig = {
   maxIntervalMs?: number;
 };
 
+/** 触发「执行 → 观察 → 升级」的异常类型；缺省不启用，行为与旧版一致 */
+export type AgentEscalationTrigger =
+  | 'unknown_status'
+  | 'repeated_empty'
+  | 'novel_error';
+
 export type SkillAgentPolicy = {
+  /**
+   * workflow：步骤和转移由技能策略决定，模型不改工具顺序。
+   * agent：失败后最多改选一次后续工具。
+   * 缺省时 prefer_llm_plan=false 视为 workflow，否则为 agent。
+   */
+  runtime?: 'workflow' | 'agent';
+  /**
+   * 观察层升级：命中后调用注入的 escalate 处理器（询问/重试/继续）。
+   * 空/缺省 = 不启用；启用也不改变正常路径。
+   */
+  escalate_on?: AgentEscalationTrigger[];
   /** 每轮用户话是否允许打断并重规划（默认 true） */
   replan_every_turn?: boolean;
   /** 优先 LLM 规划（默认 true）；false 则仅启发式 */
@@ -249,10 +266,12 @@ export type SkillAgentPolicy = {
 };
 
 export type ResolvedSkillAgentPolicy = {
+  runtime: 'workflow' | 'agent';
   replan_every_turn: boolean;
   prefer_llm_plan: boolean;
   allow_heuristic_fallback: boolean;
   required_artifact_keys: string[];
+  escalate_on: AgentEscalationTrigger[];
   poll: {
     maxDurationMs: number;
     baseIntervalMs: number;
@@ -367,11 +386,37 @@ export function resolveSkillAgentPolicy(
   ) {
     keys = ['reportPublicUrl'];
   }
+  const runtime: 'workflow' | 'agent' =
+    a.runtime === 'workflow' || a.runtime === 'agent'
+      ? a.runtime
+      : // 对账是代码编排：库内旧定义缺 runtime 时按 workflow，
+        // 否则单请求会按 180s 硬轮询，且前端自动续跑不生效
+        def.id === 'recon-download-center'
+        ? 'workflow'
+        : a.prefer_llm_plan === false
+          ? 'workflow'
+          : 'agent';
+  const escalateOn: AgentEscalationTrigger[] = Array.isArray(a.escalate_on)
+    ? a.escalate_on.filter(
+        (t): t is AgentEscalationTrigger =>
+          t === 'unknown_status' || t === 'repeated_empty' || t === 'novel_error'
+      )
+    : [];
+  // 灰度兜底：库内旧版未声明时，对账默认启用 unknown_status（写 escalate_on: [] 可关闭）
+  if (
+    !('escalate_on' in a) &&
+    !escalateOn.length &&
+    def.id === 'recon-download-center'
+  ) {
+    escalateOn.push('unknown_status');
+  }
   return {
+    runtime,
     replan_every_turn: a.replan_every_turn !== false,
     prefer_llm_plan: a.prefer_llm_plan !== false,
     allow_heuristic_fallback: a.allow_heuristic_fallback !== false,
     required_artifact_keys: keys,
+    escalate_on: escalateOn,
     poll: {
       maxDurationMs:
         typeof pollIn.maxDurationMs === 'number' && pollIn.maxDurationMs > 0
@@ -414,6 +459,9 @@ export function parseSkillAgentPolicy(raw: unknown): SkillAgentPolicy | undefine
   if (!raw || typeof raw !== 'object') return undefined;
   const o = raw as Record<string, unknown>;
   const out: SkillAgentPolicy = {};
+  if (o.runtime === 'workflow' || o.runtime === 'agent') {
+    out.runtime = o.runtime;
+  }
   if ('replan_every_turn' in o) {
     out.replan_every_turn = o.replan_every_turn !== false && o.replan_every_turn !== 0;
   }
@@ -428,6 +476,14 @@ export function parseSkillAgentPolicy(raw: unknown): SkillAgentPolicy | undefine
     out.required_artifact_keys = o.required_artifact_keys
       .map((k) => String(k || '').trim())
       .filter(Boolean);
+  }
+  if (Array.isArray(o.escalate_on)) {
+    out.escalate_on = o.escalate_on
+      .map((t) => String(t || '').trim())
+      .filter(
+        (t): t is AgentEscalationTrigger =>
+          t === 'unknown_status' || t === 'repeated_empty' || t === 'novel_error'
+      );
   }
   const poll = parsePollConfig(o.poll);
   if (poll) out.poll = poll;
@@ -620,10 +676,13 @@ export function seedReconDownloadCenterDefinition(): SkillDefinition {
     env: 'test',
     max_amount_fen: 100,
     agent: {
+      runtime: 'workflow',
       replan_every_turn: true,
-      prefer_llm_plan: true,
+      prefer_llm_plan: false,
       allow_heuristic_fallback: true,
       required_artifact_keys: ['filePublicUrl'],
+      // 未识别任务状态时先问用户，不再盲轮询满时间片
+      escalate_on: ['unknown_status'],
       poll: {
         maxDurationMs: 180_000,
         baseIntervalMs: 2_000,

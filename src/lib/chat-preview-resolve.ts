@@ -2,6 +2,7 @@
  * 解析聊天内链接是否可在右侧预览（同源 + md/pdf + 拉卡拉开放平台文档）
  */
 import { extractOpenContentId } from '@/lib/lakala-open-doc-fetch';
+import { withAppBasePath } from '@/lib/app-base-path';
 import type { ChatPreviewItem } from '@/lib/chat-preview-types';
 
 function stripTrailingPunct(url: string): string {
@@ -124,7 +125,8 @@ export function resolveChatPreview(
         id: pathname + url.search,
         type: 'link',
         title: fileTitle || 'HTML 报告',
-        url: pathname + url.search,
+        // public 文件挂在 basePath 下；iframe 用 /uploads/... 会落到站外 404
+        url: withAppBasePath(pathname) + url.search,
       };
     }
     if (ext === 'xlsx' || ext === 'csv' || ext === 'tsv') {

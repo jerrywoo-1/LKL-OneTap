@@ -35,6 +35,7 @@ import {
   isNbillAskTemplateMissing,
   tryReuseNbillAskTask,
 } from '@/lib/skills/recon-ask-reuse';
+import { nbillTaskIdsMatch } from '@/lib/lakala-json';
 import { recordSkillInvocation } from '@/lib/skills/skill-invocation-log';
 import type { SkillToolDefinition } from '@/lib/skills/skill-definition';
 import type {
@@ -44,6 +45,19 @@ import type {
 } from '@/lib/skills/types';
 import { resolveSkillExecutionCredentials } from '@/lib/credentials/resolve-credentials';
 import { resolveCredentialParamValue } from '@/lib/credentials/field-schema';
+
+function nbillRowsFromResponse(data: unknown): Record<string, unknown>[] {
+  if (!data || typeof data !== 'object') return [];
+  const root = data as Record<string, unknown>;
+  const resp = (root.respData ?? root.resp_data) as
+    | Record<string, unknown>
+    | undefined;
+  const list = resp && Array.isArray(resp.list) ? resp.list : [];
+  return list.filter(
+    (row): row is Record<string, unknown> =>
+      Boolean(row) && typeof row === 'object'
+  );
+}
 
 function yyyyMMddDaysAgoLocal(days: number): string {
   const d = new Date();
@@ -262,8 +276,77 @@ export async function executeSkillTool(params: {
       idDate && idDate >= yyyyMMddDaysAgoLocal(2) && idDate <= todayStr
     );
 
+    // 申请响应里的 taskId 若曾被 JSON 数字截断，按 Id 精查会永远空。
+    // 先按创建日拉列表，用 Number 精度把截断值对回真实任务。
+    if (keepId) {
+      const widened = await executeViaPlatformDebug({
+        apiId: tool.api_id,
+        apiPath: tool.api_path,
+        bodyParams: {
+          userId: built.params.userId,
+          systemCode: built.params.systemCode || 'nbill',
+          dateFrom: idDate || undefined,
+          dateTo: todayStr,
+          page: '1',
+          size: '50',
+        },
+        ...credOpts,
+      });
+      const widenedBiz = extractBizPayload(widened.data);
+      const rows = nbillRowsFromResponse(widened.data);
+      const start = String(context.startDate || '');
+      const end = String(context.endDate || '');
+      const hits = rows.filter((row) =>
+        nbillTaskIdsMatch(keepId, row.taskId ?? row.task_id)
+      );
+      const periodHits = hits.filter(
+        (row) =>
+          (!start || String(row.startDate || '') === start) &&
+          (!end || String(row.endDate || '') === end)
+      );
+      const pool = periodHits.length ? periodHits : hits;
+      const row =
+        pool.find((item) => item.filePath || item.file_path) || pool[0];
+      if (
+        widened.success &&
+        (widenedBiz.code === '000000' || widenedBiz.code === '0000') &&
+        row
+      ) {
+        const retrySummary = normalizeSummaryUrls(
+          Object.fromEntries(
+            [
+              'taskId',
+              'status',
+              'message',
+              'filePath',
+              'fileName',
+              'taskType',
+              'startDate',
+              'endDate',
+            ]
+              .filter((k) => row[k] != null)
+              .map((k) => [k, row[k]])
+          )
+        );
+        result = {
+          tool: tool.id,
+          apiId: tool.api_id,
+          ok: true,
+          code: widenedBiz.code,
+          msg: widenedBiz.msg,
+          summary: {
+            ...retrySummary,
+            queryFilters: `taskId 精度对齐 ${keepId} → ${String(row.taskId || '')}`,
+          },
+        };
+        if (tool.capture?.length) {
+          context = applyCaptureToContext(context, tool.capture, row);
+        }
+      }
+    }
+
     // 刚申请的 taskId：只轻量再试（去 merIds），保留 Id 交给 AgentLoop 轮询，避免同轮打爆网关
-    if (freshlyCreated && keepId) {
+    if (!result.ok && freshlyCreated && keepId) {
       const lean: Record<string, unknown> = {
         ...built.params,
         taskId: keepId,
@@ -338,7 +421,7 @@ export async function executeSkillTool(params: {
           context = { ...context, taskId: keepId };
         }
       }
-    } else {
+    } else if (!result.ok) {
     const cred = await resolveSkillExecutionCredentials({
       ownerUserId: credentials.ownerUserId || 'platform',
       profileId: credentials.profileId ?? null,

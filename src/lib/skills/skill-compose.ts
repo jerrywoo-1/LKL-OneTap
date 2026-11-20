@@ -11,6 +11,7 @@ import {
   isSkillEnabled,
 } from '@/lib/skills/skill-definition-store';
 import type { SkillContext } from '@/lib/skills/types';
+import { listMissingSkillContextParams } from '@/lib/skills/build-tool-params';
 import {
   isReconAskBlockedForHtmlReport,
   messageWantsHtmlReport,
@@ -77,12 +78,30 @@ export type ComposeHandoffResult = {
 };
 
 /**
+ * 目标 Skill 是否已具备执行条件（任一工具所需 context 齐备）。
+ * 用于避免「文件还没生成就 handoff 到产物 Skill」。
+ */
+export function isComposeTargetReady(
+  target: SkillDefinition,
+  context: SkillContext | null | undefined
+): boolean {
+  const tools = target.tools || [];
+  if (!tools.length) return true;
+  return tools.some(
+    (tool) => listMissingSkillContextParams(tool, context).length === 0
+  );
+}
+
+/**
  * 若当前 Skill 声明了 composes 且话术命中，返回目标 Skill（须已启用）。
+ *
+ * @param deferUntilReady 目标尚未就绪时先留在源 Skill（如先申请账单，交付后再出报告）
  */
 export async function resolveComposeHandoff(params: {
   from: SkillDefinition;
   message: string;
   context?: SkillContext | null;
+  deferUntilReady?: boolean;
 }): Promise<ComposeHandoffResult | null> {
   const refs = params.from.composes;
   if (!refs?.length) return null;
@@ -94,6 +113,9 @@ export async function resolveComposeHandoff(params: {
     const target = await getSkillDefinition(ref.skill_id);
     if (!target) continue;
     if (!(await isSkillEnabled(ref.skill_id))) continue;
+    if (params.deferUntilReady && !isComposeTargetReady(target, params.context)) {
+      continue;
+    }
 
     return {
       fromSkillId: params.from.id,

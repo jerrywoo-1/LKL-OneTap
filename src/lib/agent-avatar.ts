@@ -1,5 +1,7 @@
 /** Agent 头像：空则用默认 Bot；否则为 /uploads/agents/… 图片路径 */
 
+import { withAppBasePath } from '@/lib/app-base-path';
+
 const UPLOADS_PREFIX = '/uploads/agents/';
 const API_FILE_PREFIX = '/api/ai-channel/avatar-file/';
 
@@ -30,14 +32,14 @@ export function agentAvatarImageSrc(avatar: string): string {
   if (base.startsWith(UPLOADS_PREFIX)) {
     const filename = base.slice(UPLOADS_PREFIX.length);
     if (filename && !filename.includes('/')) {
-      return `${API_FILE_PREFIX}${filename}${query}`;
+      return withAppBasePath(`${API_FILE_PREFIX}${filename}${query}`);
     }
   }
   if (base.startsWith(API_FILE_PREFIX)) {
-    return `${base}${query}`;
+    return withAppBasePath(`${base}${query}`);
   }
-  if (base.startsWith('/')) return `${base}${query}`;
-  return `/${base.replace(/^\//, '')}${query}`;
+  if (base.startsWith('/')) return withAppBasePath(`${base}${query}`);
+  return withAppBasePath(`/${base.replace(/^\//, '')}${query}`);
 }
 
 /** 读库：原样保留合法路径（含已有 ?v=） */

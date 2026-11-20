@@ -7,12 +7,12 @@ import { AuthProvider } from '@/contexts/auth-context';
 
 export const metadata: Metadata = {
   title: {
-    default: '拉宝 · AI 开放平台',
-    template: '%s | 拉宝',
+    default: 'OneTap',
+    template: '%s | OneTap',
   },
   description:
-    '拉卡拉 AI 开放平台（拉宝）：Agent / Skill / RAG / MCP / 凭证与作业台。',
-  authors: [{ name: '拉宝 AI 开放平台' }],
+    'OneTap：Agent / Skill / RAG / MCP / 凭证与作业台。',
+  authors: [{ name: 'OneTap' }],
   robots: {
     index: false,
     follow: false,

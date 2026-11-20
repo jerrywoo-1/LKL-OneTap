@@ -73,9 +73,12 @@ export async function recoverContextForTool(params: {
   context: SkillContext;
   credentials?: SkillCredentialBinding | null;
   formatBlock: (tool: SkillToolDefinition, r: SkillToolResult) => string;
+  /** 测试/回放注入；缺省用真实执行器 */
+  executeTool?: typeof executeSkillTool;
 }): Promise<RecoveryResult> {
   const def = params.definition;
   const target = params.target;
+  const runTool = params.executeTool ?? executeSkillTool;
   let ctx = { ...params.context };
   const tools: SkillToolResult[] = [];
   const steps: string[] = [];
@@ -109,7 +112,7 @@ export async function recoverContextForTool(params: {
 
     tried.add(helper.id);
     steps.push(`自愈补跑：${helper.label}（补齐 ${missing.join('/')}）`);
-    const followed = await executeSkillTool({
+    const followed = await runTool({
       skillId: def.id,
       tool: helper,
       context: ctx,

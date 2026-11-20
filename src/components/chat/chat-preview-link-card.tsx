@@ -49,17 +49,18 @@ export function ChatPreviewLinkCard({
         onOpen(model);
       }}
       className={cn(
-        'group my-1 inline-flex max-w-full items-center gap-2 rounded-lg border border-border/80 bg-card px-2.5 py-1.5 text-left text-foreground shadow-sm transition-colors',
+        // 行内胶囊：字号与正文一致，两侧圆角、略增高
+        'group mx-0.5 my-0 inline-flex max-w-full items-center gap-1 rounded-full border border-border/70 bg-card/80 px-2 py-0.5 align-middle text-left text-foreground transition-colors',
         'hover:border-primary/35 hover:bg-accent/40',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
         className
       )}
     >
       <Icon className="h-3.5 w-3.5 shrink-0 text-primary" />
-      <span className="max-w-[16rem] truncate text-sm font-medium text-foreground group-hover:text-primary">
+      <span className="max-w-[14rem] truncate text-[1em] font-normal leading-[1.25] text-foreground group-hover:text-primary">
         {model.title}
       </span>
-      <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground opacity-70 group-hover:opacity-100" />
+      <ArrowUpRight className="h-3 w-3 shrink-0 text-muted-foreground opacity-70 group-hover:opacity-100" />
     </button>
   );
 }

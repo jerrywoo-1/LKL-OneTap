@@ -118,6 +118,12 @@ export function parseAgentJob(raw: unknown): AgentJob | null {
     cursor: Number.isFinite(Number(o.cursor))
       ? Math.max(0, Math.floor(Number(o.cursor)))
       : 0,
+    pollSpentMs: Number.isFinite(Number(o.pollSpentMs))
+      ? Math.max(0, Math.floor(Number(o.pollSpentMs)))
+      : 0,
+    autoResumeCount: Number.isFinite(Number(o.autoResumeCount))
+      ? Math.max(0, Math.floor(Number(o.autoResumeCount)))
+      : 0,
     pending,
     createdAt:
       typeof o.createdAt === 'string' ? o.createdAt : new Date().toISOString(),

@@ -107,8 +107,9 @@ function renderCompactPreviewLink(
  */
 function parseInline(line: string, ctx: InlineParseContext): React.ReactNode {
   const nodes: React.ReactNode[] = [];
+  // 顺序：MD 链接 → 反引号包 URL（避免残留 `）→ 反引号 html 文件 → 裸 URL
   const pattern =
-    /\[([^\]]*)\]\((skill:\/\/[^)\s]+|https?:\/\/[^)\s]+|\/uploads\/[^)\s]+)\)|`([^`]+\.(?:html|htm)(?:\?[^`]*)?)`|(https?:\/\/[^\s<>"']+|\/uploads\/[^\s<>"']+)/gi;
+    /\[([^\]]*)\]\((skill:\/\/[^)\s]+|https?:\/\/[^)\s]+|\/uploads\/[^)\s]+)\)|`((?:https?:\/\/|\/uploads\/)[^`\n]+)`|`([^`]+\.(?:html|htm)(?:\?[^`]*)?)`|(https?:\/\/[^\s<>"'`]+|\/uploads\/[^\s<>"'`]+)/gi;
 
   let lastIndex = 0;
   let match: RegExpExecArray | null;
@@ -146,6 +147,16 @@ function parseInline(line: string, ctx: InlineParseContext): React.ReactNode {
     }
   };
 
+  const stripUrlTrailing = (raw: string) => {
+    let href = raw;
+    let trailing = '';
+    while (href.length > 0 && /[.,;:!?)]$/.test(href)) {
+      trailing = href.slice(-1) + trailing;
+      href = href.slice(0, -1);
+    }
+    return { href, trailing };
+  };
+
   while ((match = pattern.exec(line)) !== null) {
     if (match.index > lastIndex) {
       pushTextNode(nodes, line.slice(lastIndex, match.index), `t-${part++}`);
@@ -153,22 +164,26 @@ function parseInline(line: string, ctx: InlineParseContext): React.ReactNode {
 
     const mdLabel = match[1];
     const mdHref = match[2];
-    const backtickFile = match[3];
-    const bareUrl = match[4];
+    const backtickUrl = match[3];
+    const backtickFile = match[4];
+    const bareUrl = match[5];
 
     if (mdHref) {
-      let href = mdHref;
-      let trailing = '';
-      while (href.length > 0 && /[.,;:!?)]$/.test(href)) {
-        trailing = href.slice(-1) + trailing;
-        href = href.slice(0, -1);
-      }
+      const { href, trailing } = stripUrlTrailing(mdHref);
       const model = resolvePreviewCard(href, {
         origin: ctx.origin,
         skillId: ctx.skillId,
         label: mdLabel,
       });
       emitCardOrLink(model, href, mdLabel);
+      if (trailing) pushTextNode(nodes, trailing, `tr-${part++}`);
+    } else if (backtickUrl) {
+      const { href, trailing } = stripUrlTrailing(backtickUrl);
+      const model = resolvePreviewCard(href, {
+        origin: ctx.origin,
+        skillId: ctx.skillId,
+      });
+      emitCardOrLink(model, href);
       if (trailing) pushTextNode(nodes, trailing, `tr-${part++}`);
     } else if (backtickFile) {
       const model = resolveSkillFilenameCard(backtickFile, ctx.skillId);
@@ -178,12 +193,7 @@ function parseInline(line: string, ctx: InlineParseContext): React.ReactNode {
         pushTextNode(nodes, `\`${backtickFile}\``, `c-${part++}`);
       }
     } else if (bareUrl) {
-      let href = bareUrl;
-      let trailing = '';
-      while (href.length > 0 && /[.,;:!?)]$/.test(href)) {
-        trailing = href.slice(-1) + trailing;
-        href = href.slice(0, -1);
-      }
+      const { href, trailing } = stripUrlTrailing(bareUrl);
       const model = resolvePreviewCard(href, {
         origin: ctx.origin,
         skillId: ctx.skillId,

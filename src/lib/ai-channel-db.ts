@@ -360,7 +360,7 @@ export function toPublicAgentOption(row: AiChannelRow) {
         : row.provider === 'openai_rag'
           ? 'OxAgent'
           : row.provider === 'ox_open'
-            ? '拉宝 Ox（Open API）'
+            ? 'OneTap Ox（Open API）'
             : '拉卡拉AI',
     channel_type: row.channel_type,
     is_default: row.is_default,

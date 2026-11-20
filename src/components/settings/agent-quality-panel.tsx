@@ -76,6 +76,13 @@ export function AgentQualityPanel() {
   const [labels, setLabels] = useState<string[]>([]);
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
+  const [delivery, setDelivery] = useState<{
+    delivered: number;
+    running: number;
+    needsHuman: number;
+    failed: number;
+    blocked: number;
+  } | null>(null);
 
   const loadList = useCallback(async () => {
     setLoading(true);
@@ -97,6 +104,9 @@ export function AgentQualityPanel() {
       }
       setItems(data.data.items || []);
       setTotal(data.data.total || 0);
+      const runs = await fetch(apiPath('/api/ox-agent/runs'));
+      const runsData = await runs.json();
+      if (runsData.success) setDelivery(runsData.data.delivery);
     } catch {
       setError('加载质量列表失败');
     } finally {
@@ -192,6 +202,12 @@ export function AgentQualityPanel() {
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
+          {delivery ? (
+            <p className="text-sm text-muted-foreground">
+              任务交付：{delivery.delivered} 成功 · {delivery.running + delivery.blocked} 未完成 ·{' '}
+              {delivery.needsHuman} 待确认 · {delivery.failed} 失败
+            </p>
+          ) : null}
           <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
             <select
               className="h-9 rounded-md border border-input bg-transparent px-2 text-sm"

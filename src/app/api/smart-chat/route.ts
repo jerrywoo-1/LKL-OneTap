@@ -636,7 +636,7 @@ export async function POST(request: NextRequest) {
             skillId,
           });
         } catch (e) {
-          const msg = e instanceof Error ? e.message : '调用拉宝 Ox 失败';
+          const msg = e instanceof Error ? e.message : '调用 OneTap Ox 失败';
           return new Response(JSON.stringify({ error: msg }), {
             status: 502,
             headers: { 'Content-Type': 'application/json' },
@@ -658,7 +658,7 @@ export async function POST(request: NextRequest) {
           return new Response(
             JSON.stringify({
               error:
-                '开发者平台须通过「拉宝 Ox（Open API）」渠道（oxak_）调用，不能继续使用本地 OxAgent 会话。请点击「新对话」，选择已配置 Key 的拉宝渠道后再提问。',
+                '须通过「OneTap Ox（Open API）」渠道（oxak_）调用，不能继续使用本地 OxAgent 会话。请点击「新对话」，选择已配置 Key 的 OneTap 渠道后再提问。',
             }),
             { status: 400, headers: { 'Content-Type': 'application/json' } }
           );

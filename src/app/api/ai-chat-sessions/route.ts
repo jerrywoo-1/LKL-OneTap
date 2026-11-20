@@ -116,7 +116,7 @@ export async function POST(request: NextRequest) {
         {
           success: false,
           message:
-            '拉宝会话表未初始化，请执行 scripts/migrations/add-ai-chat-sessions.sql',
+            'OneTap 会话表未初始化，请执行 scripts/migrations/add-ai-chat-sessions.sql',
         },
         { status: 503 }
       );

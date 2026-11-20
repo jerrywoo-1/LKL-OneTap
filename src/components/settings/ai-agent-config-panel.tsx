@@ -893,8 +893,8 @@ export function AiAgentConfigPanel({
           )}
           <p className="text-xs text-muted-foreground">
             {oxOnly
-              ? '此处仅管理 OxAgent 本体。开发者平台请用「拉宝 Ox（Open API）」渠道填 oxak_ 调用。'
-              : '开发者侧选扣子 / 拉卡拉 / 拉宝 Ox（Open API）。Ox 本体请在 AI 开放平台运营。请保留一个默认且已启用的 Agent。'}
+              ? '此处仅管理 OxAgent 本体。外部调用请用「OneTap Ox（Open API）」渠道填 oxak_。'
+              : '选扣子 / 拉卡拉 / OneTap Ox（Open API）。Ox 本体在 OneTap 运营。请保留一个默认且已启用的 Agent。'}
           </p>
         </CardContent>
       </Card>
@@ -921,7 +921,7 @@ export function AiAgentConfigPanel({
               {formMode === 'create'
                 ? oxOnly
                   ? '配置 OxAgent 名称、模型白名单与人设策略'
-                  : '选择提供方并填写连接参数（拉宝 Ox 填 oxak_ Key）'
+                  : '选择提供方并填写连接参数（OneTap Ox 填 oxak_ Key）'
                 : oxOnly
                   ? '修改名称、备注、模型白名单与人设（类型固定为 OxAgent）'
                   : '修改名称、备注与连接参数（提供方不可更改）'}
@@ -1216,7 +1216,7 @@ export function AiAgentConfigPanel({
                 </p>
               ) : formProvider === 'ox_open' ? (
                 <p className="text-xs text-muted-foreground">
-                  在拉宝创建应用并开通 OxAgent 后，将 oxak_ Key 填到此处；对话走
+                  在 OneTap 创建应用并开通 OxAgent 后，将 oxak_ Key 填到此处；对话走
                   /api/v1/agents/chat。
                 </p>
               ) : null}
