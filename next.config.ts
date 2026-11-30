@@ -1,12 +1,11 @@
 import type { NextConfig } from 'next';
 
-/** 与 src/lib/app-base-path.ts 一致。未配置时默认 /ai-open-platform。 */
-const appBasePath =
-  (process.env.NEXT_PUBLIC_BASE_PATH ?? '').trim().replace(/\/$/, '') ||
-  '/ai-open-platform';
-if (!appBasePath.startsWith('/')) {
-  throw new Error('NEXT_PUBLIC_BASE_PATH 必须以 / 开头，例如 /ai-open-platform');
+/** 与 src/lib/app-base-path.ts 一致。未配置时挂在域名根路径。 */
+const rawBasePath = (process.env.NEXT_PUBLIC_BASE_PATH ?? '').trim();
+if (rawBasePath && !rawBasePath.startsWith('/')) {
+  throw new Error('NEXT_PUBLIC_BASE_PATH 必须以 / 开头，例如 /onetap');
 }
+const appBasePath = rawBasePath.replace(/\/+$/, '');
 
 const cspHeader = [
   "default-src 'self'",
@@ -72,12 +71,16 @@ const nextConfig: NextConfig = {
         destination: '/ai/admin/skill',
         permanent: false,
       },
-      {
-        source: '/',
-        destination: appBasePath,
-        permanent: false,
-        basePath: false,
-      },
+      ...(appBasePath
+        ? [
+            {
+              source: '/',
+              destination: appBasePath,
+              permanent: false,
+              basePath: false as const,
+            },
+          ]
+        : []),
     ];
   },
   async rewrites() {

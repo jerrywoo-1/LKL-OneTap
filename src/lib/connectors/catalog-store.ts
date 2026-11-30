@@ -675,9 +675,9 @@ async function syncTianyanchaOfficialAuth(
      WHERE id = 'tianyancha'`,
     [
       needsEndpointFix || !endpoint ? seed.endpoint_url : endpoint,
-      stillBearerOnly ? JSON.stringify(seed.auth_fields) : row.auth_fields_json,
+      stillBearerOnly ? JSON.stringify(seed.auth_fields) : (row.auth_fields_json ?? null),
       seed.summary,
-      seed.key_apply_url,
+      seed.key_apply_url ?? null,
     ]
   );
 }

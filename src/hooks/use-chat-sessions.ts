@@ -196,7 +196,8 @@ export function useChatSessions(
       const bindCode = aiChannelCode ?? draftAiChannelCode ?? undefined;
       const gen = ensureSessionGenRef.current;
 
-      const inflight = (async () => {
+      let inflight: Promise<string> | null = null;
+      inflight = (async () => {
         try {
           const created = await createChatSessionApi(
             channel,

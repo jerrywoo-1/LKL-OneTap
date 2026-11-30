@@ -1,10 +1,9 @@
 /**
- * 应用挂载前缀。默认 /ai-open-platform，便于与同域名其他项目按路径分开。
- * 可通过 NEXT_PUBLIC_BASE_PATH 覆盖（必须以 / 开头），修改后须重新构建。
+ * 应用挂载前缀。默认挂在域名根路径（独立域名部署，如 https://onetap.lakala.com）。
+ * 如需挂在子路径，可通过 NEXT_PUBLIC_BASE_PATH 设置（必须以 / 开头），修改后须重新构建。
  */
 function resolveAppBasePath(): string {
-  const raw = (process.env.NEXT_PUBLIC_BASE_PATH ?? '').trim().replace(/\/$/, '');
-  return raw || '/ai-open-platform';
+  return (process.env.NEXT_PUBLIC_BASE_PATH ?? '').trim().replace(/\/+$/, '');
 }
 
 export const APP_BASE_PATH = resolveAppBasePath();

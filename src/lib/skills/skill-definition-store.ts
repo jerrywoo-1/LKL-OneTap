@@ -1617,7 +1617,7 @@ export async function saveSkillDefinition(
 
 export async function patchSkillDefinition(
   skillId: string,
-  patch: Partial<SkillDefinition> & {
+  patch: Omit<Partial<SkillDefinition>, 'connector_policy'> & {
     require_confirm_close?: boolean;
     require_confirm_refund?: boolean;
     /** null 表示清空策略 */
