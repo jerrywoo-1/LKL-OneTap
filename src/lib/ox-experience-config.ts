@@ -75,7 +75,7 @@ export async function ensureOxExperienceConfigTable(): Promise<void> {
           created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
           updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
           INDEX idx_ox_exp_enabled (is_enabled, is_default)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
           COMMENT='拉宝 Skill 体验参数（与开发者平台调试参数隔离）'
       `);
     } finally {

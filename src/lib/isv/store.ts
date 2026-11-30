@@ -144,7 +144,7 @@ export async function ensureIsvTable(): Promise<void> {
           updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
           INDEX idx_isv_enabled_sort (is_enabled, sort_order),
           INDEX idx_isv_short_name (short_name)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
       `);
       for (const seed of ISV_SEEDS) {
         await conn.execute(

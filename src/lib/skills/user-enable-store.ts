@@ -47,7 +47,7 @@ export async function ensureSkillUserEnableTables(): Promise<void> {
           UNIQUE KEY uk_owner_skill (owner_user_id, skill_id),
           INDEX idx_owner (owner_user_id),
           INDEX idx_skill (skill_id)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
       `);
     } finally {
       conn.release();

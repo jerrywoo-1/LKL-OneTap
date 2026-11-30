@@ -827,7 +827,7 @@ export async function ensureConnectorCatalogTables(): Promise<void> {
           created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
           updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
           INDEX idx_published_sort (is_published, sort_order)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
       `);
       for (const ddl of [
         `ALTER TABLE ox_connector_catalog ADD COLUMN logo_url VARCHAR(512) NULL`,

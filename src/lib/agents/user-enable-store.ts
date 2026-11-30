@@ -40,7 +40,7 @@ export async function ensureAgentUserEnableTables(): Promise<void> {
           UNIQUE KEY uk_owner_channel (owner_user_id, channel_code),
           INDEX idx_owner (owner_user_id),
           INDEX idx_channel (channel_code)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
       `);
     } finally {
       conn.release();

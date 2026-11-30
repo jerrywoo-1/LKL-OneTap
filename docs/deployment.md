@@ -13,14 +13,14 @@
 | 包管理 | pnpm（`preinstall` 强制只能用 pnpm） |
 | 默认端口 | `5002`（环境变量 `PORT` 可改） |
 | 入口 | `/` 重定向到 `/ai/labao`（拉宝作业台），管理台在 `/ai/admin/*`，API 在 `/api/*` |
-| 数据库 | MySQL，与「开发者平台」（`LKL-developer` 仓）**共用同一个库**，默认库名 `lkl-developer` |
+| 数据库 | MySQL **独立库**（建议库名 `lkl_onetap`），与开发者平台的库分开，账号也独立 |
 | 本地磁盘 | 运行时会写上传文件（见 §6.4），必须持久化 |
 
 运行时依赖关系：
 
 ```text
 浏览器 ──HTTPS──> Nginx ──HTTP──> Node(next start :5002)
-                                   ├── MySQL（共用 lkl-developer 库）
+                                   ├── MySQL（独立库 lkl_onetap）
                                    ├── 本地磁盘：public/uploads/、uploads/skill-packages/
                                    ├── python3 子进程：scripts/sign_request.py（拉卡拉请求签名）
                                    ├── 可选 uvx 子进程：部分 stdio 类 MCP 连接器
@@ -54,7 +54,7 @@ npm i -g pnpm@9
 
 - **MySQL 8.0.13 及以上**（建表语句使用了 `DEFAULT (UUID())` 表达式默认值，5.7 不支持）。
 - 字符集 `utf8mb4`。
-- 应用账号需要 `SELECT / INSERT / UPDATE / DELETE`，以及 **`CREATE / ALTER / INDEX`**：应用启动后访问各模块时会自动 `CREATE TABLE IF NOT EXISTS` 并补列。如果 DBA 不允许应用自己建表，请先手工执行 `scripts/migrations/*.sql`（见 §5）。
+- 应用账号需要 `SELECT / INSERT / UPDATE / DELETE`，以及 **`CREATE / ALTER / INDEX`**：应用访问各模块时会自动 `CREATE TABLE IF NOT EXISTS` 并补列。如果 DBA 不允许应用自己建表，见 §5 的方式二。
 
 ### 2.3 网络（出站白名单）
 
@@ -131,9 +131,10 @@ package.json  pnpm-lock.yaml  next.config.ts
 
 | 变量 | 说明 |
 |------|------|
-| `JWT_SECRET` | 登录令牌签名密钥，缺失时登录接口直接报错。**必须与开发者平台（`LKL-developer`）一致**，否则两边的登录状态不互通。使用 32 位以上随机串 |
-| `DB_HOST` / `DB_PORT` / `DB_USER` / `DB_PASSWORD` / `DB_NAME` | MySQL 连接信息。`DB_NAME` 默认 `lkl-developer`。也兼容 `MYSQL_HOST` / `MYSQL_PORT` / `MYSQL_USER` / `MYSQL_PASSWORD` / `MYSQL_DATABASE` 写法 |
-| `NODE_ENV` | 固定为 `production`（`next start` 默认就是） |
+| `JWT_SECRET` | 登录令牌签名密钥，缺失时登录接口直接报错。使用 32 位以上随机串，**每个环境各用一个**（测试、生产不要相同） |
+| `DB_HOST` / `DB_PORT` / `DB_USER` / `DB_PASSWORD` / `DB_NAME` | MySQL 连接信息。**`DB_NAME` 必须显式设置**（如 `lkl_onetap`），不设时代码默认连 `lkl-developer`。也兼容 `MYSQL_HOST` / `MYSQL_PORT` / `MYSQL_USER` / `MYSQL_PASSWORD` / `MYSQL_DATABASE` 写法 |
+| `NODE_ENV` | 固定为 `production`（`next start` 默认就是）。**构建时也不能是 `development`**，否则 `pnpm build` 会失败 |
+| `SIGN_PYTHON_BIN` | 拉卡拉签名用的 Python 路径，指向项目目录外的虚拟环境，见 §6.1 |
 
 > 注意：如果没配 `DB_HOST` 和 `DB_USER`，程序会尝试读 `.env`，再尝试调用 Coze 平台的 Python SDK 取变量（仅在 Coze 托管环境有效），最后回退到 `localhost:3306 root`。生产环境务必显式配置。
 
@@ -156,7 +157,7 @@ package.json  pnpm-lock.yaml  next.config.ts
 
 ### 4.3 不在环境变量里的配置
 
-以下配置在**管理台页面**里维护，保存在数据库，迁移环境时随数据库一起迁移：
+以下配置在**管理台页面**里维护，保存在数据库（Skill 包文件在磁盘）。从测试环境搬到生产见 §9：
 
 - 大模型服务商、模型、API Key（运营台 → 模型配置）；
 - 向量化（Embedding）设置；
@@ -167,17 +168,40 @@ package.json  pnpm-lock.yaml  next.config.ts
 
 ## 5. 数据库初始化
 
-1. **用户表来自开发者平台**：`users`、`user_activity_logs` 等账号相关表由 `LKL-developer` 仓创建（`LKL-developer/public/mysql-migration.sql`）。本应用与开发者平台连同一个库，直接复用其中的账号。管理员账号也在开发者平台那边创建。
-2. **本应用自己的表**（`ai_chat_*`、`ox_*`、`rag_*`、`system_config` 等）在首次访问相关功能时自动创建，不需要手工处理，前提是账号有建表权限。
-3. 如果 DBA 要求预先建表，按文件名顺序执行：
+先由 DBA 建空库：
 
-   ```bash
-   for f in scripts/migrations/*.sql; do
-     mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p "$DB_NAME" < "$f"
-   done
-   ```
+```sql
+CREATE DATABASE lkl_onetap DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+```
 
-   这些脚本都是 `CREATE TABLE IF NOT EXISTS` / 幂等补列，重复执行是安全的。
+然后按情况二选一：
+
+- **要沿用测试环境配好的数据**：直接按 §9 迁移，它会一并建好所有表，**跳过下面两种方式**。
+- **全新空库**：用下面的方式一或方式二。
+
+**方式一：应用账号有建表权限（推荐）**
+
+```bash
+mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p "$DB_NAME" < scripts/migrations/000-base-schema.sql
+```
+
+这个脚本只建应用不会自动创建的 7 张基础表（`users`、`user_activity_logs`、`lkl_api_config`、`lkl_appid`、`chat_sessions`、`chat_messages`、`ai_channel_config`），不含任何默认账号和默认 Agent。其余表在首次访问相关功能时由应用自动创建。
+
+**方式二：DBA 不允许应用建表**
+
+从已经跑过一段时间的测试环境导出完整表结构，导入到新库：只执行 §9.1 导出得到的 `01-schema.sql`，不导 `02-config-data.sql` 即可。
+
+> `scripts/migrations/` 下其余 `add-*.sql` 是给旧环境做增量升级用的，彼此有先后依赖，**不要在新库上批量执行**。
+
+**创建管理员**（库建好后、首次登录前执行一次）：
+
+```bash
+cd /path/to/LKL-OneTap
+pnpm create-admin --username admin --email admin@lakala.com
+# 按提示输入两次密码：至少 12 位，含大小写字母、数字和特殊字符
+```
+
+**登录用的是邮箱**，所以 `--email` 必填。脚本读取 `.env.production.local` 里的数据库配置。忘记密码时执行 `pnpm create-admin --username admin --reset` 重置。其他账号由管理员登录后在管理台创建。
 
 ---
 
@@ -185,14 +209,21 @@ package.json  pnpm-lock.yaml  next.config.ts
 
 ### 6.1 准备 Python 签名环境（运行机）
 
-应用会**优先使用项目根目录下的 `.venv/bin/python3`**，找不到时才用系统 `python3`。推荐：
+虚拟环境**必须建在项目目录之外**。建在项目根目录（`.venv/`）会让 `pnpm build` 失败，报错 `Symlink .venv/bin/python is invalid`。
 
 ```bash
-cd /path/to/LKL-OneTap
-python3 -m venv .venv
-.venv/bin/pip install -r scripts/requirements.txt
-.venv/bin/python3 -c "import cryptography, gmssl; print('ok')"
+python3 -m venv /opt/lkl-onetap-venv
+/opt/lkl-onetap-venv/bin/pip install -r /path/to/LKL-OneTap/scripts/requirements.txt
+/opt/lkl-onetap-venv/bin/python3 -c "import cryptography, gmssl; print('ok')"
 ```
+
+然后在 `.env.production.local` 里指定：
+
+```bash
+SIGN_PYTHON_BIN=/opt/lkl-onetap-venv/bin/python3
+```
+
+应用选择 Python 的顺序：`SIGN_PYTHON_BIN` → 项目根目录 `.venv`（仅供本地开发）→ 系统 `python3`。
 
 ### 6.2 启动
 
@@ -247,7 +278,7 @@ systemctl daemon-reload && systemctl enable --now lkl-onetap
 |------|------|
 | `public/uploads/` | Agent 头像、Skill / 连接器 / ISV Logo、对账上传文件（`recon/`）、生成的 HTML 报告（`reports/`）等 |
 | `uploads/skill-packages/` | 运营台上传的 Skill 包 |
-| `.venv/` | Python 签名环境（可重建） |
+| `/opt/lkl-onetap-venv/`（项目目录外） | Python 签名环境（可重建） |
 
 ### 6.5 Nginx 反向代理
 
@@ -304,7 +335,7 @@ server {
 | `pnpm install --frozen-lockfile` | 成功 | 锁文件与 `package.json` 一致 |
 | `pnpm ts-check` | **0 错误** | TypeScript 类型检查 |
 | `pnpm build` | **退出码 0** | 生产构建，内部会再做一次类型检查 |
-| `pnpm lint` | 参考 | ESLint。目前存量问题较多（见 §9），暂不作为阻断项，新代码不要再增加 |
+| `pnpm lint` | 参考 | ESLint。目前存量问题较多（见 §10），暂不作为阻断项，新代码不要再增加 |
 
 ### 7.2 部署后冒烟检查
 
@@ -326,19 +357,19 @@ curl -s $BASE/api/db-status
 `/api/db-status` 正常示例：
 
 ```json
-{"database":{"type":"mysql","connected":true,...},"environment":{"node_env":"production","has_mysql":true,"db_host":"...","db_name":"lkl-developer"},...}
+{"database":{"type":"mysql","connected":true,...},"environment":{"node_env":"production","has_mysql":true,"db_host":"...","db_name":"lkl_onetap"},...}
 ```
 
 `connected:false` 时 `error` 字段会给出原因（账号密码错误、网络不通等）。该接口会返回数据库主机名，建议在 Nginx 上只对内网开放。
 
 ```bash
 # 4) Python 签名环境
-cd /path/to/LKL-OneTap && .venv/bin/python3 -c "import cryptography, gmssl; print('ok')"
+/opt/lkl-onetap-venv/bin/python3 -c "import cryptography, gmssl; print('ok')"
 ```
 
 ### 7.3 功能验收（浏览器）
 
-1. 打开 `/ai/labao`，用开发者平台的账号登录；
+1. 打开 `/ai/labao`，用 §5 创建的管理员邮箱和密码登录；
 2. 新建对话，发送一句话，确认有流式回复（经过 Nginx 时也要逐字出现，否则检查 `proxy_buffering off`）；
 3. 管理员进入 `/ai/admin/skill`，确认 Skill 列表能加载；
 4. 在「工具 → 连接器」开通 `lakala-open` 并填测试环境凭证，运行一个拉卡拉相关 Skill，确认能拿到接口返回（验证签名脚本和出站网络）；
@@ -388,7 +419,7 @@ pm2 restart lkl-onetap          # 或 systemctl restart lkl-onetap
 
 ### 8.5 备份
 
-- 数据库：日常备份 `lkl-developer` 库（与开发者平台共用，由 DBA 统一备份即可）；
+- 数据库：日常备份 `lkl_onetap` 库；
 - 文件：定期备份 `public/uploads/` 与 `uploads/skill-packages/`；
 - 配置：`.env.production.local` 里有密钥，要单独妥善保管，不要提交到 git。
 
@@ -400,10 +431,14 @@ pm2 restart lkl-onetap          # 或 systemctl restart lkl-onetap
 | `preinstall` 报 `Use "pnpm install"` | 用了 npm / yarn，改用 pnpm |
 | 登录报「缺少 JWT_SECRET」 | 未配置 `JWT_SECRET` |
 | 登录成功但刷新又掉线 | HTTP 环境下 Cookie 带了 `Secure`：确认 Nginx 传了 `X-Forwarded-Proto`，或设 `AUTH_COOKIE_SECURE=false` |
-| 两个平台登录不互通 | 两边 `JWT_SECRET` 不一致 |
+| 登录提示用户不存在 | 新库还没有账号，按 §5 执行 `pnpm create-admin` |
 | `/api/db-status` 显示 `connected:false` | 看 `error` 字段；检查 `DB_*`、网络、账号权限 |
-| 报 `Table ... doesn't exist` 或建表失败 | 账号缺 `CREATE` / `ALTER` 权限，手工执行 `scripts/migrations/*.sql` |
-| 调拉卡拉接口报签名失败 / `No module named cryptography` / `缺少 gmssl 依赖` | 按 §6.1 准备 `.venv` |
+| `/api/db-status` 里 `db_name` 是 `lkl-developer` | 没设置 `DB_NAME`，连错了库 |
+| 报 `Table 'users' doesn't exist` 等 | 没执行 `000-base-schema.sql`，见 §5 |
+| 报其他 `Table ... doesn't exist` 或建表失败 | 账号缺 `CREATE` / `ALTER` 权限，按 §5 方式二导入完整表结构 |
+| 调拉卡拉接口报签名失败 / `No module named cryptography` / `缺少 gmssl 依赖` | 按 §6.1 准备虚拟环境并配置 `SIGN_PYTHON_BIN` |
+| `pnpm build` 报 `Symlink .venv/bin/python is invalid` | 项目根目录下有 `.venv`，删除后按 §6.1 建到项目目录外 |
+| `pnpm build` 报 `Cannot read properties of null (reading 'useContext')` | 构建时环境变量里有 `NODE_ENV=development`，去掉后重新构建 |
 | 对话回复不是逐字出现而是一次性出来 | Nginx 没关 `proxy_buffering` |
 | 上传后图片 / 报告 404 | `public/uploads/` 不可写，或 Nginx 未按 §6.5 配置 `/uploads/` |
 | 接口返回 429 | 触发限流（全局 300 次 / 分钟 / IP）；检查 Nginx 是否正确传了 `X-Real-IP`，否则所有用户会被算作同一个 IP |
@@ -411,7 +446,79 @@ pm2 restart lkl-onetap          # 或 systemctl restart lkl-onetap
 
 ---
 
-## 9. 已知问题（交接时请知悉）
+## 9. 从测试环境迁移到生产
+
+把测试环境里调好的**平台配置**（Skill、模型、连接器目录、Agent、知识库等）搬到生产的空库，生产不用从头配置。
+
+### 9.1 迁什么、不迁什么
+
+| 类别 | 内容 | 处理 |
+|------|------|------|
+| 平台配置 | `system_config`（Skill 定义、模型服务商、向量化、分类）、`ai_channel_config`（Agent）、`ox_connector_catalog`、`ox_isv`、`lkl_business_scenario`、`lkl_api_product_items`、`platform_menu_visibility`、`ox_credential_field_schemas` | **迁** |
+| 知识库 | `rag_documents`、`rag_chunks`、`lkl_api_config`（API 档案） | **迁** |
+| 上传文件 | `public/uploads/` 下的 `skills/`、`connectors/`、`agents/`、`isv/`，以及 `uploads/skill-packages/` | **迁** |
+| 账号 | `users` 及用户开通记录 `ox_skill_user_enables`、`ox_agent_user_enables` | 不迁，生产用 `pnpm create-admin` 重建 |
+| 拉卡拉凭证 | `ox_connector_accounts`、`ox_credential_assets`、`ox_credential_profiles`、`ox_experience_configs`、`lkl_appid` | 不迁，生产重新填写生产凭证 |
+| 开放接口应用和 Key | `ox_skill_apps`、`ox_agent_apps` 及对应的 `*_app_keys`、`*_entitlements` | 不迁，生产重新创建（避免测试 Key 在生产可用） |
+| 测试过程数据 | 会话、运行记录、调用日志、操作日志，`public/uploads/recon/`、`public/uploads/reports/` | 不迁 |
+
+不迁的表只迁**表结构**（空表），生产上线后自然产生数据。
+
+### 9.2 在测试环境导出
+
+在测试环境的**项目根目录**执行（需要 `mysql` 和 `mysqldump` 客户端）：
+
+```bash
+SRC_DB_HOST=<测试库地址> SRC_DB_PORT=3306 SRC_DB_USER=<账号> SRC_DB_NAME=<测试库名> \
+  bash scripts/export-config.sh /tmp/onetap-export
+# 按提示输入测试库密码
+```
+
+产物：
+
+| 文件 | 内容 |
+|------|------|
+| `01-schema.sql` | OneTap 全部表的结构（不含数据，不含 `DROP TABLE`） |
+| `02-config-data.sql` | 9.1 中「迁」的配置数据 |
+| `03-uploads.tar.gz` | 需要迁的上传文件 |
+
+> **导出文件按机密文件处理**：模型 API Key、Agent 平台 Token 等配置是**明文**存在库里的。通过内部安全渠道传输，导入完成后两边都删除。
+
+### 9.3 在生产导入
+
+前提：生产空库已建好（§5 第一步），**不要**执行 `000-base-schema.sql`。
+
+```bash
+cd /path/to/LKL-OneTap
+mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p "$DB_NAME" < /tmp/onetap-export/01-schema.sql
+mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p "$DB_NAME" < /tmp/onetap-export/02-config-data.sql
+tar xzf /tmp/onetap-export/03-uploads.tar.gz -C /path/to/LKL-OneTap
+pnpm create-admin --username admin --email admin@lakala.com
+```
+
+`01-schema.sql` 不带 `DROP TABLE`，误导入到已有数据的库会因「表已存在」直接中止，不会覆盖数据。
+
+### 9.4 导入后必须替换的配置
+
+用管理员登录生产，逐项检查并替换为生产值：
+
+1. **模型 API Key**：运营台 → 模型配置，把测试 Key 换成生产 Key；向量化设置同样检查；
+2. **Agent 配置**：检查各 Agent 的接入地址和 Token 是否为生产值；
+3. **拉卡拉凭证**：用户在「工具 → 连接器 → lakala-open」重新填写**生产**商户凭证，网关环境选生产；
+4. **开放接口**：如需对外开放，在「开放 → APP & Keys」重新创建应用和 Key。
+
+### 9.5 迁移校验
+
+- 按 §7.2 做冒烟检查，`db_name` 应为生产库名；
+- 管理台 Skill 列表、连接器目录、Agent 列表、知识库文档数与测试环境一致；
+- Skill / 连接器 Logo、Agent 头像能正常显示；
+- 用生产凭证跑一个拉卡拉 Skill，确认请求打到生产网关。
+
+> 生产使用独立的 `JWT_SECRET`，测试环境的登录状态在生产自动失效。迁移前确认两个环境部署的是**同一版本代码**。
+
+---
+
+## 10. 已知问题（交接时请知悉）
 
 1. **ESLint 存量问题**：`pnpm lint` 当前约 90 个 error，不影响构建和运行，后续逐步清理。
 2. **构建告警**：构建时 Turbopack 会对 `src/app/api/isvs/logo-file`、`connectors/logo-file` 中的动态文件路径给出「pattern 过宽」告警，不影响结果。

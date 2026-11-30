@@ -161,7 +161,7 @@ export async function ensureCredentialTables(): Promise<void> {
           updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
           INDEX idx_owner_category (owner_user_id, category),
           INDEX idx_owner_enabled (owner_user_id, is_enabled)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
       `);
       await conn.execute(`
         CREATE TABLE IF NOT EXISTS ox_credential_profiles (
@@ -178,14 +178,14 @@ export async function ensureCredentialTables(): Promise<void> {
           updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
           INDEX idx_owner (owner_user_id),
           INDEX idx_owner_default (owner_user_id, is_default)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
       `);
       await conn.execute(`
         CREATE TABLE IF NOT EXISTS ox_credential_field_schemas (
           category VARCHAR(32) NOT NULL PRIMARY KEY,
           schema_json MEDIUMTEXT NOT NULL,
           updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
       `);
       try {
         await conn.execute(`
