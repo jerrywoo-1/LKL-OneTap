@@ -1,4 +1,4 @@
--- AI 开放平台「拉宝」会话（与开发者平台 chat_sessions / chat_messages 物理隔离）
+-- AI 开放平台「OneTap」会话（与开发者平台 chat_sessions / chat_messages 物理隔离）
 -- USE `lkl-developer`;
 
 CREATE TABLE IF NOT EXISTS ai_chat_sessions (

@@ -1,7 +1,7 @@
 # MCP-first 定位：迁移方案（定稿）
 
 > 更新：2026-11-26  
-> 背景：拉宝从「强耦合拉卡拉开放平台 API 组装」转为「多连接器 MCP 执行面 + 标准 Skill 编排」。  
+> 背景：OneTap 从「强耦合拉卡拉开放平台 API 组装」转为「多连接器 MCP 执行面 + 标准 Skill 编排」。  
 > 相关：`docs/skill-package-spec-v0.1.md`、`docs/two-platform-architecture.md`、`AGENTS.md`
 
 ---

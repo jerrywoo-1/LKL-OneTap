@@ -12,7 +12,7 @@
 | 语言 | TypeScript（构建后运行），另有一个 Python 签名脚本 `scripts/sign_request.py` 由 Node 子进程调用 |
 | 包管理 | pnpm（`preinstall` 强制只能用 pnpm） |
 | 默认端口 | `5002`（环境变量 `PORT` 可改） |
-| 入口 | `/` 重定向到 `/ai/labao`（拉宝作业台），管理台在 `/ai/admin/*`，API 在 `/api/*` |
+| 入口 | `/` 重定向到 `/ai/onetap`（OneTap 作业台），管理台在 `/ai/admin/*`，API 在 `/api/*` |
 | 数据库 | MySQL **独立库**（建议库名 `lkl_onetap`），与开发者平台的库分开，账号也独立 |
 | 本地磁盘 | 运行时会写上传文件（见 §6.4），必须持久化 |
 
@@ -344,11 +344,11 @@ server {
 ```bash
 BASE=http://127.0.0.1:5002
 
-# 1) 进程存活：根路径应 307 重定向到 /ai/labao
+# 1) 进程存活：根路径应 307 重定向到 /ai/onetap
 curl -s -o /dev/null -w "%{http_code} %{redirect_url}\n" $BASE/
 
 # 2) 页面可用：应返回 200
-curl -s -o /dev/null -w "%{http_code}\n" $BASE/ai/labao
+curl -s -o /dev/null -w "%{http_code}\n" $BASE/ai/onetap
 
 # 3) 数据库连通：database.connected 应为 true
 curl -s $BASE/api/db-status
@@ -369,7 +369,7 @@ curl -s $BASE/api/db-status
 
 ### 7.3 功能验收（浏览器）
 
-1. 打开 `/ai/labao`，用 §5 创建的管理员邮箱和密码登录；
+1. 打开 `/ai/onetap`，用 §5 创建的管理员邮箱和密码登录；
 2. 新建对话，发送一句话，确认有流式回复（经过 Nginx 时也要逐字出现，否则检查 `proxy_buffering off`）；
 3. 管理员进入 `/ai/admin/skill`，确认 Skill 列表能加载；
 4. 在「工具 → 连接器」开通 `lakala-open` 并填测试环境凭证，运行一个拉卡拉相关 Skill，确认能拿到接口返回（验证签名脚本和出站网络）；

@@ -24,7 +24,7 @@ import { clearCozeConversationContext } from '@/lib/coze-conversation';
 import {
   parseOxOpenChannelConfig,
   runOxOpenAgentChat,
-} from '@/lib/labao-remote-client';
+} from '@/lib/onetap-remote-client';
 import {
   resolveSessionAiChannelCode,
   resolveSessionExternalSessionId,
@@ -649,7 +649,7 @@ export async function POST(request: NextRequest) {
       }
 
       if (provider === 'openai_rag') {
-        if (chatWorkspace !== 'labao') {
+        if (chatWorkspace !== 'onetap') {
           return new Response(
             JSON.stringify({
               error:

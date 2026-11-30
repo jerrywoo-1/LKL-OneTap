@@ -1,6 +1,6 @@
 # AI 开放平台拆仓落地清单
 
-> 目标：把 **AI 开放平台（拉宝）** 从本仓库迁出为独立项目；本仓只保留 **开发者平台** 能力；两边交互一律走 HTTP API。  
+> 目标：把 **AI 开放平台（OneTap）** 从本仓库迁出为独立项目；本仓只保留 **开发者平台** 能力；两边交互一律走 HTTP API。  
 > 产品边界见 [`docs/two-platform-architecture.md`](./two-platform-architecture.md)。  
 > 更新：2026-09-22
 
@@ -13,8 +13,8 @@
        路径：…/VibeCoding/LKL-developer
 新仓 = AI 开放平台（Agent / Skill / RAG / MCP / 会话 / 凭证 / 运营）
        路径：…/VibeCoding/ai-open-platform（与本仓同级）
-连接 = ① 开发者 → 拉宝 Open API   ② 开发者 → 拉宝「档案发布」Webhook
-       ③ 拉宝 → 开发者「网关调试代理」（Skill 真实调拉卡拉）
+连接 = ① 开发者 → OneTap Open API   ② 开发者 → OneTap「档案发布」Webhook
+       ③ OneTap → 开发者「网关调试代理」（Skill 真实调拉卡拉）
 ```
 
 本地开发端口建议：开发者 `5001`，AI 开放平台 `5002`（避免冲突）。
@@ -29,8 +29,8 @@
 |------|------|
 | `src/app/ai/**` | AI 工作台入口 |
 | `src/components/platform/ai-open-platform-workbench.tsx` | AI 工作台壳 |
-| `src/components/platform/labao-chat.tsx` | 拉宝入口（薄包装，迁新仓） |
-| `src/components/platform/platform-*-open*`、`skill-market*`、`platform-mcp*`、`credentials-*`（拉宝侧） | 开放 / 市场 / 凭证 UI |
+| `src/components/platform/onetap-chat.tsx` | OneTap 入口（薄包装，迁新仓） |
+| `src/components/platform/platform-*-open*`、`skill-market*`、`platform-mcp*`、`credentials-*`（OneTap 侧） | 开放 / 市场 / 凭证 UI |
 
 **本仓保留：** `src/app/[[...platform]]/**`、`platform-home`、API 文档/调试/场景/验签相关组件。
 
@@ -41,9 +41,9 @@
 | 层 | 现状 | 拆仓后 |
 |----|------|--------|
 | UI 壳 | `QuickStartChat` + `src/components/chat/**` + `use-chat-sessions` | **两边都要有**；一期可复制，二期抽 `packages/chat-shell` |
-| 开发者入口 | `platform-home` 内嵌 `QuickStartChat`（`workspace=developer`）；另有 `LakalaAiChat` | 本仓保留；后端只调远端拉宝（契约 A） |
-| 拉宝入口 | `LabaoChat` → 同壳 `variant="labao"` / `workspace="labao"` | 新仓保留 |
-| 会话表 | 开发者：`chat_sessions`；拉宝：`ai_chat_*`（由 workspace 分流） | 表随各库；壳组件参数不变 |
+| 开发者入口 | `platform-home` 内嵌 `QuickStartChat`（`workspace=developer`）；另有 `LakalaAiChat` | 本仓保留；后端只调远端 OneTap（契约 A） |
+| OneTap 入口 | `OneTapChat` → 同壳 `variant="onetap"` / `workspace="onetap"` | 新仓保留 |
+| 会话表 | 开发者：`chat_sessions`；OneTap：`ai_chat_*`（由 workspace 分流） | 表随各库；壳组件参数不变 |
 | `smart-chat` | 同进程兼顾两 workspace | **两边各留一份适配层**：本仓瘦客户端 → Open API；新仓完整编排/Skill |
 
 注意：不要把 `src/components/chat/**` / `quick-start-chat.tsx` 标成「只迁出」——迁走后开发者首页助手会空壳。
@@ -60,11 +60,11 @@
 | `skills/` | Skill 包运营 / 导入 / logo |
 | `rag/` | 知识库 |
 | `ox-agent/`、`ox-experience-config/` | Ox 质检 / 体验参数 |
-| `ai-chat/`、`ai-chat-sessions/` | 拉宝会话持久化 |
-| `smart-chat/`（完整编排版） | 拉宝侧主对话入口；含 Skill / Ox 编排 |
+| `ai-chat/`、`ai-chat-sessions/` | OneTap 会话持久化 |
+| `smart-chat/`（完整编排版） | OneTap 侧主对话入口；含 Skill / Ox 编排 |
 | `ai-channel/`、`ai-models/`（运营本体） | 渠道 / 模型运营；本仓只留「选用 ox_open」配置 |
-| `credentials/` | 客户凭证资产（拉宝一级「凭证」） |
-| `chat-preview/` | Skill 产物预览（拉宝作业强绑定；本仓若需预览可薄代理或外链） |
+| `credentials/` | 客户凭证资产（OneTap 一级「凭证」） |
+| `chat-preview/` | Skill 产物预览（OneTap 作业强绑定；本仓若需预览可薄代理或外链） |
 
 **← 本仓（开发者）保留**
 
@@ -82,7 +82,7 @@
 | → 新仓 | ← 本仓保留 |
 |--------|------------|
 | `src/lib/skills/**`、`src/lib/agents/**`、`src/lib/rag/**`、`src/lib/open-api/**` | `src/lib/api-docs/**`、`api-debug-*`、`lakala-v3-sign*`、`lkl-debug-config` |
-| `src/lib/credentials/**` | `labao-remote-client` **薄客户端**（只调远端 Open API） |
+| `src/lib/credentials/**` | `onetap-remote-client` **薄客户端**（只调远端 Open API） |
 | `src/lib/ai-*`（运营本体）、`ox-experience-config` | `ai-platform-runtime` 外链开关；渠道配置读写 |
 | 根目录 `skills/` 包 | — |
 | `docs/agent-open-api.md`、`skill-open-api.md`、`oxagent-pipeline.md` | `docs/two-platform-architecture.md`、本清单 |
@@ -128,14 +128,14 @@
 
 ### 契约 A — 开发者平台 → AI 开放平台（已有，拆仓后强制远程）
 
-**用途：** 站内助手 / 拉宝引流对话、（可选）Skill Playground。
+**用途：** 站内助手 / OneTap 引流对话、（可选）Skill Playground。
 
 | 项 | 约定 |
 |----|------|
 | Base | `OX_AGENT_BASE_URL` 或渠道 `base_url`（如 `https://ai.example.com`） |
 | 鉴权 | `Authorization: Bearer oxak_…`（Agent）/ `oxsk_…`（Skill） |
 | 主接口 | `POST /api/v1/agents/chat`（SSE）、`GET /api/v1/agents`；Skill 见 `docs/skill-open-api.md` |
-| 本仓实现 | `src/lib/labao-remote-client.ts`；**禁止**空 base 进程内捷径 |
+| 本仓实现 | `src/lib/onetap-remote-client.ts`；**禁止**空 base 进程内捷径 |
 | 运行时 | `FEATURE_AI_MENU_ENTRY=external` + `AI_PUBLIC_ORIGIN` → 顶栏/菜单外链 |
 
 验收：关掉本仓 `/ai` 与 `v1` 路由后，选 `ox_open` 渠道仍能对话。
@@ -175,13 +175,13 @@ Content-Type: application/json
 
 **响应：** `{ "ok": true, "document_id": "..." }`；失败可重试，开发者侧写失败队列/日志。
 
-验收：发布一篇文档 → 拉宝 RAG 检索到 `api-doc` 条目；开发者库无 `rag_*` 表。
+验收：发布一篇文档 → OneTap RAG 检索到 `api-doc` 条目；开发者库无 `rag_*` 表。
 
 ---
 
 ### 契约 C — AI → 开发者：网关调试代理（新建，拆仓阻塞项）
 
-**用途：** Skill 执行真实拉卡拉请求时，**签名 + API 档案**仍以开发者平台为真相源；拉宝**不直连** `lkl_api_config`。
+**用途：** Skill 执行真实拉卡拉请求时，**签名 + API 档案**仍以开发者平台为真相源；OneTap**不直连** `lkl_api_config`。
 
 | 项 | 约定 |
 |----|------|
@@ -207,7 +207,7 @@ Content-Type: application/json
 }
 ```
 
-说明：`credential_ref` 一期可由拉宝凭证 Profile 展开后传入；二期改为开发者侧只收 `profile_token` / 短期 ticket，避免私钥过网（Credential Broker）。
+说明：`credential_ref` 一期可由 OneTap 凭证 Profile 展开后传入；二期改为开发者侧只收 `profile_token` / 短期 ticket，避免私钥过网（Credential Broker）。
 
 **响应草案（对齐现 debug 结果）：**
 
@@ -226,7 +226,7 @@ Content-Type: application/json
 
 **新仓改动：** `execute-via-debug`（或等价）改为 HTTP 客户端调本契约，删除对 `getMysqlConnection` / `lkl_api_config` 的依赖。
 
-验收：拉宝 Skill「申请对账单」在独立库上成功；开发者库无 Skill 表；抓包可见走 `gateway/invoke`。
+验收：OneTap Skill「申请对账单」在独立库上成功；开发者库无 Skill 表；抓包可见走 `gateway/invoke`。
 
 ---
 
@@ -234,7 +234,7 @@ Content-Type: application/json
 
 | 方案 | 说明 |
 |------|------|
-| **推荐** | 同一 `JWT_SECRET` + Cookie `Domain=.example.com`，或统一 OIDC；用户表可在开发者库，拉宝只存 `user_id` |
+| **推荐** | 同一 `JWT_SECRET` + Cookie `Domain=.example.com`，或统一 OIDC；用户表可在开发者库，OneTap 只存 `user_id` |
 | 过渡 | 两套登录；运营账号手工对齐（仅测试） |
 
 ---

@@ -43,7 +43,7 @@ export async function runRagChat(params: {
   skillContext?: unknown;
   /** 会话选择的回答模型（白名单内）；改写/重排仍用 Agent 默认模型 */
   modelProviderId?: string | null;
-  /** 登录用户 id；拉宝 Skill 解析默认凭证组合 */
+  /** 登录用户 id；OneTap Skill 解析默认凭证组合 */
   ownerUserId?: string | null;
   /** 图片 / 常见文档附件 */
   attachments?: ChatAttachment[] | null;

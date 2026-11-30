@@ -27,6 +27,7 @@ const CHAT_SAFE_OPEN_WIDTH = 420;
 const PREVIEW_MIN_WIDTH = 280;
 const PREVIEW_DEFAULT_WIDTH = 520;
 const RESIZE_HANDLE_WIDTH = 6;
+/** 用户浏览器中已存的键名，不可改 */
 const PREVIEW_WIDTH_STORAGE_KEY = 'labao-chat-preview-width';
 
 function readStoredPreviewWidth(): number {
@@ -279,7 +280,7 @@ export function ChatPreviewLayoutInner({ children }: { children: ReactNode }) {
   );
 }
 
-/** 拉宝 / 智能助手：会话主栏 + 右侧预览分栏 */
+/** OneTap / 智能助手：会话主栏 + 右侧预览分栏 */
 export function ChatWithPreviewLayout({
   children,
   activeSkillId = null,

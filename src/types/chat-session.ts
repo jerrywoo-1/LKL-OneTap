@@ -13,9 +13,9 @@ export interface ChatSessionSummary {
   /** 会话列表标签色模版 id（来自 ai_channel_config.tag_color） */
   aiChannelTagColor?: string | null;
   externalSessionId: string | null;
-  /** 拉宝 Skill 会话上下文（含 pending 待确认） */
+  /** OneTap Skill 会话上下文（含 pending 待确认） */
   skillContext?: Record<string, unknown> | null;
-  /** 拉宝当前选中的 Skill id */
+  /** OneTap 当前选中的 Skill id */
   selectedSkillId?: string | null;
   /** 是否置顶 */
   pinned?: boolean;

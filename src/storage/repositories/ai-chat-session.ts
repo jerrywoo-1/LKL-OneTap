@@ -1,5 +1,5 @@
 /**
- * AI 开放平台「拉宝」会话仓库（独立表 ai_chat_*）。
+ * AI 开放平台「OneTap」会话仓库（独立表 ai_chat_*）。
  * 与开发者平台 chat-session.ts 同形，表物理隔离。
  */
 import { randomUUID } from 'crypto';

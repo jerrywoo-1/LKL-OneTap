@@ -1,5 +1,5 @@
--- 拉宝知识域：逻辑分区（两项目架构，见 docs/two-platform-architecture.md）
--- api-doc = 开发者平台 API 档案投影；ops-sop / recon 等仅拉宝运营维护
+-- OneTap 知识域：逻辑分区（两项目架构，见 docs/two-platform-architecture.md）
+-- api-doc = 开发者平台 API 档案投影；ops-sop / recon 等仅 OneTap 运营维护
 
 ALTER TABLE rag_documents
   ADD COLUMN knowledge_domain VARCHAR(32) NOT NULL DEFAULT 'general'

@@ -1,4 +1,4 @@
--- 拉宝会话：持久化 Skill 上下文（含 pending 待确认状态）
+-- OneTap 会话：持久化 Skill 上下文（含 pending 待确认状态）
 -- USE `lkl-developer`;
 
 ALTER TABLE ai_chat_sessions

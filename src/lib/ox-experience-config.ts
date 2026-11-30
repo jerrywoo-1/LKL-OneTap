@@ -1,5 +1,5 @@
 /**
- * 拉宝「体验参数配置」：Skill 试跑 / Playground 用沙箱凭证。
+ * OneTap「体验参数配置」：Skill 试跑 / Playground 用沙箱凭证。
  * 与开发者平台 lkl_appid 调试参数完全隔离。
  */
 import { getMysqlConnection } from '@/storage/database/mysql-client';
@@ -76,7 +76,7 @@ export async function ensureOxExperienceConfigTable(): Promise<void> {
           updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
           INDEX idx_ox_exp_enabled (is_enabled, is_default)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-          COMMENT='拉宝 Skill 体验参数（与开发者平台调试参数隔离）'
+          COMMENT='OneTap Skill 体验参数（与开发者平台调试参数隔离）'
       `);
     } finally {
       conn.release();

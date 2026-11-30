@@ -14,7 +14,8 @@ import { publicErrorMessage } from '@/lib/api-error-response';
 
 export const dynamic = 'force-dynamic';
 
-const LABAO_CHANNEL: ChatSessionChannel = 'labao';
+/** 存量会话数据中的 channel 值，不可改 */
+const ONETAP_CHANNEL: ChatSessionChannel = 'labao';
 
 function noStoreJson(body: unknown, init?: { status?: number }) {
   const response = NextResponse.json(body, init);
@@ -31,7 +32,7 @@ export async function GET(request: NextRequest) {
 
     const channel =
       (request.nextUrl.searchParams.get('channel') as ChatSessionChannel | null) ||
-      LABAO_CHANNEL;
+      ONETAP_CHANNEL;
     const sessions = await listAiChatSessions(owner, channel);
 
     const response = noStoreJson({ success: true, data: sessions });
@@ -60,7 +61,7 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json();
-    const channel = (body.channel || LABAO_CHANNEL) as ChatSessionChannel;
+    const channel = (body.channel || ONETAP_CHANNEL) as ChatSessionChannel;
     const title = typeof body.title === 'string' ? body.title : '新任务';
     const sourceApiId =
       typeof body.sourceApiId === 'string' && body.sourceApiId.trim()

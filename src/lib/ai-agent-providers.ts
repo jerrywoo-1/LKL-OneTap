@@ -1,4 +1,4 @@
-/** AI Agent 提供方：扣子 / 拉卡拉 / OxAgent 本体 / 拉宝 Ox Open API 调用方 */
+/** AI Agent 提供方：扣子 / 拉卡拉 / OxAgent 本体 / OneTap Ox Open API 调用方 */
 
 import {
   getDefaultModelProviderId,

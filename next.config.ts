@@ -71,6 +71,12 @@ const nextConfig: NextConfig = {
         destination: '/ai/admin/skill',
         permanent: false,
       },
+      /** 旧入口 /ai/labao（含书签、开发者平台外链）统一跳转 */
+      {
+        source: '/ai/labao/:path*',
+        destination: '/ai/onetap/:path*',
+        permanent: true,
+      },
       ...(appBasePath
         ? [
             {

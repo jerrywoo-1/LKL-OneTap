@@ -1,5 +1,5 @@
 /**
- * 拉宝「凭证」：客户账号级资产，按类别维护；Profile 组合后供拉宝 / Open 引用。
+ * OneTap「凭证」：客户账号级资产，按类别维护；Profile 组合后供 OneTap / Open 引用。
  */
 
 export const CREDENTIAL_CATEGORIES = [

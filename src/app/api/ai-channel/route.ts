@@ -570,7 +570,7 @@ export async function PATCH(request: NextRequest) {
         const {
           parseOxOpenChannelConfig,
           resolveOxOpenBaseUrl,
-        } = await import('@/lib/labao-remote-client');
+        } = await import('@/lib/onetap-remote-client');
         const { authenticateAgentApiKey } = await import(
           '@/lib/agents/agent-apps-store'
         );

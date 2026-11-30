@@ -184,7 +184,7 @@ export type SkillTurnResult = {
   steps?: string[];
   /** 可点击快捷选项（前端渲染为选项卡） */
   suggestions?: string[];
-  /** 拉宝凭证来源：默认组合 / 体验参数回退 */
+  /** OneTap 凭证来源：默认组合 / 体验参数回退 */
   credentialSource?: 'profile' | 'experience';
   /** 回退体验参数等提示文案（展示给用户） */
   credentialTip?: string;
@@ -200,7 +200,7 @@ export type SkillTurnResult = {
   };
 };
 
-/** 拉宝 / 管理试跑传入的执行凭证绑定 */
+/** OneTap / 管理试跑传入的执行凭证绑定 */
 export type SkillCredentialBinding = {
   ownerUserId: string;
   profileId?: number | null;

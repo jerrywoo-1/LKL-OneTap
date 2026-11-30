@@ -22,7 +22,7 @@ export async function resolveSessionAiChannelCode(
   sessionId: string,
   owner: ChatOwner
 ): Promise<string | null> {
-  return workspace === 'labao'
+  return workspace === 'onetap'
     ? getAiSessionAiChannelCode(sessionId, owner)
     : getSessionAiChannelCode(sessionId, owner);
 }
@@ -32,7 +32,7 @@ export async function resolveSessionExternalSessionId(
   sessionId: string,
   owner: ChatOwner
 ): Promise<string | null> {
-  return workspace === 'labao'
+  return workspace === 'onetap'
     ? getAiSessionExternalSessionId(sessionId, owner)
     : getSessionExternalSessionId(sessionId, owner);
 }
@@ -42,7 +42,7 @@ export async function resolveSessionSourceApiId(
   sessionId: string,
   owner: ChatOwner
 ): Promise<string | null> {
-  return workspace === 'labao'
+  return workspace === 'onetap'
     ? getAiSessionSourceApiId(sessionId, owner)
     : getSessionSourceApiId(sessionId, owner);
 }
@@ -59,7 +59,7 @@ export async function resolveUpdateSessionMeta(
     pinned?: boolean;
   }
 ): Promise<boolean> {
-  return workspace === 'labao'
+  return workspace === 'onetap'
     ? updateAiChatSessionMeta(sessionId, owner, patch)
     : updateChatSessionMeta(sessionId, owner, patch);
 }
@@ -69,7 +69,7 @@ export async function resolveSessionSkillState(
   sessionId: string,
   owner: ChatOwner
 ): Promise<{ skillContext: Record<string, unknown> | null; selectedSkillId: string | null } | null> {
-  if (workspace !== 'labao') return null;
+  if (workspace !== 'onetap') return null;
   return getAiSessionSkillState(sessionId, owner);
 }
 
@@ -78,7 +78,7 @@ export async function resolveChatSessionForOwner(
   sessionId: string,
   owner: ChatOwner
 ): Promise<ChatSessionDetail | null> {
-  return workspace === 'labao'
+  return workspace === 'onetap'
     ? getAiChatSessionForOwner(sessionId, owner)
     : getChatSessionForOwner(sessionId, owner);
 }
@@ -88,8 +88,8 @@ export async function resolveChatSessionInAnyWorkspace(
   sessionId: string,
   owner: ChatOwner
 ): Promise<{ workspace: ChatWorkspace; detail: ChatSessionDetail } | null> {
-  const labao = await getAiChatSessionForOwner(sessionId, owner);
-  if (labao) return { workspace: 'labao', detail: labao };
+  const onetapSession = await getAiChatSessionForOwner(sessionId, owner);
+  if (onetapSession) return { workspace: 'onetap', detail: onetapSession };
   const developer = await getChatSessionForOwner(sessionId, owner);
   if (developer) return { workspace: 'developer', detail: developer };
   return null;

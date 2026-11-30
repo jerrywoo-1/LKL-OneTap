@@ -1,5 +1,5 @@
 /**
- * 拉宝对话 Skill：解析出站凭证。
+ * OneTap 对话 Skill：解析出站凭证。
  * - Skill 声明 lakala-open
  * - 环境：用户话术意图 > 连接器详情页切换并保存的偏好 > 默认测试
  * - credentials_source=experience：平台体验参数（仅「开放」模拟）
@@ -13,25 +13,25 @@ import {
 import { getLakalaPreferredGatewayEnv } from '@/lib/connectors/store';
 import type { SkillCredentialBinding } from '@/lib/skills/types';
 
-export const LABAO_EXPERIENCE_FALLBACK_TIP =
+export const ONETAP_EXPERIENCE_FALLBACK_TIP =
   '未配置对应环境的凭证组合，本轮使用平台体验参数。请到「工具 → 连接器 → 拉卡拉开放平台」切换到目标环境并配置凭证组合。';
 
-export const LABAO_GUEST_EXPERIENCE_TIP =
+export const ONETAP_GUEST_EXPERIENCE_TIP =
   '当前未登录账号，本轮使用平台体验参数。登录后可在「工具 → 连接器」配置拉卡拉开放平台凭证。';
 
-export type LabaoSkillCredentialResolve = SkillCredentialBinding & {
+export type OneTapSkillCredentialResolve = SkillCredentialBinding & {
   source: 'profile' | 'experience';
   tip?: string;
   lakalaConnectorId?: string | null;
   gatewayEnv?: 'test' | 'prod' | null;
 };
 
-export async function resolveLabaoSkillCredentialBinding(options: {
+export async function resolveOneTapSkillCredentialBinding(options: {
   ownerUserId?: string | null;
   credentialsSource?: 'user_default' | 'experience' | null;
   skillConnectors?: string[] | null;
   message?: string | null;
-}): Promise<LabaoSkillCredentialResolve> {
+}): Promise<OneTapSkillCredentialResolve> {
   const forceExperience = options.credentialsSource === 'experience';
   const ownerUserId = (options.ownerUserId || '').trim();
   const pick = pickLakalaOpenConnectorForTurn({
@@ -64,7 +64,7 @@ export async function resolveLabaoSkillCredentialBinding(options: {
       ownerUserId: 'platform',
       profileId: null,
       source: 'experience',
-      tip: LABAO_GUEST_EXPERIENCE_TIP,
+      tip: ONETAP_GUEST_EXPERIENCE_TIP,
       lakalaConnectorId,
       gatewayEnv: gatewayEnv || 'test',
     };
@@ -92,7 +92,7 @@ export async function resolveLabaoSkillCredentialBinding(options: {
     ownerUserId,
     profileId: null,
     source: 'experience',
-    tip: LABAO_EXPERIENCE_FALLBACK_TIP,
+    tip: ONETAP_EXPERIENCE_FALLBACK_TIP,
     lakalaConnectorId,
     gatewayEnv: gatewayEnv || 'test',
   };

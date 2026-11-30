@@ -16,7 +16,7 @@ pnpm install
 pnpm dev
 ```
 
-打开 http://localhost:5002 （根路径重定向到 `/ai/labao`）。
+打开 http://localhost:5002 （根路径重定向到 `/ai/onetap`）。
 
 Skill 用本仓凭证本地签名后直连拉卡拉。
 

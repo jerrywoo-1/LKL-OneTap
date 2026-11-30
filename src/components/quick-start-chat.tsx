@@ -78,7 +78,7 @@ import {
   isDeliveryAssistantContent,
   sanitizeSkillContextForPersist,
 } from '@/lib/skills/skill-delivery-persist';
-import { useChatSessions, QUICK_START_CHANNEL, LABAO_CHANNEL, type LoadedChatSession } from '@/hooks/use-chat-sessions';
+import { useChatSessions, QUICK_START_CHANNEL, ONETAP_CHANNEL, type LoadedChatSession } from '@/hooks/use-chat-sessions';
 import {
   fetchAiAgentOptions,
   readLocalSessionCache,
@@ -439,11 +439,11 @@ interface QuickStartChatProps {
   onGotoScenario: (scenarioId: string) => void;
   onGotoApiCategory: (categoryId: string) => void;
   onGotoSign?: () => void;
-  /** 默认开发者平台；拉宝走独立会话表 */
+  /** 默认开发者平台；OneTap 走独立会话表 */
   workspace?: ChatWorkspace;
   channel?: ChatSessionChannel;
-  /** labao：弱化 API/场景引导，面向 AI 作业台 */
-  variant?: 'home' | 'labao';
+  /** onetap：弱化 API/场景引导，面向 AI 作业台 */
+  variant?: 'home' | 'onetap';
 }
 
 export function QuickStartChat({
@@ -458,20 +458,20 @@ export function QuickStartChat({
   variant = 'home',
 }: QuickStartChatProps) {
   const { user } = useAuth();
-  const isLabao = variant === 'labao' || workspace === 'labao';
-  const sessionChannel = isLabao ? LABAO_CHANNEL : channel;
-  const sessionWorkspace: ChatWorkspace = isLabao ? 'labao' : workspace;
+  const isOneTap = variant === 'onetap' || workspace === 'onetap';
+  const sessionChannel = isOneTap ? ONETAP_CHANNEL : channel;
+  const sessionWorkspace: ChatWorkspace = isOneTap ? 'onetap' : workspace;
 
   const recommendedQuestions = useMemo(
     () =>
-      isLabao
+      isOneTap
         ? []
         : buildHomeFaqSuggestions(
             apiDocuments,
             loadRecentApiDebugIds(),
             businessScenarios.length > 0 ? businessScenarios : undefined
           ),
-    [apiDocuments, businessScenarios, isLabao]
+    [apiDocuments, businessScenarios, isOneTap]
   );
   const {
     sessions: chatSessionList,
@@ -669,7 +669,7 @@ export function QuickStartChat({
 
   const persistSkillState = useCallback(
     async (sessionId: string, ctx: SkillContext | null, skillId: string) => {
-      if (!isLabao || !agentSupportsSkills) return;
+      if (!isOneTap || !agentSupportsSkills) return;
       const payload = sanitizeSkillContextForPersist(ctx);
       if (sessionId.startsWith('local_')) {
         patchLocalSessionSkillState(sessionId, payload, skillId);
@@ -686,7 +686,7 @@ export function QuickStartChat({
         console.error('保存 Skill 状态失败:', err);
       }
     },
-    [agentSupportsSkills, isLabao, sessionWorkspace]
+    [agentSupportsSkills, isOneTap, sessionWorkspace]
   );
 
   const lastDeliveryUrl = getDeliveryFilePublicUrl(skillContext);
@@ -881,7 +881,7 @@ export function QuickStartChat({
   useEffect(() => {
     fetchAiAgentOptions('home_ai')
       .then(({ options, defaultCode }) => {
-        const filtered = isLabao
+        const filtered = isOneTap
           ? options.filter((o) => o.provider === 'openai_rag')
           : options.filter((o) => o.provider !== 'openai_rag');
         setAgentOptions(filtered);
@@ -896,7 +896,7 @@ export function QuickStartChat({
         });
       })
       .catch(console.error);
-  }, [setDraftAiChannelCode, user?.id, user?.role, isLabao]);
+  }, [setDraftAiChannelCode, user?.id, user?.role, isOneTap]);
 
   const lastAssistantMessageId = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -1011,10 +1011,10 @@ export function QuickStartChat({
     setHistoryReady(false);
   }, [user?.id]);
 
-  // 开发者首页继续打开最近一条。拉宝默认停在新任务页，由用户从「最近」点进去。
+  // 开发者首页继续打开最近一条。OneTap 默认停在新任务页，由用户从「最近」点进去。
   useEffect(() => {
     if (historyReady || sessionsLoading) return;
-    if (isLabao || chatSessionList.length === 0) {
+    if (isOneTap || chatSessionList.length === 0) {
       setHistoryReady(true);
       return;
     }
@@ -1032,7 +1032,7 @@ export function QuickStartChat({
     return () => {
       cancelled = true;
     };
-  }, [historyReady, sessionsLoading, chatSessionList, loadSession, applyLoadedSkillState, isLabao]);
+  }, [historyReady, sessionsLoading, chatSessionList, loadSession, applyLoadedSkillState, isOneTap]);
 
   const handleSelectSession = async (sessionId: string) => {
     if (isLoading || sessionContentLoading) return;
@@ -1738,7 +1738,7 @@ export function QuickStartChat({
           }
         }
 
-        if (isLabao && agentSupportsSkills && sessionId) {
+        if (isOneTap && agentSupportsSkills && sessionId) {
           await persistSkillState(
             sessionId,
             skillContextRef.current,
@@ -1747,7 +1747,7 @@ export function QuickStartChat({
         }
       }
 
-      // Ox / 拉宝 Open：写入质量回合（本地 Ox 或 ox_open；不依赖下拉是否仍展示该 Agent）
+      // Ox / OneTap Open：写入质量回合（本地 Ox 或 ox_open；不依赖下拉是否仍展示该 Agent）
       const usedAgent =
         agentOptions.find((o) => o.channel_code === sessionAiCode) || null;
       const qualityEligible =
@@ -1820,7 +1820,7 @@ export function QuickStartChat({
     memoryModeEnabled,
     agentSupportsSkills,
     selectedSkillId,
-    isLabao,
+    isOneTap,
     persistSkillState,
     sessionWorkspace,
     skillContext,
@@ -2236,7 +2236,7 @@ export function QuickStartChat({
       );
     }
 
-    if (isLabao && messages.length === 0) {
+    if (isOneTap && messages.length === 0) {
       return (
         <div className="flex h-full w-full min-w-0 flex-col items-center overflow-y-auto px-4">
           <div
@@ -3168,8 +3168,8 @@ export function QuickStartChat({
   </div>
   );
 
-  const isLabaoHome =
-    isLabao && messages.length === 0 && !sessionContentLoading;
+  const isOneTapHome =
+    isOneTap && messages.length === 0 && !sessionContentLoading;
   const collapsedRailLeft = !showSessionRail ? (
     <div className="flex min-w-0 items-center gap-0.5">
       {!isMobileViewport ? (
@@ -3274,7 +3274,7 @@ export function QuickStartChat({
             skillHtmlCatalog={skillHtmlCatalog}
           >
             <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-              {!showSessionRail && !isLabaoHome ? (
+              {!showSessionRail && !isOneTapHome ? (
                 <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-3">
                   {collapsedRailLeft}
                   {collapsedRailRight}
@@ -3282,7 +3282,7 @@ export function QuickStartChat({
               ) : null}
 
               {/* 新任务首页：收起侧栏后用浮层操作，主内容仍按全宽居中 */}
-              {!showSessionRail && isLabaoHome ? (
+              {!showSessionRail && isOneTapHome ? (
                 <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-between gap-2 px-3 pt-3">
                   <div className="pointer-events-auto rounded-lg bg-background/80 backdrop-blur-sm">
                     {collapsedRailLeft}
@@ -3297,7 +3297,7 @@ export function QuickStartChat({
                 {renderSmartAssistant()}
               </div>
 
-              {isLabaoHome ? null : (
+              {isOneTapHome ? null : (
                 <div className="shrink-0 border-t bg-background pb-3 pt-2">
                   <div className={CHAT_MAIN_COLUMN_CLASS}>
                     {renderComposer('dock')}

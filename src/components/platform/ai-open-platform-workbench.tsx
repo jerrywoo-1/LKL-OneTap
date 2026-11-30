@@ -29,7 +29,7 @@ import { UserMenu } from '@/components/auth/user-menu';
 import { LoginDialog } from '@/components/auth/login-dialog';
 import { PlatformAiSidebar } from '@/components/platform/platform-ai-sidebar';
 import { PlatformOpenApiPanel } from '@/components/platform/platform-open-api-panel';
-import { LabaoChat } from '@/components/platform/labao-chat';
+import { OneTapChat } from '@/components/platform/onetap-chat';
 import { CredentialsWorkspace } from '@/components/platform/credentials-workspace';
 import {
   ConnectorsWorkspace,
@@ -70,18 +70,18 @@ import {
   type ToolSection,
 } from '@/lib/tools-nav';
 
-type PrimaryRail = 'labao' | 'tools' | 'open' | 'admin';
+type PrimaryRail = 'onetap' | 'tools' | 'open' | 'admin';
 
 function isAdminPath(pathname: string): boolean {
   const parts = pathname.split('/').filter(Boolean);
   return parts[0] === 'ai' && parts[1] === 'admin';
 }
 
-function isLabaoPath(pathname: string): boolean {
+function isOneTapPath(pathname: string): boolean {
   const parts = pathname.split('/').filter(Boolean);
-  // /ai 与 /ai/labao 均进入拉宝（默认作业入口）
+  // /ai 与 /ai/onetap 均进入 OneTap（默认作业入口）
   if (parts[0] !== 'ai') return false;
-  if (!parts[1] || parts[1] === 'labao') return true;
+  if (!parts[1] || parts[1] === 'onetap') return true;
   return false;
 }
 
@@ -204,7 +204,7 @@ function railFromPath(path: string, _isAdminUser: boolean): PrimaryRail {
   // 运营路径始终落到运营轨，避免鉴权尚未返回时被当成开放/工具并改写 URL
   if (isAdminPath(path)) return 'admin';
   if (parseToolPath(path)) return 'tools';
-  if (isLabaoPath(path)) return 'labao';
+  if (isOneTapPath(path)) return 'onetap';
   return 'open';
 }
 
@@ -331,7 +331,7 @@ export function AiOpenPlatformWorkbench() {
         }
         return;
       }
-      if (rail === 'labao') return;
+      if (rail === 'onetap') return;
       const link = parsePlatformUrl(path, new URLSearchParams(search));
       const section = link.aiSection ?? DEFAULT_AI_SECTION;
       if (section === 'catalog') {
@@ -477,10 +477,10 @@ export function AiOpenPlatformWorkbench() {
 
   const goTools = () => openTool({ section: 'experts' });
 
-  const goLabao = () => {
-    setPrimaryRail('labao');
+  const goOneTap = () => {
+    setPrimaryRail('onetap');
     setMobileMenuOpen(false);
-    pushWorkbenchUrl('/ai/labao');
+    pushWorkbenchUrl('/ai/onetap');
   };
 
   const goAdmin = () => {
@@ -537,7 +537,7 @@ export function AiOpenPlatformWorkbench() {
       </header>
 
       <div className="relative flex min-h-0 flex-1">
-        {mobileMenuOpen && primaryRail !== 'labao' ? (
+        {mobileMenuOpen && primaryRail !== 'onetap' ? (
           <button
             type="button"
             aria-label="关闭菜单"
@@ -546,7 +546,7 @@ export function AiOpenPlatformWorkbench() {
           />
         ) : null}
 
-        {primaryRail !== 'labao' ? (
+        {primaryRail !== 'onetap' ? (
           <button
             type="button"
             onClick={() => setMobileMenuOpen((v) => !v)}
@@ -566,8 +566,8 @@ export function AiOpenPlatformWorkbench() {
           <div className="flex w-full flex-col gap-1.5 px-2">
             <button
               type="button"
-              onClick={goLabao}
-              className={railButtonClass(primaryRail === 'labao')}
+              onClick={goOneTap}
+              className={railButtonClass(primaryRail === 'onetap')}
             >
               <Bot className="h-5 w-5" />
               <span className="font-brand text-[11px] font-semibold tracking-tight">
@@ -607,8 +607,8 @@ export function AiOpenPlatformWorkbench() {
           </div>
         </aside>
 
-        {/* 二级侧栏：拉宝无二级栏；开放/运营有 */}
-        {primaryRail !== 'labao' ? (
+        {/* 二级侧栏：OneTap 无二级栏；开放/运营有 */}
+        {primaryRail !== 'onetap' ? (
           <aside
             className={cn(
               'fixed inset-y-0 left-0 top-16 z-30 flex w-[min(100vw,18rem)] shrink-0 flex-col border-r border-border bg-card transition-transform duration-200 lg:static lg:left-20 lg:w-72 lg:translate-x-0',
@@ -636,16 +636,16 @@ export function AiOpenPlatformWorkbench() {
         ) : null}
 
         <main className="flex min-h-0 flex-1 flex-col bg-background pb-14 lg:pb-0">
-          {/* 拉宝会话保持挂载，切一级菜单只隐藏，避免置顶等会话态被卸载丢失 */}
+          {/* OneTap 会话保持挂载，切一级菜单只隐藏，避免置顶等会话态被卸载丢失 */}
           <div
             className={cn(
               'min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden',
-              primaryRail === 'labao' ? 'flex' : 'hidden'
+              primaryRail === 'onetap' ? 'flex' : 'hidden'
             )}
           >
-            <LabaoChat />
+            <OneTapChat />
           </div>
-          {primaryRail !== 'labao' ? (
+          {primaryRail !== 'onetap' ? (
             <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-4 sm:p-6">
               {primaryRail === 'admin' ? (
                 isAdmin ? (
@@ -723,10 +723,10 @@ export function AiOpenPlatformWorkbench() {
       <nav className="fixed inset-x-0 bottom-0 z-50 flex h-14 items-stretch border-t border-border bg-card lg:hidden">
         <button
           type="button"
-          onClick={goLabao}
+          onClick={goOneTap}
           className={cn(
             'flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors',
-            primaryRail === 'labao' ? 'text-primary' : 'text-muted-foreground'
+            primaryRail === 'onetap' ? 'text-primary' : 'text-muted-foreground'
           )}
         >
           <Bot className="h-5 w-5" />

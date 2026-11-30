@@ -17,7 +17,7 @@ Skill = 业务剧本　　连接器 = 执行面　　RAG = 多域知识
 
 ```bash
 pnpm install
-pnpm dev   # http://localhost:5002 → /ai/labao
+pnpm dev   # http://localhost:5002 → /ai/onetap
 ```
 
 环境变量见 `.env.example`。

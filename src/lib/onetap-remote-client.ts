@@ -1,5 +1,5 @@
 /**
- * 开发者平台 → 拉宝 Ox：经 oxak_ Key 走 Open API（HTTP）。
+ * 开发者平台 → OneTap Ox：经 oxak_ Key 走 Open API（HTTP）。
  * 须配置渠道 base_url 或环境变量 OX_AGENT_BASE_URL（同仓验证可填本机 Origin，如 http://localhost:5001）。
  */
 import type { HistoryItem } from '@/lib/rag/resolve-followup';
@@ -10,7 +10,7 @@ import {
 
 export type OxOpenChannelConfig = {
   api_key: string;
-  /** 拉宝根地址；空则回退 OX_AGENT_BASE_URL（必填其一） */
+  /** OneTap 根地址；空则回退 OX_AGENT_BASE_URL（必填其一） */
   base_url: string;
   /** 可选：限定已开通的 OxAgent channel_code */
   agent_id: string;
@@ -37,14 +37,14 @@ export function resolveOxOpenBaseUrl(
 }
 
 /** @deprecated 保留兼容；开发者侧应使用 ox_open 渠道而非全局 remote 开关 */
-export function shouldProxyOxToLabao(
+export function shouldProxyOxToOneTap(
   runtime?: AiPlatformRuntimePublic | null
 ): boolean {
   const rt = runtime ?? getAiPlatformRuntime();
   return Boolean(rt.agentBaseUrl);
 }
 
-export function labaoAgentsChatUrl(
+export function onetapAgentsChatUrl(
   runtime?: AiPlatformRuntimePublic | null
 ): string | null {
   const rt = runtime ?? getAiPlatformRuntime();
@@ -53,26 +53,26 @@ export function labaoAgentsChatUrl(
   return `${base}/api/v1/agents/chat`;
 }
 
-/** 顶栏 / CTA：拉宝作业台落地页 */
-export function labaoWorkbenchHref(
+/** 顶栏 / CTA：OneTap 作业台落地页 */
+export function onetapWorkbenchHref(
   runtime?: AiPlatformRuntimePublic | null
 ): string {
   const rt = runtime ?? getAiPlatformRuntime();
   if (rt.publicOrigin) {
-    return `${rt.publicOrigin}/ai/labao`;
+    return `${rt.publicOrigin}/ai/onetap`;
   }
-  return '/ai/labao';
+  return '/ai/onetap';
 }
 
-/** 是否应按外链打开拉宝（配置了独立 Origin，或菜单模式为 external） */
-export function isLabaoWorkbenchExternal(
+/** 是否应按外链打开 OneTap（配置了独立 Origin，或菜单模式为 external） */
+export function isOneTapWorkbenchExternal(
   runtime?: AiPlatformRuntimePublic | null
 ): boolean {
   const rt = runtime ?? getAiPlatformRuntime();
   return Boolean(rt.publicOrigin) || rt.menuEntry === 'external';
 }
 
-export function labaoRemoteMisconfigMessage(
+export function onetapRemoteMisconfigMessage(
   runtime?: AiPlatformRuntimePublic | null
 ): string | null {
   const rt = runtime ?? getAiPlatformRuntime();
@@ -131,7 +131,7 @@ async function proxyOxOpenChatHttp(params: {
 }
 
 /**
- * 用渠道上的 oxak_ 调用拉宝 Agents Chat（SSE，仅 HTTP）。
+ * 用渠道上的 oxak_ 调用 OneTap Agents Chat（SSE，仅 HTTP）。
  */
 export async function runOxOpenAgentChat(params: {
   config: OxOpenChannelConfig;

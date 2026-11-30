@@ -49,8 +49,8 @@ import {
 } from '@/lib/skills/guidance-rag-policy';
 import {
   prependCredentialTip,
-  resolveLabaoSkillCredentialBinding,
-} from '@/lib/skills/labao-credentials';
+  resolveOneTapSkillCredentialBinding,
+} from '@/lib/skills/onetap-credentials';
 import { listStoredPackageHtmlPaths } from '@/lib/skills/skill-package-storage';
 import {
   parseRemoteMcpSkillBinding,
@@ -199,7 +199,7 @@ async function executeSkill(
 
 function applyCredentialNotice(
   turn: SkillTurnResult,
-  binding: Awaited<ReturnType<typeof resolveLabaoSkillCredentialBinding>>
+  binding: Awaited<ReturnType<typeof resolveOneTapSkillCredentialBinding>>
 ): SkillTurnResult {
   if (!turn.handled) return turn;
   const out: SkillTurnResult = {
@@ -768,7 +768,7 @@ export async function runSkillAwareChat(params: {
           pushLiveStep(composeStep, effectiveDef.displayName);
         }
 
-        const binding = await resolveLabaoSkillCredentialBinding({
+        const binding = await resolveOneTapSkillCredentialBinding({
           ownerUserId: params.ownerUserId,
           credentialsSource: effectiveDef.credentials_source,
           skillConnectors: resolveSkillConnectors(effectiveDef),

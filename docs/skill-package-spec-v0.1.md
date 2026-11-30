@@ -1,6 +1,6 @@
 # Skill Package Spec v0.1
 
-> 运营侧上传与管理**三方 / 外部** Skill 包；对客侧（拉宝对话、能力市场）与官方 Skill 同一套入口。  
+> 运营侧上传与管理**三方 / 外部** Skill 包；对客侧（OneTap 对话、能力市场）与官方 Skill 同一套入口。  
 > **MCP-first**：Skill = 业务剧本；连接器 = 执行面；RAG = 多域知识。  
 > 支持：**编排类**（绑定连接器 + tools）与 **指导类**（注入 `SKILL.md`；可声明 connector 走远程 MCP）。  
 > 短期不支持 coding 运行时 / 包内任意脚本执行。  

@@ -222,14 +222,14 @@ export async function updateChatSessionCozeConversationApi(
   });
 }
 
-/** 拉宝：持久化 Skill 上下文与选中 Skill（含 pending 待确认） */
+/** OneTap：持久化 Skill 上下文与选中 Skill（含 pending 待确认） */
 export async function updateChatSessionSkillStateApi(
   sessionId: string,
   skillContext: Record<string, unknown> | null,
   selectedSkillId: string | null | undefined,
   workspace: ChatWorkspace = 'developer'
 ): Promise<void> {
-  if (workspace !== 'labao') return;
+  if (workspace !== 'onetap') return;
   const base = chatSessionsApiBase(workspace);
   await apiFetch<null>(`${base}/${sessionId}`, {
     method: 'PATCH',

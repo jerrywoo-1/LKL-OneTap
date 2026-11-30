@@ -1,4 +1,4 @@
-# 开发者平台 × 拉宝（AI 开放平台）：两项目边界与演进
+# 开发者平台 × OneTap（AI 开放平台）：两项目边界与演进
 
 > 状态：架构定稿（验证期同仓路径共存；目标独立部署 / 独立域名）  
 > 更新：2026-09-22  
@@ -11,10 +11,10 @@
 
 | 项目 | 定位 |
 |------|------|
-| **开发者平台** | API 档案 / 调试 / 场景 / 工具的**真相源与工作台**；智能能力为**调用方**（嵌入或 Open API 调用拉宝） |
-| **拉宝（AI 开放平台）** | Agent / Skill / RAG / MCP / 会话 / 作业 / 运营的**产品本体**；对客作业台与专家能力 |
+| **开发者平台** | API 档案 / 调试 / 场景 / 工具的**真相源与工作台**；智能能力为**调用方**（嵌入或 Open API 调用 OneTap） |
+| **OneTap（AI 开放平台）** | Agent / Skill / RAG / MCP / 会话 / 作业 / 运营的**产品本体**；对客作业台与专家能力 |
 
-开发者平台 **不拥有** OxAgent 运营配置；拉宝 **不拥有** API 档案编辑权（只读投影）。
+开发者平台 **不拥有** OxAgent 运营配置；OneTap **不拥有** API 档案编辑权（只读投影）。
 
 ---
 
@@ -22,13 +22,13 @@
 
 ```text
 ┌────────────────────────────────┐            ┌──────────────────────────────────┐
-│ 开发者平台（独立项目）            │   调用     │ 拉宝 / AI 开放平台（独立项目）         │
+│ 开发者平台（独立项目）            │   调用     │ OneTap / AI 开放平台（独立项目）       │
 │ · API 档案 / 调试 / 场景 / 验签   │ ────────► │ · Agent / Skill / RAG / MCP         │
 │ · 渠道：扣子 / 拉卡拉 / ox_open（oxak_）│  Open API │ · 会话（ai_chat_*）/ 作业 / 审计       │
 │ · 不部署 Ox 本体运营台            │  / 嵌入   │ · Sub Agent 只在此运营与 entitlement │
 └────────────────────────────────┘            └──────────────────────────────────┘
          │ 发布 API 档案（单向同步）
-         └──────────────────────────────────────────────► 拉宝 RAG 域 api-doc
+         └──────────────────────────────────────────────► OneTap RAG 域 api-doc
 ```
 
 验证期：同仓、路径 `/` vs `/ai`、共用登录。目标期：独立域名、独立部署单元，契约以 Open API / MCP / SSO 为准。
@@ -37,7 +37,7 @@
 
 ## 3. 职责硬边界
 
-| 能力 | 开发者平台 | 拉宝 |
+| 能力 | 开发者平台 | OneTap |
 |------|------------|------|
 | API 文档、在线调试、验签 | ✅ 真相源 | ❌ 只读同步 |
 | 扣子 / 拉卡拉渠道凭证 | ✅ Agent 渠道 | ❌ |
@@ -47,13 +47,13 @@
 | API / 接入类知识 | ✅ **产出与发布** | ✅ **索引与检索**（域 `api-doc` / `onboarding`） |
 | 运营 / 对账 / 商户 SOP 知识 | ❌ | ✅（域 `ops-sop` / `recon` 等） |
 | 作业会话历史 | ❌ | ✅ `ai_chat_sessions` |
-| 开发者站内助手会话 | 可薄客户端 / 本地渠道会话 | Ox 会话数据宜在拉宝（目标态） |
+| 开发者站内助手会话 | 可薄客户端 / 本地渠道会话 | Ox 会话数据宜在 OneTap（目标态） |
 
 ---
 
 ## 4. 边界靠 entitlement，不靠写死「能力包」
 
-**Sub Agent 只在拉宝内拆分与运营。** 开发者平台不运营 Ox 本体，只通过 Open API 调用被授权的实例。
+**Sub Agent 只在 OneTap 内拆分与运营。** 开发者平台不运营 Ox 本体，只通过 Open API 调用被授权的实例。
 
 | 机制 | 作用 |
 |------|------|
@@ -71,7 +71,7 @@
 3. 人设 / 话术固定且差异大  
 4. 面向不同用户群或需独立质检 / 上下架  
 
-一期建议：拉宝少数 OxAgent；站内按用户开通；对开发者平台只授权调试/接入类实例。
+一期建议：OneTap 少数 OxAgent；站内按用户开通；对开发者平台只授权调试/接入类实例。
 
 ---
 
@@ -81,15 +81,15 @@
 - **一套** `rag_documents` + **`knowledge_domain` 逻辑分区**（见 `src/lib/rag-knowledge-domains.ts`）。  
 - **api-doc 只是语料类型之一**，不是 Skill 执行面；真实调用走连接器（见 [`mcp-first-architecture.md`](./mcp-first-architecture.md)）。  
 - API 档案：开发者平台发布 → `syncApiConfigToRag` → `source_type=api_config` 且 **`knowledge_domain=api-doc`**（单向，供「问文档」）。  
-- 运营 / 对账文档：仅在拉宝运营台录入，域为 `ops-sop` / `recon` 等；**不同步回**开发者平台。  
+- 运营 / 对账文档：仅在 OneTap 运营台录入，域为 `ops-sop` / `recon` 等；**不同步回**开发者平台。  
 
 | Domain | 含义 | 主要来源 |
 |--------|------|----------|
 | `api-doc` | 接口档案投影（知识，非执行） | 开发者平台发布 |
-| `onboarding` | 接入 / 场景说明 | 拉宝运营或开发者发布子集 |
-| `ops-sop` | 商户运营 SOP | 拉宝 |
-| `recon` | 对账口径 / FAQ | 拉宝 |
-| `general` | 未分类手工 / URL | 拉宝 |
+| `onboarding` | 接入 / 场景说明 | OneTap 运营或开发者发布子集 |
+| `ops-sop` | 商户运营 SOP | OneTap |
+| `recon` | 对账口径 / FAQ | OneTap |
+| `general` | 未分类手工 / URL | OneTap |
 
 检索默认不过滤域；业务 Skill 应用 `knowledge_domains` 收窄（如对账用 `recon`），避免全局先搜 api-doc。
 
@@ -100,42 +100,42 @@
 | 表 / 域 | 归属 |
 |---------|------|
 | `chat_sessions` / `chat_messages` | 开发者平台站内助手（扣子等 / 历史） |
-| `ai_chat_sessions` / `ai_chat_messages` | **拉宝「拉宝」作业会话**（物理隔离） |
-| `ox_skill_*` / `ox_agent_*` Open | 拉宝 |
-| `rag_documents` | 拉宝资产（含开发者投影的 api-doc） |
+| `ai_chat_sessions` / `ai_chat_messages` | **OneTap 作业会话**（物理隔离） |
+| `ox_skill_*` / `ox_agent_*` Open | OneTap |
+| `rag_documents` | OneTap 资产（含开发者投影的 api-doc） |
 | `lkl_api_config` | 开发者平台真相源 |
 
-目标态：开发者站内若需 Ox，应调拉宝 Open API，会话落拉宝（或约定 `workspace=developer_embed`）。
+目标态：开发者站内若需 Ox，应调 OneTap Open API，会话落 OneTap（或约定 `workspace=developer_embed`）。
 
 ---
 
-## 7. 开发者如何调用拉宝 Ox
+## 7. 开发者如何调用 OneTap Ox
 
-1. **拉宝**：开放 → OxAgents → APP & Keys，新建应用（如「开发者平台」），保存 `oxak_`；**entitlement 只开通应对开发者暴露的 OxAgent**。  
-2. **开发者平台**：系统设置 → Agent 渠道 → 新建 **「拉宝 Ox（Open API）」**（`ox_open`），填入 `oxak_`；**必须**填写拉宝 Origin（或环境变量 `OX_AGENT_BASE_URL`）。同仓验证可填本机 Origin（如 `http://localhost:5001`），**不再支持**空 base 进程内捷径。  
+1. **OneTap**：开放 → OxAgents → APP & Keys，新建应用（如「开发者平台」），保存 `oxak_`；**entitlement 只开通应对开发者暴露的 OxAgent**。  
+2. **开发者平台**：系统设置 → Agent 渠道 → 新建 **「OneTap Ox（Open API）」**（`ox_open`），填入 `oxak_`；**必须**填写 OneTap Origin（或环境变量 `OX_AGENT_BASE_URL`）。同仓验证可填本机 Origin（如 `http://localhost:5001`），**不再支持**空 base 进程内捷径。  
 3. **对话**：站内助手选该渠道 → `smart-chat` 走 HTTP `/api/v1/agents/chat`（Key + entitlement）；也可直接 HTTP / MCP。  
-4. **调试执行**：走拉宝 Skill；试跑凭证与对客凭证均在拉宝维护（见 §7.1），**不读**开发者平台调试参数。  
-5. **文档更新**：开发者发布 API → 拉宝 `api-doc` 重索引。  
+4. **调试执行**：走 OneTap Skill；试跑凭证与对客凭证均在 OneTap 维护（见 §7.1），**不读**开发者平台调试参数。  
+5. **文档更新**：开发者发布 API → OneTap `api-doc` 重索引。  
 
-> 开发者平台助手列表**不再**直接挂本地 `openai_rag`；Ox 本体仅在拉宝运营台与「拉宝」作业台使用。
+> 开发者平台助手列表**不再**直接挂本地 `openai_rag`；Ox 本体仅在 OneTap 运营台与「OneTap」作业台使用。
 
-环境变量（可选）：`OX_AGENT_BASE_URL`（ox_open 必填回退）、`FEATURE_AI_PLATFORM` / `AI_PUBLIC_ORIGIN`（配置后顶栏拉宝外链）/ `FEATURE_AI_MENU_ENTRY`。`OX_AGENT_RUNTIME_MODE` 已弱化，以渠道 `ox_open` + HTTP 为准。
+环境变量（可选）：`OX_AGENT_BASE_URL`（ox_open 必填回退）、`FEATURE_AI_PLATFORM` / `AI_PUBLIC_ORIGIN`（配置后顶栏 OneTap 外链）/ `FEATURE_AI_MENU_ENTRY`。`OX_AGENT_RUNTIME_MODE` 已弱化，以渠道 `ox_open` + HTTP 为准。
 
 ### 7.1 凭证资产（独立一级「凭证」）
 
-凭证是**客户账号级**的数据连接资产：拉宝作业台内 Skill/Ox 调用要用，开放对接（`oxsk_` / MCP）也要用，因此**不放在「开放」下**（开放只负责 Key、开通、Playground、日志等对接能力）。
+凭证是**客户账号级**的数据连接资产：OneTap 作业台内 Skill/Ox 调用要用，开放对接（`oxsk_` / MCP）也要用，因此**不放在「开放」下**（开放只负责 Key、开通、Playground、日志等对接能力）。
 
 #### 一级导航
 
 ```text
-拉宝  |  凭证  |  开放  |  运营（管理员）
+OneTap  |  凭证  |  开放  |  运营（管理员）
         ↑
    客户维护凭证库；多 App / 多场景复用同一套
 ```
 
 | 一级 | 受众 | 职责 |
 |------|------|------|
-| **拉宝** | 登录客户 | 对话、Skill 作业（消费凭证） |
+| **OneTap** | 登录客户 | 对话、Skill 作业（消费凭证） |
 | **凭证** | 登录客户 | **独立维护**各类凭证；可组合、可复用 |
 | **开放** | 对接方 | APP & Keys、Playground、MCP、日志（**引用**凭证，不内嵌） |
 | **运营** | 管理员 | Ox/Skill/RAG；**体验参数**（平台沙箱，非客户凭证） |
@@ -166,14 +166,14 @@ Skill 组参时通常**同时引用** Profile 内的 `merchant` + `developer`（
   ├── 分账信息        → …
   ├── 钱包账户信息    → …
   ├── 企业基本信息    → …
-  └── 凭证组合（Profile）→ 跨类别引用，供拉宝 / App 选用
+  └── 凭证组合（Profile）→ 跨类别引用，供 OneTap / App 选用
 ```
 
 #### 消费方如何引用（不重复配置）
 
 | 消费方 | 行为 |
 |--------|------|
-| **拉宝作业台** | 会话或 Skill 执行前选择/记忆 `credential_profile_id`（默认用账号默认 Profile） |
+| **OneTap 作业台** | 会话或 Skill 执行前选择/记忆 `credential_profile_id`（默认用账号默认 Profile） |
 | **开放 · Skill App** | 创建/编辑 App 时「默认凭证组合」下拉，指向 Profile；**不**在 App 内重复填商户号 |
 | **Open API / MCP** | `oxsk_` 鉴权 → App → `default_credential_profile_id`（可选请求级 `credential_profile_id` 覆盖） |
 
@@ -185,7 +185,7 @@ Skill 组参时通常**同时引用** Profile 内的 `merchant` + `developer`（
 |--|---------------------|-----------------|
 | 菜单 | 运营 → 配置 | **凭证**（一级） |
 | 归属 | 平台 | 客户账号 |
-| 用途 | 平台 Playground / 未登录试跑 | 拉宝真实作业 + 对客 Open 调用 |
+| 用途 | 平台 Playground / 未登录试跑 | OneTap 真实作业 + 对客 Open 调用 |
 | App | 不应对客绑定 | App **引用** Profile |
 
 原则：
@@ -198,21 +198,21 @@ Skill 组参时通常**同时引用** Profile 内的 `merchant` + `developer`（
 
 ## 8. 落地顺序（执行清单）
 
-### Phase 1 — 拉宝 Ox 本体 + 知识域标签
+### Phase 1 — OneTap Ox 本体 + 知识域标签
 
 - [x] 架构文档（本文）  
 - [x] `rag_documents.knowledge_domain` + API 同步打标 `api-doc`  
 - [x] 去掉写死能力包；边界改 entitlement  
 - [ ] 预置「开发调试」等 OxAgent 实例（运营配置）  
 
-### Phase 2 — 开发者平台：Key 调用拉宝
+### Phase 2 — 开发者平台：Key 调用 OneTap
 
 - [x] 渠道类型 `ox_open`（api_key / base_url / agent_id）  
 - [x] `smart-chat` 经 `oxak_` 调 Open API（同仓进程内或远程 HTTP）  
 - [x] 系统设置仅 `coze` / `lakala` / `ox_open`；Ox 本体在 `/ai/admin`  
-- [x] 顶栏「拉宝」快捷入口  
+- [x] 顶栏「OneTap」快捷入口  
 - [x] 生产环境拆仓后默认填 `OX_AGENT_BASE_URL`（进程内 ox_open 捷径已关闭；同仓验证可填本机 Origin）  
-- [x] 配置 `AI_PUBLIC_ORIGIN` 时顶栏「拉宝」走外链 
+- [x] 配置 `AI_PUBLIC_ORIGIN` 时顶栏「OneTap」走外链 
 
 ### Phase 3 — API → api-doc 单向管道强化
 
@@ -225,7 +225,7 @@ Skill 组参时通常**同时引用** Profile 内的 `merchant` + `developer`（
 
 - [x] 运营侧「体验参数配置」（平台沙箱，与开发者调试隔离）  
 - [ ] **一级「凭证」**：按类别维护 Asset + Profile 组合  
-- [ ] 拉宝 / Skill / Open：引用 `credential_profile_id`，App 不内嵌商户参数  
+- [ ] OneTap / Skill / Open：引用 `credential_profile_id`，App 不内嵌商户参数  
 - [ ] 迁移 `bound_debug_config_id` → `default_credential_profile_id`（对客路径）  
 - [ ]（二期）外部系统数据授权 / Credential Broker  
 
@@ -241,10 +241,10 @@ Skill 组参时通常**同时引用** Profile 内的 `merchant` + `developer`（
 
 | 错误假设 | 正确边界 |
 |----------|----------|
-| 开发者 / 拉宝 = 同产品两菜单 | 两个部署单元、两套产品 |
-| Sub Agent 按入口随便挂两边 | Sub Agent **只在拉宝**；开发者是 **消费者** |
-| RAG 主要是 UI 过滤 | RAG **归属拉宝**；开发者 **发布 + 调用** |
-| 拉宝复用开发者对话壳即可 | 开发者复用 **拉宝 Agent API**；作业会话在拉宝 |
+| 开发者 / OneTap = 同产品两菜单 | 两个部署单元、两套产品 |
+| Sub Agent 按入口随便挂两边 | Sub Agent **只在 OneTap**；开发者是 **消费者** |
+| RAG 主要是 UI 过滤 | RAG **归属 OneTap**；开发者 **发布 + 调用** |
+| OneTap 复用开发者对话壳即可 | 开发者复用 **OneTap Agent API**；作业会话在 OneTap |
 
 ---
 
@@ -253,14 +253,14 @@ Skill 组参时通常**同时引用** Profile 内的 `merchant` + `developer`（
 | 主题 | 路径 |
 |------|------|
 | 知识域标签 | `src/lib/rag-knowledge-domains.ts` |
-| 拉宝 Ox Open 调用 | `src/lib/labao-remote-client.ts`（`ox_open` / `oxak_`） |
-| 拉宝运行时开关 | `src/lib/ai-platform-runtime.ts` |
-| 拉宝会话表 | `src/storage/repositories/ai-chat-session.ts` |
+| OneTap Ox Open 调用 | `src/lib/onetap-remote-client.ts`（`ox_open` / `oxak_`） |
+| OneTap 运行时开关 | `src/lib/ai-platform-runtime.ts` |
+| OneTap 会话表 | `src/storage/repositories/ai-chat-session.ts` |
 | API→RAG 投影 | `src/lib/rag/documents-service.ts` → `syncApiConfigToRag` |
 | Ox 流水线 | `docs/oxagent-pipeline.md` |
 | Agent Open | `docs/agent-open-api.md` |
 | Skill Open | `docs/skill-open-api.md` |
-| 拉宝工作台 | `src/components/platform/ai-open-platform-workbench.tsx` |
+| OneTap 工作台 | `src/components/platform/ai-open-platform-workbench.tsx` |
 | 开发者引流 | `src/components/platform/platform-ai-intro-panel.tsx` |
 
 ---

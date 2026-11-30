@@ -29,7 +29,8 @@ import type { ChatWorkspace } from '@/lib/chat-workspace';
 
 export const QUICK_START_CHANNEL: ChatSessionChannel = 'quick-start';
 export const SMART_ASSISTANT_CHANNEL: ChatSessionChannel = 'smart';
-export const LABAO_CHANNEL: ChatSessionChannel = 'labao';
+/** 存量会话数据中的 channel 值，不可改 */
+export const ONETAP_CHANNEL: ChatSessionChannel = 'labao';
 
 interface UiMessage {
   id: string;
