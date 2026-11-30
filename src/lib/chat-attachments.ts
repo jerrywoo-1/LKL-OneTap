@@ -1,53 +1,202 @@
-/** 智能助手对话图片附件，客户端与 API 共用 */
+/** 智能助手对话附件（图片 + 常见文档），客户端与 API 共用 */
+
+export type ChatAttachmentKind = 'image' | 'file';
 
 export interface ChatAttachment {
-  kind: 'image';
+  kind: ChatAttachmentKind;
   name: string;
   mime: string;
-  /** Base64 Data URL，用于预览与上传扣子 */
+  /** Base64 Data URL */
   dataUrl: string;
 }
 
+export const MAX_CHAT_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 export const MAX_CHAT_IMAGE_BYTES = 5 * 1024 * 1024;
-export const MAX_CHAT_IMAGES = 3;
+export const MAX_CHAT_ATTACHMENTS = 5;
+/** @deprecated 兼容旧引用 */
+export const MAX_CHAT_IMAGES = MAX_CHAT_ATTACHMENTS;
 
+const IMAGE_MIME_RE = /^image\/(png|jpe?g|webp|gif|bmp)$/i;
+
+const ALLOWED_EXT = new Set([
+  'png',
+  'jpg',
+  'jpeg',
+  'webp',
+  'gif',
+  'bmp',
+  'pdf',
+  'txt',
+  'md',
+  'markdown',
+  'csv',
+  'tsv',
+  'json',
+  'xlsx',
+  'docx',
+]);
+
+const ALLOWED_MIME = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp',
+  'image/gif',
+  'image/bmp',
+  'application/pdf',
+  'text/plain',
+  'text/markdown',
+  'text/csv',
+  'text/tab-separated-values',
+  'application/json',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/octet-stream',
+]);
+
+function extOf(name: string): string {
+  const m = String(name || '')
+    .trim()
+    .toLowerCase()
+    .match(/\.([a-z0-9]+)$/);
+  return m?.[1] || '';
+}
+
+export function isAllowedChatAttachmentFile(file: File): boolean {
+  const ext = extOf(file.name);
+  if (ext && ALLOWED_EXT.has(ext)) return true;
+  const mime = String(file.type || '').toLowerCase();
+  if (mime && ALLOWED_MIME.has(mime)) return true;
+  if (mime.startsWith('image/')) return true;
+  return false;
+}
+
+/** @deprecated 使用 isAllowedChatAttachmentFile */
 export function isAllowedImageFile(file: File): boolean {
-  return file.type.startsWith('image/');
+  return (
+    file.type.startsWith('image/') ||
+    ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'].includes(extOf(file.name))
+  );
 }
 
 export function attachmentAcceptAttribute(): string {
-  return 'image/*';
+  return [
+    'image/png',
+    'image/jpeg',
+    'image/webp',
+    'image/gif',
+    'application/pdf',
+    '.pdf',
+    '.txt',
+    '.md',
+    '.csv',
+    '.tsv',
+    '.json',
+    '.xlsx',
+    '.docx',
+  ].join(',');
 }
 
 export function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error('读取图片失败'));
+    reader.onerror = () => reject(new Error('读取文件失败'));
     reader.readAsDataURL(file);
   });
 }
 
+function guessMime(file: File, dataUrl: string): string {
+  if (file.type) return file.type;
+  const m = dataUrl.match(/^data:([^;]+);/);
+  if (m?.[1]) return m[1];
+  const ext = extOf(file.name);
+  const map: Record<string, string> = {
+    png: 'image/png',
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    webp: 'image/webp',
+    gif: 'image/gif',
+    bmp: 'image/bmp',
+    pdf: 'application/pdf',
+    txt: 'text/plain',
+    md: 'text/markdown',
+    markdown: 'text/markdown',
+    csv: 'text/csv',
+    tsv: 'text/tab-separated-values',
+    json: 'application/json',
+    xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  };
+  return map[ext] || 'application/octet-stream';
+}
+
 export async function fileToChatAttachment(file: File): Promise<ChatAttachment> {
-  if (!isAllowedImageFile(file)) {
-    throw new Error('仅支持图片文件');
+  if (!isAllowedChatAttachmentFile(file)) {
+    throw new Error(
+      `不支持「${file.name}」。请上传图片、PDF、Word、Excel、CSV、TXT、Markdown 或 JSON`
+    );
   }
-  if (file.size > MAX_CHAT_IMAGE_BYTES) {
-    throw new Error(`「${file.name}」超过 5MB 限制`);
+  const isImage =
+    file.type.startsWith('image/') ||
+    ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'].includes(extOf(file.name));
+  const limit = isImage ? MAX_CHAT_IMAGE_BYTES : MAX_CHAT_ATTACHMENT_BYTES;
+  if (file.size > limit) {
+    throw new Error(
+      `「${file.name}」超过 ${Math.round(limit / (1024 * 1024))}MB 限制`
+    );
   }
   const dataUrl = await readFileAsDataUrl(file);
-  if (!dataUrl.startsWith('data:image/')) {
-    throw new Error('图片格式无效');
+  if (!dataUrl.startsWith('data:')) {
+    throw new Error('文件读取失败');
   }
+  const mime = guessMime(file, dataUrl);
   return {
-    kind: 'image',
-    name: file.name || 'image.jpg',
-    mime: file.type || 'image/jpeg',
+    kind: isImage || IMAGE_MIME_RE.test(mime) ? 'image' : 'file',
+    name: file.name || (isImage ? 'image.jpg' : 'file'),
+    mime,
     dataUrl,
   };
 }
 
-/** 从请求体解析图片（兼容旧版 images 字符串数组） */
+function byteLengthFromDataUrl(dataUrl: string): number {
+  const base64Part = dataUrl.split(',')[1] || '';
+  if (!base64Part) return 0;
+  return Math.ceil((base64Part.length * 3) / 4);
+}
+
+function normalizeAttachmentInput(raw: unknown): ChatAttachment | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Record<string, unknown>;
+  const dataUrl = typeof o.dataUrl === 'string' ? o.dataUrl : '';
+  if (!dataUrl.startsWith('data:')) return null;
+  const name = typeof o.name === 'string' && o.name.trim() ? o.name.trim() : 'file';
+  const mimeFromUrl = dataUrl.slice(5, dataUrl.indexOf(';')) || '';
+  const mime =
+    typeof o.mime === 'string' && o.mime.trim()
+      ? o.mime.trim()
+      : mimeFromUrl || 'application/octet-stream';
+  const kind: ChatAttachmentKind =
+    o.kind === 'file'
+      ? 'file'
+      : o.kind === 'image' || dataUrl.startsWith('data:image/')
+        ? 'image'
+        : 'file';
+  const limit =
+    kind === 'image' ? MAX_CHAT_IMAGE_BYTES : MAX_CHAT_ATTACHMENT_BYTES;
+  const bytes = byteLengthFromDataUrl(dataUrl);
+  if (bytes > limit) {
+    throw new Error(
+      `「${name}」超过 ${Math.round(limit / (1024 * 1024))}MB 限制`
+    );
+  }
+  if (kind === 'image' && !dataUrl.startsWith('data:image/')) {
+    return null;
+  }
+  return { kind, name, mime, dataUrl };
+}
+
+/** 从请求体解析附件（兼容旧版 images 字符串数组） */
 export function attachmentsFromRequestBody(body: {
   attachments?: unknown;
   images?: unknown;
@@ -55,8 +204,8 @@ export function attachmentsFromRequestBody(body: {
   const out: ChatAttachment[] = [];
 
   if (Array.isArray(body.attachments)) {
-    for (const raw of body.attachments.slice(0, MAX_CHAT_IMAGES)) {
-      const att = normalizeImageAttachmentInput(raw);
+    for (const raw of body.attachments.slice(0, MAX_CHAT_ATTACHMENTS)) {
+      const att = normalizeAttachmentInput(raw);
       if (att) out.push(att);
     }
   }
@@ -64,7 +213,7 @@ export function attachmentsFromRequestBody(body: {
   if (Array.isArray(body.images)) {
     for (const raw of body.images) {
       if (typeof raw !== 'string' || !raw.startsWith('data:image/')) continue;
-      if (out.length >= MAX_CHAT_IMAGES) break;
+      if (out.length >= MAX_CHAT_ATTACHMENTS) break;
       out.push({
         kind: 'image',
         name: 'image',
@@ -74,47 +223,32 @@ export function attachmentsFromRequestBody(body: {
     }
   }
 
-  return out.slice(0, MAX_CHAT_IMAGES);
-}
-
-function normalizeImageAttachmentInput(raw: unknown): ChatAttachment | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const o = raw as Record<string, unknown>;
-  const dataUrl = typeof o.dataUrl === 'string' ? o.dataUrl : '';
-  if (!dataUrl.startsWith('data:image/')) return null;
-  const name = typeof o.name === 'string' ? o.name : 'image';
-  const mime = typeof o.mime === 'string' ? o.mime : 'image/jpeg';
-  const base64Part = dataUrl.split(',')[1];
-  if (base64Part) {
-    const bytes = Math.ceil((base64Part.length * 3) / 4);
-    if (bytes > MAX_CHAT_IMAGE_BYTES) {
-      throw new Error(`「${name}」超过 5MB 限制`);
-    }
-  }
-  return { kind: 'image', name, mime, dataUrl };
+  return out.slice(0, MAX_CHAT_ATTACHMENTS);
 }
 
 /** 写入 chat_messages.images JSON 列 */
-export function serializeAttachmentsForDb(attachments: ChatAttachment[]): string[] | null {
+export function serializeAttachmentsForDb(
+  attachments: ChatAttachment[]
+): string[] | null {
   if (!attachments.length) return null;
   return attachments.map((a) => JSON.stringify(a));
 }
 
-/** 从 DB / 本地缓存读取（忽略历史文档类附件） */
-export function parsePersistedAttachments(stored: string[] | null | undefined): ChatAttachment[] {
+/** 从 DB / 本地缓存读取 */
+export function parsePersistedAttachments(
+  stored: string[] | null | undefined
+): ChatAttachment[] {
   if (!stored?.length) return [];
   const out: ChatAttachment[] = [];
   for (const item of stored) {
     if (typeof item !== 'string') continue;
     if (item.startsWith('{')) {
       try {
-        const parsed = JSON.parse(item) as ChatAttachment;
-        if (parsed?.dataUrl?.startsWith('data:image/') && parsed.kind === 'image') {
-          out.push(parsed);
-          continue;
-        }
+        const parsed = normalizeAttachmentInput(JSON.parse(item));
+        if (parsed) out.push(parsed);
+        continue;
       } catch {
-        // fall through
+        /* fall through */
       }
     }
     if (item.startsWith('data:image/')) {
@@ -126,9 +260,13 @@ export function parsePersistedAttachments(stored: string[] | null | undefined): 
       });
     }
   }
-  return out;
+  return out.slice(0, MAX_CHAT_ATTACHMENTS);
 }
 
-export function imageDataUrlsFromAttachments(attachments: ChatAttachment[]): string[] {
-  return attachments.map((a) => a.dataUrl);
+export function imageDataUrlsFromAttachments(
+  attachments: ChatAttachment[]
+): string[] {
+  return attachments
+    .filter((a) => a.kind === 'image' || a.dataUrl.startsWith('data:image/'))
+    .map((a) => a.dataUrl);
 }

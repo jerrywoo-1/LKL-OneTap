@@ -4,6 +4,7 @@ import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
@@ -60,6 +61,8 @@ import {
   ChatComposerConfigBar,
   CHAT_MAIN_COLUMN_CLASS,
 } from '@/components/chat/chat-composer-config-bar';
+import { SkillBrowseRail } from '@/components/chat/skill-browse-rail';
+import { ChatModelPicker } from '@/components/chat-model-picker';
 import { ChatHistoryPanel } from '@/components/chat-history-panel';
 import { ChatSkillPicker } from '@/components/chat-skill-picker';
 import { AgentAvatar } from '@/components/chat/agent-avatar';
@@ -68,7 +71,11 @@ import type { SkillContext, SkillOption } from '@/lib/skills/types';
 import {
   OPEN_LAST_DELIVERY_ACTION,
   buildDeliveryPreviewFromContext,
+  buildDeliverySnapshot,
+  embedDeliverySnapshotInContent,
   getDeliveryFilePublicUrl,
+  hydrateAssistantDeliveryContent,
+  isDeliveryAssistantContent,
   sanitizeSkillContextForPersist,
 } from '@/lib/skills/skill-delivery-persist';
 import { useChatSessions, QUICK_START_CHANNEL, LABAO_CHANNEL, type LoadedChatSession } from '@/hooks/use-chat-sessions';
@@ -92,12 +99,10 @@ import { ChatAttachmentChips } from '@/components/chat-attachment-chips';
 import {
   attachmentAcceptAttribute,
   fileToChatAttachment,
-  isAllowedImageFile,
-  MAX_CHAT_IMAGES,
+  MAX_CHAT_ATTACHMENTS,
   type ChatAttachment,
 } from '@/lib/chat-attachments';
 import { 
-  Bot,
   Sparkles,
   FileText,
   Target,
@@ -114,8 +119,9 @@ import {
   Smartphone,
   Users,
   TrendingUp,
-  MessageSquarePlus,
+  ArrowUpRight,
   PanelLeft,
+  MousePointerClick,
   PanelLeftClose,
   History,
   Plus,
@@ -137,8 +143,9 @@ import {
   type HomeUtilityIcon,
 } from '@/lib/home-welcome-entries';
 import { apiPath } from '@/lib/app-base-path';
+import { preferPackageConsoleHtml } from '@/lib/skills/package-html-link';
 
-/** 工作区偏窄时自动收起左侧会话列表（像素，基于聊天根容器宽） */
+/** 工作区偏窄时自动收起左侧任务列表（像素，基于聊天根容器宽） */
 const WORKSPACE_SAFE_WITH_PREVIEW = 1100;
 const WORKSPACE_SAFE_NO_PREVIEW = 960;
 
@@ -475,6 +482,8 @@ export function QuickStartChat({
     loadSession,
     startNewSession,
     deleteSession,
+    renameSession,
+    setSessionPinned,
     ensureSession,
     persistExchange,
     setSessionExternalId,
@@ -485,6 +494,34 @@ export function QuickStartChat({
   const canSwitchAgent = canSwitchAmongAgents(agentOptions.length);
   const [skillOptions, setSkillOptions] = useState<SkillOption[]>([]);
   const [selectedSkillId, setSelectedSkillId] = useState<string>(AUTO_SKILL_ID);
+  /** 连接器开通状态：用于 Skill 依赖提示 */
+  const [connectorReadyById, setConnectorReadyById] = useState<
+    Record<string, { name: string; ready: boolean }>
+  >({});
+  /** 新任务页选中的分类；recommend 表示不锁定 Skill */
+  const [taskChipId, setTaskChipId] = useState<string>('recommend');
+  /** 已锁定技能后默认收起上方芯片，避免与输入区技能选择重复；点「浏览技能」再展开 */
+  const [skillBrowseOpen, setSkillBrowseOpen] = useState(true);
+  const taskPrompts = useMemo(() => {
+    const fallback = [
+      '帮我生成昨天的交易汇总对账单并打开预览',
+      '这张表一共多少行、金额合计多少',
+      '根据刚才的对账文件生成 HTML 报告',
+      '帮我读一下这个开放文档链接',
+    ];
+    if (taskChipId === 'recommend') {
+      const picked: string[] = [];
+      for (const skill of skillOptions) {
+        const first = skill.helpSuggestions?.find((item) => item.trim());
+        if (first && !picked.includes(first)) picked.push(first);
+        if (picked.length >= 3) break;
+      }
+      return picked.length > 0 ? picked : fallback.slice(0, 3);
+    }
+    const skill = skillOptions.find((item) => item.id === taskChipId);
+    const own = (skill?.helpSuggestions || []).filter((item) => item.trim()).slice(0, 5);
+    return own.length > 0 ? own : fallback.slice(0, 5);
+  }, [skillOptions, taskChipId]);
   const [skillContext, setSkillContext] = useState<SkillContext | null>(null);
   const skillContextRef = useRef<SkillContext | null>(null);
   const handleSendRef = useRef<
@@ -522,9 +559,13 @@ export function QuickStartChat({
   /** 扣子 / OxAgent 记忆模式：是否将本对话历史参与推理 */
   const [memoryModeEnabled, setMemoryModeEnabled] = useState(true);
   const [historyReady, setHistoryReady] = useState(false);
+  /** 切换任务加载历史时展示骨架屏，避免旧消息 smooth 滚一遍 */
+  const [sessionContentLoading, setSessionContentLoading] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  /** 切任务 / 首屏灌入历史后滚到底用 instant，不用 smooth */
+  const pendingInstantScrollRef = useRef(false);
   const messagesRef = useRef<Message[]>([]);
   messagesRef.current = messages;
 
@@ -533,16 +574,43 @@ export function QuickStartChat({
     [chatSessionList, activeSessionId]
   );
 
+  const lastRoutedSkillId = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const id = messages[i]?.ragTrace?.routedSkillId?.trim();
+      if (id) return id;
+    }
+    return null;
+  }, [messages]);
+
   const previewSkillId = useMemo(() => {
     if (
-      !selectedSkillId ||
-      selectedSkillId === NONE_SKILL_ID ||
-      selectedSkillId === AUTO_SKILL_ID
+      selectedSkillId &&
+      selectedSkillId !== NONE_SKILL_ID &&
+      selectedSkillId !== AUTO_SKILL_ID
     ) {
-      return null;
+      return selectedSkillId;
     }
-    return selectedSkillId;
-  }, [selectedSkillId]);
+    return lastRoutedSkillId;
+  }, [selectedSkillId, lastRoutedSkillId]);
+
+  const skillHtmlCatalog = useMemo(
+    () =>
+      skillOptions
+        .filter((s) => Array.isArray(s.packageHtml) && s.packageHtml.length > 0)
+        .map((s) => ({
+          skillId: s.id,
+          paths: (s.packageHtml || []).map((p) =>
+            p.replace(/\\/g, '/').replace(/^\/+/, '')
+          ),
+        })),
+    [skillOptions]
+  );
+
+  const packageHtmlPath = useMemo(() => {
+    if (!previewSkillId) return null;
+    const skill = skillOptions.find((item) => item.id === previewSkillId);
+    return preferPackageConsoleHtml(skill?.packageHtml || []);
+  }, [previewSkillId, skillOptions]);
 
   const agentLocked = useMemo(() => {
     if (messages.length > 0) return true;
@@ -559,8 +627,9 @@ export function QuickStartChat({
     [agentOptions, boundAgentCode]
   );
 
-  /** 拉卡拉通道不支持图片；扣子 / OxAgent 等可上传 */
-  const agentSupportsImages = boundAgent?.provider !== 'lakala';
+  /** 拉卡拉通道不支持附件；扣子 / OxAgent 等可上传图片与常见文档 */
+  const agentSupportsAttachments = boundAgent?.provider !== 'lakala';
+  const agentSupportsImages = agentSupportsAttachments;
 
   /** 扣子 / OxAgent 支持「记忆模式」（历史参与回答）；拉卡拉走自身 session */
   const agentSupportsMemory =
@@ -582,9 +651,16 @@ export function QuickStartChat({
           : null;
       setSkillContext(nextCtx);
       skillContextRef.current = nextCtx;
-      if (loaded.selectedSkillId) {
-        setSelectedSkillId(loaded.selectedSkillId);
-      }
+      // 必须始终写入：否则切换任务时会粘住上一会话的 Skill，表现为「记忆串台」
+      const nextSkillId =
+        !loaded.selectedSkillId || loaded.selectedSkillId === NONE_SKILL_ID
+          ? AUTO_SKILL_ID
+          : loaded.selectedSkillId;
+      setSelectedSkillId(nextSkillId);
+      setTaskChipId(
+        nextSkillId === AUTO_SKILL_ID ? 'recommend' : nextSkillId
+      );
+      setSkillBrowseOpen(nextSkillId === AUTO_SKILL_ID);
       // 不自动打开预览：由消息气泡内文件卡片点击触发
       deliveryRestoreGenRef.current += 1;
     },
@@ -667,8 +743,15 @@ export function QuickStartChat({
   }, [agentSupportsSkills, boundAgent]);
 
   useEffect(() => {
+    if (!agentSupportsSkills) {
+      setSkillOptions([]);
+      return;
+    }
     let cancelled = false;
-    fetch(apiPath('/api/skills'))
+    const qs = boundAgentCode
+      ? `?channel_code=${encodeURIComponent(boundAgentCode)}`
+      : '';
+    fetch(apiPath(`/api/skills${qs}`))
       .then((r) => r.json())
       .then((json) => {
         if (cancelled) return;
@@ -676,8 +759,8 @@ export function QuickStartChat({
           const opts = json.data as SkillOption[];
           setSkillOptions(opts);
           setSelectedSkillId((prev) => {
-            if (!prev) return AUTO_SKILL_ID;
-            if (prev === AUTO_SKILL_ID || prev === NONE_SKILL_ID) return prev;
+            if (!prev || prev === NONE_SKILL_ID) return AUTO_SKILL_ID;
+            if (prev === AUTO_SKILL_ID) return prev;
             if (!opts.some((o) => o.id === prev)) return AUTO_SKILL_ID;
             return prev;
           });
@@ -689,7 +772,85 @@ export function QuickStartChat({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [agentSupportsSkills, boundAgentCode]);
+
+  useEffect(() => {
+    if (!agentSupportsSkills || !user?.id) {
+      setConnectorReadyById({});
+      return;
+    }
+    let cancelled = false;
+    fetch(apiPath('/api/connectors'), { credentials: 'include' })
+      .then((r) => r.json())
+      .then((json) => {
+        if (cancelled || !json?.success || !Array.isArray(json.data)) return;
+        const next: Record<string, { name: string; ready: boolean }> = {};
+        for (const row of json.data as Array<{
+          id?: string;
+          name?: string;
+          enabled?: boolean;
+          configured?: boolean;
+          probeStatus?: string | null;
+          lakalaProfiles?: Array<{ is_default?: boolean; ready?: boolean }>;
+        }>) {
+          const id = String(row.id || '').trim();
+          if (!id) continue;
+          let ready = Boolean(row.enabled && row.configured);
+          const profiles = row.lakalaProfiles;
+          if (Array.isArray(profiles) && profiles.length) {
+            ready = profiles.some((p) => p.is_default && p.ready);
+          } else if (row.probeStatus === 'ready') {
+            ready = Boolean(row.enabled);
+          }
+          next[id] = { name: String(row.name || id), ready };
+        }
+        setConnectorReadyById(next);
+      })
+      .catch(() => {
+        /* ignore */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [agentSupportsSkills, user?.id]);
+
+  const skillConnectorHint = useMemo(() => {
+    if (
+      !selectedSkillId ||
+      selectedSkillId === AUTO_SKILL_ID ||
+      selectedSkillId === NONE_SKILL_ID
+    ) {
+      return null;
+    }
+    const skill = skillOptions.find((s) => s.id === selectedSkillId);
+    const ids = skill?.connectors || [];
+    if (!ids.length) return null;
+    const isReady = (id: string) => Boolean(connectorReadyById[id]?.ready);
+    const policy = skill?.connector_policy;
+    let unmetIds: string[] = [];
+    if (policy?.require_all?.length || policy?.require_any?.length) {
+      for (const id of policy.require_all || []) {
+        if (!isReady(id)) unmetIds.push(id);
+      }
+      const anyGroup = policy.require_any || [];
+      if (anyGroup.length && !anyGroup.some(isReady)) {
+        for (const id of anyGroup) {
+          if (!isReady(id) && !unmetIds.includes(id)) unmetIds.push(id);
+        }
+      }
+    } else {
+      unmetIds = ids.filter((id) => !isReady(id));
+    }
+    if (!unmetIds.length) return null;
+    const missing = unmetIds.map(
+      (id) => connectorReadyById[id]?.name || id
+    );
+    const firstId = unmetIds[0] || ids[0];
+    return {
+      labels: missing,
+      href: `/ai/tools/connectors/${firstId}`,
+    };
+  }, [selectedSkillId, skillOptions, connectorReadyById]);
 
   useEffect(() => {
     if (!agentSupportsImages) {
@@ -709,18 +870,13 @@ export function QuickStartChat({
     return map;
   }, [agentOptions, chatSessionList]);
 
-  const agentTagColorByCode = useMemo(() => {
-    const map: Record<string, string> = {};
+  const agentAvatarByCode = useMemo(() => {
+    const map: Record<string, string | undefined> = {};
     for (const o of agentOptions) {
-      if (o.tag_color) map[o.channel_code] = o.tag_color;
-    }
-    for (const s of chatSessionList) {
-      if (s.aiChannelCode && s.aiChannelTagColor) {
-        map[s.aiChannelCode] = s.aiChannelTagColor;
-      }
+      map[o.channel_code] = o.avatar_url;
     }
     return map;
-  }, [agentOptions, chatSessionList]);
+  }, [agentOptions]);
 
   useEffect(() => {
     fetchAiAgentOptions('home_ai')
@@ -763,7 +919,7 @@ export function QuickStartChat({
     return null;
   }, [messages]);
 
-  // 已有完成回复时，清掉更早的空流式残留（历史会话里可能挂着）
+  // 已有完成回复时，清掉更早的空流式残留（历史任务里可能挂着）
   useEffect(() => {
     const hasDone = messages.some(
       (m) => m.role === 'assistant' && !m.isStreaming && m.content.trim()
@@ -799,10 +955,16 @@ export function QuickStartChat({
     scenario: '',
   });
 
-  // 滚动到底部
+  // 滚动到底部：流式/新消息用 smooth；切任务灌入历史用 instant，避免「扫一遍历史」
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+    if (sessionContentLoading || messages.length === 0) return;
+    const behavior = pendingInstantScrollRef.current ? 'auto' : 'smooth';
+    pendingInstantScrollRef.current = false;
+    const id = window.requestAnimationFrame(() => {
+      messagesEndRef.current?.scrollIntoView({ behavior, block: 'end' });
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [messages, sessionContentLoading]);
 
   useEffect(() => {
     const mq = window.matchMedia('(max-width: 1023px)');
@@ -849,50 +1011,79 @@ export function QuickStartChat({
     setHistoryReady(false);
   }, [user?.id]);
 
-  // 首次进入智能助手时，自动加载最近一条历史会话
+  // 开发者首页继续打开最近一条。拉宝默认停在新任务页，由用户从「最近」点进去。
   useEffect(() => {
     if (historyReady || sessionsLoading) return;
-    if (chatSessionList.length === 0) {
+    if (isLabao || chatSessionList.length === 0) {
       setHistoryReady(true);
       return;
     }
     let cancelled = false;
     const latest = chatSessionList[0];
+    setSessionContentLoading(true);
+    pendingInstantScrollRef.current = true;
     loadSession(latest.id).then((loaded) => {
       if (cancelled) return;
       if (loaded.messages.length > 0) setMessages(loaded.messages);
       applyLoadedSkillState(loaded);
       setHistoryReady(true);
+      setSessionContentLoading(false);
     });
     return () => {
       cancelled = true;
     };
-  }, [historyReady, sessionsLoading, chatSessionList, loadSession, applyLoadedSkillState]);
+  }, [historyReady, sessionsLoading, chatSessionList, loadSession, applyLoadedSkillState, isLabao]);
 
   const handleSelectSession = async (sessionId: string) => {
-    if (isLoading) return;
-    requestCloseChatPreview();
-    const summary = chatSessionList.find((s) => s.id === sessionId);
-    const loaded = await loadSession(sessionId);
-    setMessages(loaded.messages);
-    applyLoadedSkillState(loaded);
-    setQuotedMessage(null);
-    if (summary?.aiChannelCode) {
-      setDraftAiChannelCode(summary.aiChannelCode);
+    if (isLoading || sessionContentLoading) return;
+    if (sessionId === activeSessionId) {
+      setSessionDrawerOpen(false);
+      return;
     }
+    requestCloseChatPreview();
+    deliveryRestoreGenRef.current += 1;
+    setSessionContentLoading(true);
+    pendingInstantScrollRef.current = true;
+    setMessages([]);
+    setQuotedMessage(null);
+    setSkillContext(null);
+    skillContextRef.current = null;
+    setPendingAttachments([]);
+    pendingAutoContinueRef.current = false;
+    setSelectedSkillId(AUTO_SKILL_ID);
+    setTaskChipId('recommend');
+    setSkillBrowseOpen(true);
     setSessionDrawerOpen(false);
+    try {
+      const summary = chatSessionList.find((s) => s.id === sessionId);
+      const loaded = await loadSession(sessionId);
+      setMessages(loaded.messages);
+      applyLoadedSkillState(loaded);
+      if (summary?.aiChannelCode) {
+        setDraftAiChannelCode(summary.aiChannelCode);
+      }
+    } finally {
+      setSessionContentLoading(false);
+    }
   };
 
   const handleNewSession = () => {
-    if (isLoading) return;
+    if (isLoading || sessionContentLoading) return;
     requestCloseChatPreview();
     deliveryRestoreGenRef.current += 1;
+    setSessionContentLoading(false);
+    pendingInstantScrollRef.current = false;
     startNewSession();
     setMessages([]);
     setSkillContext(null);
     skillContextRef.current = null;
     setQuotedMessage(null);
+    setPendingAttachments([]);
+    pendingAutoContinueRef.current = false;
     setMemoryModeEnabled(true);
+    setTaskChipId('recommend');
+    setSkillBrowseOpen(true);
+    setSelectedSkillId(AUTO_SKILL_ID);
     const defCode =
       agentOptions.find((o) => o.is_default)?.channel_code ?? agentOptions[0]?.channel_code;
     if (defCode) {
@@ -910,7 +1101,20 @@ export function QuickStartChat({
       setSkillContext(null);
       skillContextRef.current = null;
       setQuotedMessage(null);
+      setPendingAttachments([]);
+      pendingAutoContinueRef.current = false;
+      setSelectedSkillId(AUTO_SKILL_ID);
+      setTaskChipId('recommend');
+      setSkillBrowseOpen(true);
     }
+  };
+
+  const handleRenameSession = async (sessionId: string, title: string) => {
+    return renameSession(sessionId, title);
+  };
+
+  const handlePinSession = async (sessionId: string, pinned: boolean) => {
+    return setSessionPinned(sessionId, pinned);
   };
 
   // 添加消息
@@ -998,32 +1202,28 @@ export function QuickStartChat({
 
   const addPendingFiles = useCallback(
     async (files: File[]) => {
-      if (!agentSupportsImages) {
-        toast.error('当前 Agent（拉卡拉）不支持图片识别，请切换到扣子智能体');
+      if (!agentSupportsAttachments) {
+        toast.error('当前 Agent（拉卡拉）不支持附件，请切换到 OxAgent / 扣子');
         return;
       }
-      const slots = MAX_CHAT_IMAGES - pendingAttachments.length;
+      const slots = MAX_CHAT_ATTACHMENTS - pendingAttachments.length;
       if (slots <= 0) {
-        toast.error(`最多上传 ${MAX_CHAT_IMAGES} 张图片`);
+        toast.error(`最多上传 ${MAX_CHAT_ATTACHMENTS} 个附件`);
         return;
       }
       for (const file of files.slice(0, slots)) {
-        if (!isAllowedImageFile(file)) {
-          toast.error(`「${file.name}」不是图片，已跳过`);
-          continue;
-        }
         try {
           const att = await fileToChatAttachment(file);
           setPendingAttachments((prev) => {
-            if (prev.length >= MAX_CHAT_IMAGES) return prev;
+            if (prev.length >= MAX_CHAT_ATTACHMENTS) return prev;
             return [...prev, att];
           });
         } catch (err) {
-          toast.error(err instanceof Error ? err.message : '添加图片失败');
+          toast.error(err instanceof Error ? err.message : '添加附件失败');
         }
       }
     },
-    [agentSupportsImages, pendingAttachments.length]
+    [agentSupportsAttachments, pendingAttachments.length]
   );
 
   const updateMessageStreamStatus = useCallback((id: string, status: CozeStreamStatus) => {
@@ -1033,6 +1233,8 @@ export function QuickStartChat({
   }, []);
 
   const ragTraceByMsgRef = useRef<Record<string, RagTrace>>({});
+  /** 流式 meta 里的 suggestions，供交付快照落库 */
+  const messageSuggestionsRef = useRef<Record<string, string[]>>({});
 
   const mergeMessageRagTrace = useCallback((id: string, patch: RagTrace) => {
     setMessages((prev) =>
@@ -1045,6 +1247,8 @@ export function QuickStartChat({
           kind: patch.kind ?? prevTrace.kind,
           steps: patch.steps ?? prevTrace.steps,
           citations: patch.citations ?? prevTrace.citations,
+          /** 流式 meta 不会带耗时；保留已写入的 durationSec */
+          durationSec: patch.durationSec ?? prevTrace.durationSec,
         };
         ragTraceByMsgRef.current[id] = nextTrace;
         return {
@@ -1065,13 +1269,26 @@ export function QuickStartChat({
     }));
   }, []);
 
-  // 完成消息流式
+  // 完成消息流式；顺带写入本轮耗时到 ragTrace，供「执行详情」标题展示
   const finishMessage = useCallback((id: string) => {
+    const now = Date.now();
     setMessages(
       (prev) =>
         prev
           .map((msg) => {
-            if (msg.id === id) return { ...msg, isStreaming: false };
+            const stampDuration = (m: Message): Message => {
+              if (m.ragTrace?.durationSec != null) return m;
+              const started = m.streamStartedAt;
+              if (!started || !m.ragTrace) return m;
+              const durationSec = Math.max(1, Math.round((now - started) / 1000));
+              const nextTrace = { ...m.ragTrace, durationSec };
+              ragTraceByMsgRef.current[m.id] = nextTrace;
+              return { ...m, ragTrace: nextTrace };
+            };
+
+            if (msg.id === id) {
+              return { ...stampDuration(msg), isStreaming: false };
+            }
             if (
               msg.role === 'assistant' &&
               msg.isStreaming &&
@@ -1081,7 +1298,7 @@ export function QuickStartChat({
               return null;
             }
             if (msg.role === 'assistant' && msg.isStreaming && msg.id !== id) {
-              return { ...msg, isStreaming: false };
+              return { ...stampDuration(msg), isStreaming: false };
             }
             return msg;
           })
@@ -1125,8 +1342,8 @@ export function QuickStartChat({
   };
 
   const openFilePicker = () => {
-    if (!agentSupportsImages) {
-      toast.error('当前 Agent（拉卡拉）不支持图片识别，请切换到扣子智能体');
+    if (!agentSupportsAttachments) {
+      toast.error('当前 Agent（拉卡拉）不支持附件，请切换到 OxAgent / 扣子');
       return;
     }
     fileInputRef.current?.click();
@@ -1409,6 +1626,7 @@ export function QuickStartChat({
                     .map((s) => String(s).trim())
                     .filter(Boolean);
                   if (suggestions.length > 0) {
+                    messageSuggestionsRef.current[messageId] = suggestions;
                     setMessages((prev) =>
                       prev.map((m) =>
                         m.id === messageId ? { ...m, suggestions } : m
@@ -1466,7 +1684,33 @@ export function QuickStartChat({
       updateMessage(messageId, assistantContent);
       finishMessage(messageId);
     } finally {
-      const finalContent = assistantContent || '（助手未返回内容）';
+      let finalContent = assistantContent || '（助手未返回内容）';
+      // 交付快照写入正文（HTML 注释），切会话后仍能还原卡片与下一步建议
+      const deliverySnap = buildDeliverySnapshot({
+        ...(skillContextRef.current || {}),
+        ...(isDeliveryAssistantContent(finalContent)
+          ? hydrateAssistantDeliveryContent(finalContent).deliveryContext || {}
+          : {}),
+        nextSuggestions: messageSuggestionsRef.current[messageId],
+      });
+      if (deliverySnap && isDeliveryAssistantContent(finalContent)) {
+        finalContent = embedDeliverySnapshotInContent(finalContent, deliverySnap);
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === messageId
+              ? {
+                  ...m,
+                  content: hydrateAssistantDeliveryContent(finalContent).content,
+                  deliveryContext: deliverySnap,
+                  suggestions:
+                    m.suggestions?.length
+                      ? m.suggestions
+                      : messageSuggestionsRef.current[messageId],
+                }
+              : m
+          )
+        );
+      }
       let persistedIds: { userMessageId: string; assistantMessageId: string } | null = null;
 
       if (sessionId) {
@@ -1609,17 +1853,19 @@ export function QuickStartChat({
 
     setMessages((prev) => prev.slice(0, lastAssistantIdx));
 
-    const sessionId = activeSessionId ?? (await ensureSession(userMsg.content || '新对话'));
+    isLoadingRef.current = true;
     setIsLoading(true);
     try {
+      const sessionId = await ensureSession(userMsg.content || '新任务');
       await sendToSmartAssistant(userMsg.content, userMsg.attachments, sessionId, false, {
         historyOverride,
         isRegenerate: true,
       });
     } finally {
+      isLoadingRef.current = false;
       setIsLoading(false);
     }
-  }, [isLoading, messages, activeSessionId, ensureSession, sendToSmartAssistant]);
+  }, [isLoading, messages, ensureSession, sendToSmartAssistant]);
 
   // 处理发送消息
   const handleSend = async (
@@ -1633,10 +1879,14 @@ export function QuickStartChat({
 
     if ((!messageText && !hasAttachments && !activeQuote) || isLoadingRef.current) return;
 
-    if (hasAttachments && !agentSupportsImages) {
-      toast.error('当前 Agent（拉卡拉）不支持图片识别，请切换到扣子智能体');
+    if (hasAttachments && !agentSupportsAttachments) {
+      toast.error('当前 Agent（拉卡拉）不支持附件，请切换到 OxAgent / 扣子');
       return;
     }
+
+    // 先占住 loading，避免 ensureSession 等待期间用户点进其他任务导致会话分叉
+    isLoadingRef.current = true;
+    setIsLoading(true);
 
     const inSkillTask = Boolean(
       skillContextRef.current?.pending ||
@@ -1652,11 +1902,20 @@ export function QuickStartChat({
     const bindCode = boundAgentCode ?? undefined;
     const lastUserText =
       [...messages].reverse().find((m) => m.role === 'user' && m.content.trim())
-        ?.content || '新对话';
-    const sessionId = await ensureSession(
-      silent ? lastUserText : messageText || (hasAttachments ? '图片咨询' : '新对话'),
-      bindCode
-    );
+        ?.content || '新任务';
+    let sessionId: string;
+    try {
+      sessionId = await ensureSession(
+        silent ? lastUserText : messageText || (hasAttachments ? '图片咨询' : '新任务'),
+        bindCode
+      );
+    } catch (err) {
+      isLoadingRef.current = false;
+      setIsLoading(false);
+      console.error('创建会话失败:', err);
+      toast.error('创建任务失败，请重试');
+      return;
+    }
 
     const attachmentsToSend = [...pendingAttachments];
     const displayText =
@@ -1714,8 +1973,6 @@ export function QuickStartChat({
     setInputValue('');
     setQuotedMessage(null);
     setPendingAttachments([]);
-    isLoadingRef.current = true;
-    setIsLoading(true);
 
     const withQuote = buildMessageWithQuote(messageText, activeQuote);
     const apiMessage = aiHint
@@ -1911,7 +2168,140 @@ export function QuickStartChat({
   };
 
   // 渲染智能助手内容
+  const selectTaskChip = (id: string) => {
+    setTaskChipId(id);
+    if (id === 'recommend') {
+      setSelectedSkillId(AUTO_SKILL_ID);
+      setSkillBrowseOpen(true);
+      return;
+    }
+    setSelectedSkillId(id);
+    setSkillBrowseOpen(false);
+  };
+
+  const renderChatMessagesSkeleton = () => (
+    <div
+      className={cn(CHAT_MAIN_COLUMN_CLASS, 'space-y-6 py-6')}
+      aria-busy="true"
+      aria-label="加载对话中"
+    >
+      {[0, 1, 2, 3].map((i) => {
+        const isUser = i % 2 === 1;
+        return (
+          <div
+            key={i}
+            className={cn(
+              'flex w-full min-w-0 gap-3',
+              isUser ? 'flex-row-reverse' : 'flex-row'
+            )}
+          >
+            <Skeleton className="h-8 w-8 shrink-0 rounded-full" />
+            <div
+              className={cn(
+                'flex min-w-0 flex-col gap-2',
+                isUser ? 'items-end' : 'items-start',
+                'max-w-[min(100%,36rem)] flex-1'
+              )}
+            >
+              <Skeleton
+                className={cn(
+                  'h-4 w-16 rounded',
+                  isUser ? 'bg-primary/15' : 'bg-muted'
+                )}
+              />
+              <Skeleton
+                className={cn(
+                  'rounded-2xl',
+                  isUser
+                    ? 'h-12 w-[min(100%,14rem)] bg-primary/10'
+                    : 'h-20 w-full max-w-md bg-muted'
+                )}
+              />
+              {!isUser ? (
+                <Skeleton className="h-3 w-2/3 max-w-xs rounded bg-muted/80" />
+              ) : null}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+
   const renderSmartAssistant = () => {
+    if (sessionContentLoading) {
+      return (
+        <ScrollArea className="h-full w-full min-w-0 [&_[data-slot=scroll-area-viewport]]:min-w-0 [&_[data-slot=scroll-area-viewport]>div]:!block [&_[data-slot=scroll-area-viewport]>div]:max-w-full [&_[data-slot=scroll-area-viewport]>div]:min-w-0">
+          {renderChatMessagesSkeleton()}
+        </ScrollArea>
+      );
+    }
+
+    if (isLabao && messages.length === 0) {
+      return (
+        <div className="flex h-full w-full min-w-0 flex-col items-center overflow-y-auto px-4">
+          <div
+            className={cn(
+              'flex w-full max-w-3xl flex-1 flex-col items-center justify-center pb-10',
+              showSessionRail ? 'pt-6' : 'pt-14'
+            )}
+          >
+            <div className="mb-8 text-center">
+              <h1 className="inline-flex items-center justify-center gap-2.5 font-brand text-3xl font-semibold tracking-tight text-foreground sm:gap-3 sm:text-4xl">
+                <MousePointerClick
+                  className="h-7 w-7 shrink-0 text-primary sm:h-8 sm:w-8"
+                  aria-hidden
+                />
+                OneTap, do it!
+              </h1>
+              <p className="mt-2 text-base tracking-wide text-muted-foreground sm:text-lg">
+                一触，即办！
+              </p>
+            </div>
+            {skillBrowseOpen || taskChipId === 'recommend' ? (
+              <SkillBrowseRail
+                taskChipId={taskChipId}
+                skillOptions={skillOptions}
+                onSelect={selectTaskChip}
+              />
+            ) : (
+              <div className="mb-3 flex items-center justify-center gap-2 text-xs text-muted-foreground">
+                <span>
+                  已选技能，可在输入区切换，或
+                  <button
+                    type="button"
+                    onClick={() => setSkillBrowseOpen(true)}
+                    className="mx-1 text-foreground underline-offset-2 hover:underline"
+                  >
+                    浏览全部
+                  </button>
+                </span>
+              </div>
+            )}
+            <div className="w-full">{renderComposer('hero')}</div>
+            <div className="mt-4 flex w-full flex-col items-center gap-2">
+              <p className="text-[11px] text-muted-foreground">
+                {taskChipId === 'recommend'
+                  ? '推荐试试'
+                  : '用当前技能试试'}
+              </p>
+              {taskPrompts.map((prompt) => (
+                <button
+                  key={prompt}
+                  type="button"
+                  disabled={isLoading}
+                  onClick={() => void handleSend(prompt)}
+                  className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-card px-4 py-2 text-sm text-foreground shadow-sm transition-colors hover:bg-muted disabled:pointer-events-none disabled:opacity-50"
+                >
+                  <span className="truncate">{prompt}</span>
+                  <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     if (messages.length === 0) {
       return (
         <div className="flex h-full flex-col items-center overflow-y-auto px-4 pb-8 pt-[min(6vh,2.5rem)] sm:pt-[min(8vh,3.5rem)] lg:pt-[min(10vh,4rem)]">
@@ -2005,18 +2395,10 @@ export function QuickStartChat({
       <ScrollArea className="h-full w-full min-w-0 [&_[data-slot=scroll-area-viewport]]:min-w-0 [&_[data-slot=scroll-area-viewport]>div]:!block [&_[data-slot=scroll-area-viewport]>div]:max-w-full [&_[data-slot=scroll-area-viewport]>div]:min-w-0">
         <div className={cn(CHAT_MAIN_COLUMN_CLASS, 'space-y-6 py-6')}>
           {(() => {
-            const isDeliveryContent = (m: Message) => {
-              const text = String(m.content || '');
-              // 真正的交付轮次必须同时具备：任务进度 + 交付完成 + 产物链接；
-              // 仅“能力介绍/检索回答”里提到「生成 HTML 报告」不算。
-              return (
-                m.role === 'assistant' &&
-                /任务进度/.test(text) &&
-                /##\s*交付完成/.test(text) &&
-                /\]\((?:\/uploads\/|https?:\/\/)/.test(text) &&
-                !/分析表格/.test(text)
-              );
-            };
+            const isDeliveryContent = (m: Message) =>
+              m.role === 'assistant' &&
+              (Boolean(m.deliveryContext) ||
+                isDeliveryAssistantContent(String(m.content || '')));
             let lastDeliveryMessageId = '';
             for (let i = messages.length - 1; i >= 0; i--) {
               if (isDeliveryContent(messages[i])) {
@@ -2034,14 +2416,26 @@ export function QuickStartChat({
                 : msg.suggestions;
             const deliveryCtx =
               msg.deliveryContext ||
-              (msg.id === lastDeliveryMessageId ? skillContext : null);
+              (isDeliveryAssistantContent(String(msg.content || ''))
+                ? hydrateAssistantDeliveryContent(String(msg.content || ''))
+                    .deliveryContext
+                : null) ||
+              (msg.id === lastDeliveryMessageId
+                ? buildDeliverySnapshot(skillContext)
+                : null);
+            const deliveryJobStatus = deliveryCtx?.job?.status;
             const isCompletedDelivery =
               msg.role === 'assistant' &&
               !msg.isStreaming &&
-              deliveryCtx?.job?.status === 'completed' &&
-              Boolean(deliveryCtx.filePublicUrl || deliveryCtx.reportPublicUrl) &&
-              // 用内容形态判定交付轮次，避免表格问答复用会话里的旧产物
-              isDeliveryContent(msg);
+              Boolean(
+                deliveryCtx?.filePublicUrl || deliveryCtx?.reportPublicUrl
+              ) &&
+              deliveryJobStatus !== 'running' &&
+              deliveryJobStatus !== 'failed' &&
+              // 有本条快照或正文像交付；避免表格问答误用会话旧产物
+              (Boolean(msg.deliveryContext) ||
+                isDeliveryAssistantContent(String(msg.content || '')) ||
+                msg.id === lastDeliveryMessageId);
             const pendingTitle = (
               skillContext?.pending?.summary || '写操作'
             ).replace(/\s*\([^)]*\)\s*$/, '');
@@ -2069,13 +2463,6 @@ export function QuickStartChat({
               )}
 
               <div className="min-w-0 max-w-full flex-1">
-                {msg.attachments && msg.attachments.length > 0 && (
-                  <ChatAttachmentChips
-                    attachments={msg.attachments}
-                    className="mb-2 max-w-full justify-start"
-                    size="lg"
-                  />
-                )}
                 {msg.role === 'user' && msg.quote ? (
                   <div className="mb-1.5 max-w-full rounded-lg border border-border/70 bg-muted/40 px-2.5 py-1.5 text-[11px] leading-snug text-muted-foreground">
                     <span className="font-medium text-foreground/70">
@@ -2092,6 +2479,16 @@ export function QuickStartChat({
                       : 'bg-primary/12 text-foreground ring-1 ring-primary/15 rounded-tl-md dark:bg-primary/20'
                   )}
                 >
+                  {msg.attachments && msg.attachments.length > 0 ? (
+                    <ChatAttachmentChips
+                      attachments={msg.attachments}
+                      className={cn(
+                        'max-w-full',
+                        msg.content || msg.isStreaming ? 'mb-2' : undefined
+                      )}
+                      tone="bubble"
+                    />
+                  ) : null}
                   {msg.isStreaming &&
                   msg.content === '' &&
                   msg.id === activeStreamingPlaceholderId ? (
@@ -2111,12 +2508,18 @@ export function QuickStartChat({
                             : msg.streamStatus
                         }
                         startedAt={msg.streamStartedAt ?? Date.now()}
+                        currentStep={
+                          msg.ragTrace?.steps?.length
+                            ? msg.ragTrace.steps[msg.ragTrace.steps.length - 1]
+                            : null
+                        }
+                        stepCount={msg.ragTrace?.steps?.length}
                       />
                       {msg.ragTrace ? (
                         <RagTracePanel
                           trace={msg.ragTrace}
-                          defaultOpen={false}
-                          showModelThinking={user?.role === 'admin'}
+                          defaultOpen
+                          live
                         />
                       ) : null}
                     </div>
@@ -2127,7 +2530,22 @@ export function QuickStartChat({
                           <TaskDeliveryCard
                             context={deliveryCtx!}
                             rawContent={msg.content}
-                            onSend={(text) => void handleSend(text)}
+                            suggestions={msg.suggestions}
+                            onSend={(text) =>
+                              void handleSend(
+                                text,
+                                undefined,
+                                isSilentChatAction(text, {
+                                  inSkillTask: Boolean(
+                                    skillContext?.pending ||
+                                      skillContext?.taskId ||
+                                      skillContext?.job
+                                  ),
+                                })
+                                  ? { silent: true }
+                                  : undefined
+                              )
+                            }
                           />
                         ) : msg.awaitingConfirm &&
                           skillContext?.pending &&
@@ -2303,7 +2721,7 @@ export function QuickStartChat({
                         <RagTracePanel
                           trace={msg.ragTrace}
                           defaultOpen={false}
-                          showModelThinking={user?.role === 'admin'}
+                          durationSec={msg.ragTrace.durationSec}
                         />
                       ) : null}
                     </>
@@ -2513,44 +2931,324 @@ export function QuickStartChat({
     );
   };
 
+  const renderComposer = (placement: 'hero' | 'dock') => (
+  <div
+    className={cn(
+      'rounded-2xl border border-border bg-card shadow-sm transition-shadow',
+      placement === 'hero' && 'rounded-3xl shadow-md',
+      'focus-within:border-primary/40 focus-within:shadow-md',
+      isDragOverComposer &&
+        agentSupportsImages &&
+        'ring-2 ring-primary/40'
+    )}
+    onDragOver={handleComposerDragOver}
+    onDragLeave={handleComposerDragLeave}
+    onDrop={handleComposerDrop}
+  >
+    <input
+      ref={fileInputRef}
+      type="file"
+      accept={attachmentAcceptAttribute()}
+      multiple
+      onChange={handleFileInputChange}
+      className="hidden"
+    />
+
+    {pendingAttachments.length > 0 ? (
+      <div className="border-b border-border/60 px-3 py-2">
+        <ChatAttachmentChips
+          attachments={pendingAttachments}
+          onRemove={removePendingAttachment}
+          className="max-w-full"
+        />
+      </div>
+    ) : null}
+
+    {quotedMessage ? (
+      <div className="flex items-start gap-2 border-b border-border/60 bg-muted/30 px-3 py-2">
+        <Quote className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+        <div className="min-w-0 flex-1 text-[11px] leading-snug text-muted-foreground">
+          <span className="font-medium text-foreground/75">
+            引用助手：
+          </span>
+          {quotePreviewLine(quotedMessage.content)}
+          {(() => {
+            const f = extractUploadFileFromText(
+              quotedMessage.content
+            );
+            return f ? (
+              <div className="mt-0.5 text-[10px] text-emerald-700 dark:text-emerald-400">
+                将带上文件：{f.fileName || f.filePublicUrl}
+              </div>
+            ) : null;
+          })()}
+        </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="h-6 w-6 shrink-0 text-muted-foreground"
+          aria-label="取消引用"
+          onClick={() => setQuotedMessage(null)}
+        >
+          <X className="h-3.5 w-3.5" />
+        </Button>
+      </div>
+    ) : null}
+
+    {skillConnectorHint ? (
+      <div className="flex items-start gap-2 border-b border-amber-500/25 bg-amber-500/5 px-3 py-2 text-sm text-amber-950/80 dark:text-amber-100/80">
+        <div className="min-w-0 flex-1 leading-snug">
+          当前 Skill 依赖的连接器未就绪：
+          <span className="font-medium">
+            {skillConnectorHint.labels.join('、')}
+          </span>
+          。开通配置后才能出站执行。
+        </div>
+        <a
+          href={skillConnectorHint.href}
+          className="shrink-0 font-medium text-amber-900 underline-offset-2 hover:underline dark:text-amber-100"
+        >
+          去开通
+        </a>
+      </div>
+    ) : null}
+
+    <Textarea
+      ref={inputRef}
+      value={inputValue}
+      onChange={(e) => setInputValue(e.target.value)}
+      onKeyDown={handleKeyDown}
+      onPaste={handleComposerPaste}
+      placeholder={
+        quotedMessage
+          ? '针对引用内容继续提问…'
+          : placement === 'hero'
+            ? '描述要完成的任务，或点下面的示例'
+            : '输入消息…'
+      }
+      disabled={isLoading}
+      rows={placement === 'hero' ? 3 : 2}
+      className={cn(
+        placement === 'hero'
+        ? 'max-h-[200px] min-h-[84px] w-full resize-none border-0 bg-transparent px-4 pb-1 pt-3 text-sm leading-6 shadow-none'
+        : 'max-h-[160px] min-h-[52px] w-full resize-none border-0 bg-transparent px-4 pb-1 pt-2.5 text-sm leading-5 shadow-none',
+        'placeholder:text-muted-foreground/70 focus-visible:ring-0 dark:bg-transparent'
+      )}
+    />
+
+    {/* 左：上传 → 专家 → 技能；右：模型 → 发送 */}
+    <div className="flex items-center gap-1.5 px-2.5 pb-2 pt-0.5">
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        onClick={openFilePicker}
+        disabled={
+          isLoading ||
+          pendingAttachments.length >= MAX_CHAT_ATTACHMENTS ||
+          !agentSupportsAttachments
+        }
+        className="h-8 w-8 shrink-0 rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
+        title={
+          agentSupportsAttachments
+            ? `上传图片或文档（图片≤5MB，文档≤10MB，最多${MAX_CHAT_ATTACHMENTS}个）`
+            : '当前专家不支持上传附件'
+        }
+      >
+        <Plus className="h-4 w-4" />
+      </Button>
+
+      <ChatComposerConfigBar
+        variant="toolbar"
+        agentOptions={agentOptions}
+        boundAgentCode={boundAgentCode}
+        agentLocked={agentLocked}
+        canSwitchAgent={canSwitchAgent}
+        onAgentChange={setDraftAiChannelCode}
+        agentSupportsModelSwitch={false}
+        chatModelOptions={[]}
+        selectedModelId={null}
+        agentSupportsMemory={agentSupportsMemory}
+        memoryModeEnabled={memoryModeEnabled}
+        onMemoryChange={setMemoryModeEnabled}
+        configDisabled={isLoading}
+      />
+
+      {agentSupportsSkills ? (
+        <ChatSkillPicker
+          variant="inline"
+          options={skillOptions}
+          value={selectedSkillId}
+          disabled={
+            isLoading ||
+            Boolean(skillContext?.pending) ||
+            Boolean(
+              skillContext?.job &&
+                (skillContext.job.status === 'running' ||
+                  skillContext.job.status === 'awaiting_confirm')
+            )
+          }
+          onChange={(id) => {
+            if (
+              skillContext?.pending ||
+              (skillContext?.job &&
+                (skillContext.job.status === 'running' ||
+                  skillContext.job.status === 'awaiting_confirm'))
+            ) {
+              toast.message(
+                '有进行中的任务或待确认操作，请先确认或取消后再切换技能'
+              );
+              return;
+            }
+            setSelectedSkillId(id);
+            setTaskChipId(
+              id === AUTO_SKILL_ID || id === NONE_SKILL_ID ? 'recommend' : id
+            );
+            setSkillBrowseOpen(
+              id === AUTO_SKILL_ID || id === NONE_SKILL_ID
+            );
+            deliveryRestoreGenRef.current += 1;
+            setSkillContext(null);
+            skillContextRef.current = null;
+          }}
+        />
+      ) : null}
+
+      {agentSupportsSkills && lastDeliveryUrl ? (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              disabled={isLoading}
+              onClick={openLastDelivery}
+              className="h-8 w-8 shrink-0 text-muted-foreground hover:text-foreground"
+              aria-label={OPEN_LAST_DELIVERY_ACTION}
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="top">
+            {OPEN_LAST_DELIVERY_ACTION}
+          </TooltipContent>
+        </Tooltip>
+      ) : null}
+
+      <div className="min-w-0 flex-1" />
+
+      {agentSupportsModelSwitch ? (
+        <ChatModelPicker
+          layout="chip"
+          options={chatModelOptions}
+          value={selectedModelId}
+          disabled={isLoading}
+          onChange={setSelectedModelId}
+        />
+      ) : null}
+
+      <Button
+        type="button"
+        size="icon"
+        onClick={() => handleSend()}
+        disabled={
+          (!inputValue.trim() &&
+            pendingAttachments.length === 0 &&
+            !quotedMessage) ||
+          isLoading ||
+          sessionContentLoading
+        }
+        className="h-8 w-8 shrink-0 rounded-full"
+        title="发送"
+      >
+        <ArrowUp className="h-4 w-4" />
+      </Button>
+    </div>
+  </div>
+  );
+
+  const isLabaoHome =
+    isLabao && messages.length === 0 && !sessionContentLoading;
+  const collapsedRailLeft = !showSessionRail ? (
+    <div className="flex min-w-0 items-center gap-0.5">
+      {!isMobileViewport ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-8 gap-1 px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
+          onClick={() => setSessionRailManual('expanded')}
+          title="展开任务列表"
+        >
+          <PanelLeft className="h-4 w-4" />
+          展开
+        </Button>
+      ) : null}
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="h-8 gap-1 px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
+        onClick={() => setSessionDrawerOpen(true)}
+        title="最近任务"
+      >
+        <History className="h-4 w-4" />
+        任务
+      </Button>
+    </div>
+  ) : null;
+  const collapsedRailRight = !showSessionRail ? (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      className="tap-once-btn h-8 gap-1 px-2.5"
+      onClick={handleNewSession}
+      disabled={isLoading}
+    >
+      <MousePointerClick className="tap-once-btn-icon h-4 w-4" />
+      <span className="font-brand text-xs font-semibold tracking-tight">
+        Tap一下
+      </span>
+    </Button>
+  ) : null;
+
   return (
-    <div ref={workspaceRootRef} className="flex h-full min-w-0 bg-background">
+    <div
+      ref={workspaceRootRef}
+      className="flex h-full w-full min-w-0 bg-background"
+    >
       {showSessionRail ? (
         <aside className="flex h-full min-h-0 w-72 shrink-0 flex-col overflow-hidden border-r border-border bg-card">
-          <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
-            <div className="min-w-0 flex-1">
-              <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                <Bot className="h-4 w-4 shrink-0 text-primary" />
-                智能助手
-              </h2>
-              <p className="text-xs text-muted-foreground">
-                {sessionsLoading ? '加载会话…' : `${chatSessionList.length} 个会话`}
-              </p>
-            </div>
-            <div className="flex shrink-0 items-center gap-1">
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8 text-muted-foreground"
-                onClick={() => setSessionRailManual('collapsed')}
-                title="收起会话列表"
-              >
-                <PanelLeftClose className="h-4 w-4" />
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-8 shrink-0 gap-1 px-2.5"
-                onClick={handleNewSession}
-                disabled={isLoading}
-                title="新对话"
-              >
-                <MessageSquarePlus className="h-4 w-4" />
-                <span className="text-xs">新对话</span>
-              </Button>
-            </div>
+          <div className="flex shrink-0 items-center gap-1 px-2.5 pb-0.5 pt-2">
+            <Button
+              type="button"
+              variant="ghost"
+              className={cn(
+                'tap-once-btn h-8 min-w-0 flex-1 justify-start gap-2 rounded-lg px-2.5 text-sm font-medium',
+                messages.length === 0
+                  ? 'bg-muted text-foreground'
+                  : 'text-foreground'
+              )}
+              onClick={handleNewSession}
+              disabled={isLoading}
+            >
+              <MousePointerClick className="tap-once-btn-icon h-4 w-4 shrink-0" />
+              <span className="font-brand font-semibold tracking-tight">
+                Tap一下
+              </span>
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8 shrink-0 text-muted-foreground"
+              onClick={() => setSessionRailManual('collapsed')}
+              title="收起任务列表"
+            >
+              <PanelLeftClose className="h-4 w-4" />
+            </Button>
           </div>
           <ChatHistoryPanel
             sessions={chatSessionList}
@@ -2558,261 +3256,54 @@ export function QuickStartChat({
             loading={sessionsLoading}
             isLoggedIn={isLoggedIn}
             agentNameByCode={agentNameByCode}
-            agentTagColorByCode={agentTagColorByCode}
+            agentAvatarByCode={agentAvatarByCode}
             onSelect={handleSelectSession}
             onDelete={handleDeleteSession}
+            onRename={handleRenameSession}
+            onPin={handlePinSession}
             embedded
           />
         </aside>
       ) : null}
 
-      <div className="flex min-w-0 flex-1 flex-col min-h-0">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          <ChatWithPreviewLayout activeSkillId={previewSkillId}>
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-              {!showSessionRail ? (
+          <ChatWithPreviewLayout
+            activeSkillId={previewSkillId}
+            packageHtmlPath={packageHtmlPath}
+            skillHtmlCatalog={skillHtmlCatalog}
+          >
+            <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+              {!showSessionRail && !isLabaoHome ? (
                 <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-3">
-                  <div className="flex min-w-0 items-center gap-0.5">
-                    {!isMobileViewport ? (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="h-8 gap-1 px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
-                        onClick={() => setSessionRailManual('expanded')}
-                        title="展开会话列表"
-                      >
-                        <PanelLeft className="h-4 w-4" />
-                        展开
-                      </Button>
-                    ) : null}
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="h-8 gap-1 px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
-                      onClick={() => setSessionDrawerOpen(true)}
-                      title="历史会话"
-                    >
-                      <History className="h-4 w-4" />
-                      历史
-                    </Button>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-8 gap-1 px-2.5"
-                    onClick={handleNewSession}
-                    disabled={isLoading}
-                  >
-                    <MessageSquarePlus className="h-4 w-4" />
-                    <span className="text-xs">新对话</span>
-                  </Button>
+                  {collapsedRailLeft}
+                  {collapsedRailRight}
                 </div>
               ) : null}
 
-              <div className="min-h-0 flex-1 overflow-hidden">{renderSmartAssistant()}</div>
-
-              <div className="shrink-0 border-t bg-background pb-3 pt-2">
-                <div className={CHAT_MAIN_COLUMN_CLASS}>
-                  <div
-                    className={cn(
-                      'rounded-2xl border border-border bg-card shadow-sm transition-shadow',
-                      'focus-within:border-primary/40 focus-within:shadow-md',
-                      isDragOverComposer &&
-                        agentSupportsImages &&
-                        'ring-2 ring-primary/40'
-                    )}
-                    onDragOver={handleComposerDragOver}
-                    onDragLeave={handleComposerDragLeave}
-                    onDrop={handleComposerDrop}
-                  >
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept={attachmentAcceptAttribute()}
-                      multiple
-                      onChange={handleFileInputChange}
-                      className="hidden"
-                    />
-
-                    {pendingAttachments.length > 0 ? (
-                      <div className="border-b border-border/60 px-3 pt-2">
-                        <ChatAttachmentChips
-                          attachments={pendingAttachments}
-                          onRemove={removePendingAttachment}
-                          className="mb-1.5"
-                          size="sm"
-                        />
-                      </div>
-                    ) : null}
-
-                    {quotedMessage ? (
-                      <div className="flex items-start gap-2 border-b border-border/60 bg-muted/30 px-3 py-2">
-                        <Quote className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                        <div className="min-w-0 flex-1 text-[11px] leading-snug text-muted-foreground">
-                          <span className="font-medium text-foreground/75">
-                            引用助手：
-                          </span>
-                          {quotePreviewLine(quotedMessage.content)}
-                          {(() => {
-                            const f = extractUploadFileFromText(
-                              quotedMessage.content
-                            );
-                            return f ? (
-                              <div className="mt-0.5 text-[10px] text-emerald-700 dark:text-emerald-400">
-                                将带上文件：{f.fileName || f.filePublicUrl}
-                              </div>
-                            ) : null;
-                          })()}
-                        </div>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="h-6 w-6 shrink-0 text-muted-foreground"
-                          aria-label="取消引用"
-                          onClick={() => setQuotedMessage(null)}
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </Button>
-                      </div>
-                    ) : null}
-
-                    <Textarea
-                      ref={inputRef}
-                      value={inputValue}
-                      onChange={(e) => setInputValue(e.target.value)}
-                      onKeyDown={handleKeyDown}
-                      onPaste={handleComposerPaste}
-                      placeholder={
-                        quotedMessage
-                          ? '针对引用内容继续提问…'
-                          : '输入消息…'
-                      }
-                      disabled={isLoading}
-                      rows={2}
-                      className={cn(
-                        'max-h-[160px] min-h-[52px] w-full resize-none border-0 bg-transparent px-4 pb-1 pt-2.5 text-sm leading-5 shadow-none',
-                        'placeholder:text-muted-foreground/70 focus-visible:ring-0 dark:bg-transparent'
-                      )}
-                    />
-
-                    <div className="flex items-center gap-1.5 px-2.5 pb-2 pt-0.5">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        onClick={openFilePicker}
-                        disabled={
-                          isLoading ||
-                          pendingAttachments.length >= MAX_CHAT_IMAGES ||
-                          !agentSupportsImages
-                        }
-                        className="h-8 w-8 shrink-0 rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
-                        title={
-                          agentSupportsImages
-                            ? '上传图片（单张≤5MB，最多3张）'
-                            : '当前 Agent 不支持上传图片'
-                        }
-                      >
-                        <Plus className="h-4 w-4" />
-                      </Button>
-
-                      {agentSupportsSkills ? (
-                        <ChatSkillPicker
-                          variant="inline"
-                          options={skillOptions}
-                          value={selectedSkillId}
-                          disabled={
-                            isLoading ||
-                            Boolean(skillContext?.pending) ||
-                            Boolean(
-                              skillContext?.job &&
-                                (skillContext.job.status === 'running' ||
-                                  skillContext.job.status === 'awaiting_confirm')
-                            )
-                          }
-                          onChange={(id) => {
-                            if (
-                              skillContext?.pending ||
-                              (skillContext?.job &&
-                                (skillContext.job.status === 'running' ||
-                                  skillContext.job.status === 'awaiting_confirm'))
-                            ) {
-                              toast.message(
-                                '有进行中的任务或待确认操作，请先确认或取消后再切换 Skill'
-                              );
-                              return;
-                            }
-                            setSelectedSkillId(id);
-                            deliveryRestoreGenRef.current += 1;
-                            setSkillContext(null);
-                            skillContextRef.current = null;
-                          }}
-                        />
-                      ) : null}
-
-                      {agentSupportsSkills && lastDeliveryUrl ? (
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              disabled={isLoading}
-                              onClick={openLastDelivery}
-                              className="h-8 w-8 shrink-0 text-muted-foreground hover:text-foreground"
-                              aria-label={OPEN_LAST_DELIVERY_ACTION}
-                            >
-                              <FileSpreadsheet className="h-3.5 w-3.5" />
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent side="top">
-                            {OPEN_LAST_DELIVERY_ACTION}
-                          </TooltipContent>
-                        </Tooltip>
-                      ) : null}
-
-                      <div className="min-w-0 flex-1" />
-
-                      <ChatComposerConfigBar
-                        variant="toolbar"
-                        agentOptions={agentOptions}
-                        boundAgentCode={boundAgentCode}
-                        agentLocked={agentLocked}
-                        canSwitchAgent={canSwitchAgent}
-                        onAgentChange={setDraftAiChannelCode}
-                        agentSupportsModelSwitch={agentSupportsModelSwitch}
-                        chatModelOptions={chatModelOptions}
-                        selectedModelId={selectedModelId}
-                        onModelChange={setSelectedModelId}
-                        agentSupportsMemory={agentSupportsMemory}
-                        memoryModeEnabled={memoryModeEnabled}
-                        onMemoryChange={setMemoryModeEnabled}
-                        configDisabled={isLoading}
-                      />
-
-                      <Button
-                        type="button"
-                        size="icon"
-                        onClick={() => handleSend()}
-                        disabled={
-                          (!inputValue.trim() &&
-                            pendingAttachments.length === 0 &&
-                            !quotedMessage) ||
-                          isLoading
-                        }
-                        className="h-8 w-8 shrink-0 rounded-full"
-                        title="发送"
-                      >
-                        <ArrowUp className="h-4 w-4" />
-                      </Button>
-                    </div>
+              {/* 新任务首页：收起侧栏后用浮层操作，主内容仍按全宽居中 */}
+              {!showSessionRail && isLabaoHome ? (
+                <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-between gap-2 px-3 pt-3">
+                  <div className="pointer-events-auto rounded-lg bg-background/80 backdrop-blur-sm">
+                    {collapsedRailLeft}
+                  </div>
+                  <div className="pointer-events-auto rounded-lg bg-background/80 backdrop-blur-sm">
+                    {collapsedRailRight}
                   </div>
                 </div>
+              ) : null}
+
+              <div className="min-h-0 flex-1 overflow-hidden">
+                {renderSmartAssistant()}
               </div>
+
+              {isLabaoHome ? null : (
+                <div className="shrink-0 border-t bg-background pb-3 pt-2">
+                  <div className={CHAT_MAIN_COLUMN_CLASS}>
+                    {renderComposer('dock')}
+                  </div>
+                </div>
+              )}
             </div>
           </ChatWithPreviewLayout>
         </div>
@@ -2824,9 +3315,9 @@ export function QuickStartChat({
           className="flex h-full max-h-dvh w-[min(100vw,18rem)] flex-col gap-0 overflow-hidden p-0"
         >
           <SheetHeader className="shrink-0 border-b border-border px-4 py-4 text-left">
-            <SheetTitle className="text-sm">历史会话</SheetTitle>
+            <SheetTitle className="text-sm">最近任务</SheetTitle>
             <SheetDescription className="text-xs">
-              {sessionsLoading ? '加载会话…' : `${chatSessionList.length} 个会话`}
+              {sessionsLoading ? '加载任务…' : `${chatSessionList.length} 个任务`}
             </SheetDescription>
           </SheetHeader>
           <ChatHistoryPanel
@@ -2835,9 +3326,11 @@ export function QuickStartChat({
             loading={sessionsLoading}
             isLoggedIn={isLoggedIn}
             agentNameByCode={agentNameByCode}
-            agentTagColorByCode={agentTagColorByCode}
+            agentAvatarByCode={agentAvatarByCode}
             onSelect={handleSelectSession}
             onDelete={handleDeleteSession}
+            onRename={handleRenameSession}
+            onPin={handlePinSession}
             embedded
           />
         </SheetContent>

@@ -1,0 +1,32 @@
+# 特殊行业项目初审 — 指导类 Skill（MCP）
+spec_version: '0.1'
+id: special-industry-pre-review
+version: 0.2.0
+display_name: 特殊行业项目初审
+description: >-
+  依据拉卡拉风险管理部《特殊行业项目拓展指引》LZFK2026001 V1.2，
+  对销售提交的客户与材料做初审：MCP 验真补全，输出审核意见与过审指导。
+category: 风控合规
+provider: 拉卡拉
+profile: agent_guidance
+
+# TextIn 必须；工商验真水滴 / 天眼查 / 企查查任选其一
+connectors:
+  require_all:
+    - textin
+  require_any:
+    - shuidi
+    - tianyancha
+    - qichacha
+
+help_suggestions:
+  - 帮我初审这个电商平台项目能不能过
+  - 销售交了营业执照和许可证，按特殊行业指引看缺什么
+  - 这个游戏交易平台有什么禁止接入点，怎么改才能过审
+
+runtime:
+  env: test
+  executor: mcp
+  max_amount_fen: 100
+
+tools: []

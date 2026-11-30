@@ -1,0 +1,22 @@
+# 拉卡拉开放平台 · 薄调用 / 联调指引（非对客主商品）
+spec_version: '0.1'
+id: lakala-open-invoke
+version: 0.1.0
+display_name: 开放平台调用（拉卡拉）
+description: >-
+  经连接器 lakala-open 理解出站方式、排障与选择产品组 Skill。
+  完整业务闭环请用对账 / 收银等产品组 Skill。
+category: 渠道能力
+provider: 拉卡拉
+profile: agent_guidance
+connectors:
+  - lakala-open
+help_suggestions:
+  - 我已开通 lakala-open，怎么发一笔测试调用？
+  - 开放平台报签名错误该怎么查？
+  - 对账和收银台分别该用哪个 Skill？
+rag_mode: on_demand
+knowledge_domains:
+  - api-doc
+  - onboarding
+tools: []

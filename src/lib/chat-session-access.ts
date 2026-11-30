@@ -56,6 +56,7 @@ export async function resolveUpdateSessionMeta(
     externalSessionId?: string;
     skillContext?: Record<string, unknown> | null;
     selectedSkillId?: string | null;
+    pinned?: boolean;
   }
 ): Promise<boolean> {
   return workspace === 'labao'

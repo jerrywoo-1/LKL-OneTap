@@ -1,0 +1,216 @@
+spec_version: '0.1'
+id: lakala-settle
+version: 0.1.0
+display_name: 结算账单
+description: >-
+  产品组 Skill：经拉卡拉开放平台连接器 申请/查询结算类下载中心任务（STL_*）并交付文件预览。
+category: 对账结算
+provider: 拉卡拉
+profile: api_orchestration
+connectors:
+  - lakala-open
+knowledge_domains:
+  - recon
+  - ops-sop
+rag_mode: on_demand
+help_suggestions:
+  - 帮我生成昨天的结算明细并打开预览
+  - 申请 STL_SUM_DATE 结算汇总对账单
+  - 查一下刚才的结算下载任务
+  - 拉取结算文件并打开预览
+agent:
+  runtime: workflow
+  replan_every_turn: true
+  prefer_llm_plan: false
+  allow_heuristic_fallback: true
+  required_artifact_keys:
+    - filePublicUrl
+  escalate_on:
+    - unknown_status
+  poll:
+    maxDurationMs: 180000
+    baseIntervalMs: 2000
+    backoffFactor: 1.5
+    maxIntervalMs: 15000
+composes:
+  - skill_id: spreadsheet-html-report
+    when: html_report
+    pass_context:
+      - filePublicUrl
+      - fileLocalPath
+      - fileName
+      - fileSize
+      - taskType
+      - taskId
+      - startDate
+      - endDate
+runtime:
+  env: test
+  executor: platform_debug
+  max_amount_fen: 100
+  credentials_source: platform_debug_settings
+
+# 与下载中心共用 nbill 工具；结算产品触发词写在包内
+tools:
+  - id: nbill_ask_for_task
+    label: 请求对账单
+    api_id: nbill_ask_for_task
+    api_path: /api/v2/nbill/askForTask
+    side_effect: write
+    require_confirm: true
+    triggers:
+      - 结算明细
+      - 结算汇总
+      - 结算账单
+      - 生成结算
+      - 申请结算
+      - STL_DETAIL
+      - STL_SUM_DATE
+      - STL_SUM_MER
+      - STL_SUM_TERM
+      - 生成对账单
+      - 申请对账单
+      - 生成对账
+      - 申请对账
+      - 请求对账单
+      - 下载中心申请
+      - TRAN_DETAIL
+      - TRAN_SUM_DATE
+      - 交易汇总
+      - 交易明细
+      - 获取账单
+      - 下载账单
+      - 昨天的账单
+      - 今天的账单
+      - 获取昨天的账单
+    params:
+      userId: { type: debug }
+      taskType: { type: context, contextKey: taskType }
+      merIds: { type: debug }
+      orgNos: { type: debug }
+      startDate: { type: context, contextKey: startDate }
+      endDate: { type: context, contextKey: endDate }
+      systemCode: { type: fixed, value: nbill }
+    capture:
+      - taskId
+      - data
+      - merIds
+      - orgNos
+      - taskType
+      - startDate
+      - endDate
+
+  - id: nbill_query_task_list
+    label: 查询对账任务
+    api_id: nbill_query_task_list
+    api_path: /api/v2/nbill/queryTaskList
+    side_effect: read
+    require_confirm: false
+    triggers:
+      - 查结算
+      - 结算任务
+      - 结算好了吗
+      - 查询对账任务
+      - 查对账
+      - 对账查询
+      - 任务查询
+      - 下载任务查询
+      - 查一下对账
+      - 查一下刚才
+      - 任务状态
+      - 这条任务
+      - 账单好了吗
+      - 查任务
+      - 再查一次
+      - 再查一次任务状态
+    params:
+      userId: { type: debug }
+      taskId: { type: context, contextKey: taskId }
+      taskType: { type: context, contextKey: taskType }
+      merIds: { type: debug }
+      orgNos: { type: debug }
+      # dateFrom/dateTo 为创建日窗口，运行时补齐；勿绑账单 startDate
+      systemCode: { type: fixed, value: nbill }
+    capture:
+      - taskId
+      - data
+      - status
+      - message
+      - filePath
+      - fileName
+      - fileUrl
+      - downloadUrl
+      - startDate
+      - endDate
+      - taskType
+
+  # 文档 1626：任务成功且会话有 filePath 后可续跑（filePath 仅作门闩，不入请求）
+  - id: nbill_oss_token_request
+    label: 获取对账文件下载凭证
+    api_id: nbill_oss_token_request
+    api_path: /api/v2/nbill/ossTokenRequest
+    side_effect: read
+    require_confirm: false
+    triggers:
+      - 下载凭证
+      - OSS凭证
+      - 获取对账文件
+      - 获取文件
+      - 拿文件凭证
+      - 获取对账文件下载凭证
+      - 下载对账单
+      - 加载对账单
+    params:
+      userId: { type: debug }
+      systemCode: { type: fixed, value: nbill }
+      # 门闩：查询成功写入 filePath 后才可作为后续工具
+      filePath: { type: context, contextKey: filePath }
+    omit_fields:
+      - filePath
+    capture:
+      - requestId
+      - securityToken
+      - accessKeyId
+      - accessKeySecret
+      - expiration
+      - bucketName
+      - endPoint
+      - regionId
+      - filePath
+      - fileName
+
+  - id: recon_load_file
+    label: 拉取文件并打开预览
+    api_id: recon_load_file
+    # 平台能力（非开放平台 API）：STS 拉 OSS → /uploads/recon → 右侧表格预览
+    executor: file_loader
+    side_effect: read
+    require_confirm: false
+    triggers:
+      - 拉取文件并打开预览
+      - 加载对账文件
+      - 加载文件
+      - 打开对账单
+      - 预览对账单
+      - 下载对账文件
+      - 拉取对账单
+      - 拉取文件
+      - 右侧预览
+    params:
+      filePath: { type: context, contextKey: filePath }
+      fileName: { type: context, contextKey: fileName }
+      securityToken: { type: context, contextKey: securityToken }
+      accessKeyId: { type: context, contextKey: accessKeyId }
+      accessKeySecret: { type: context, contextKey: accessKeySecret }
+      bucketName: { type: context, contextKey: bucketName }
+      endPoint: { type: context, contextKey: endPoint }
+      regionId: { type: context, contextKey: regionId }
+    capture:
+      - filePublicUrl
+      - fileSize
+      - fileName
+      - filePath
+      - contentType
+      - filePreview
+      - sheetHint
+

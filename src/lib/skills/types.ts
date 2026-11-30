@@ -1,10 +1,23 @@
-/** OxAgent 产品 Skill（对话中向开放平台发起请求） */
+/** OxAgent 产品 Skill（对话中经连接器发起任务） */
 
 export type SkillOption = {
   id: string;
   displayName: string;
   description: string;
   category: string;
+  /** 提供商展示名；可空 */
+  provider?: string;
+  /** 依赖的连接器 id（如 lakala-open） */
+  connectors?: string[];
+  /** 就绪策略；缺省对 connectors 全部 AND */
+  connector_policy?: {
+    require_all?: string[];
+    require_any?: string[];
+  };
+  /** 新任务页示例话术 */
+  helpSuggestions?: string[];
+  /** 包内可预览 HTML（相对路径） */
+  packageHtml?: string[];
 };
 
 export type SkillPendingAction = {
@@ -191,4 +204,11 @@ export type SkillTurnResult = {
 export type SkillCredentialBinding = {
   ownerUserId: string;
   profileId?: number | null;
+  /**
+   * 本轮网关环境：话术意图 > 连接器页切换偏好 > 默认测试。
+   * 出站时覆盖凭证 env，与选中的凭证组合一致。
+   */
+  gatewayEnv?: 'test' | 'prod' | null;
+  /** 实际绑定的拉卡拉连接器 id（执行详情展示） */
+  lakalaConnectorId?: string | null;
 };

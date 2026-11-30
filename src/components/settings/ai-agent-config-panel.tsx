@@ -45,7 +45,6 @@ import {
   Bot,
   BookOpen,
   Check,
-  Cpu,
   Eye,
   EyeOff,
   ImagePlus,
@@ -54,7 +53,6 @@ import {
   Pencil,
   Plus,
   RefreshCw,
-  Sparkles,
   Trash2,
   Zap,
 } from 'lucide-react';
@@ -63,6 +61,12 @@ import {
   parseAllowedModelProviderIds,
   serializeModelProviderIds,
 } from '@/lib/ai-model-provider-ids';
+import {
+  parseAgentSkillScopeMode,
+  parseAllowedSkillIds,
+  serializeSkillIds,
+  type AgentSkillScopeMode,
+} from '@/lib/ai-agent-skill-scope';
 import { isMaskedSecretPlaceholder } from '@/lib/secret-mask';
 import { apiPath } from '@/lib/app-base-path';
 
@@ -107,6 +111,13 @@ type ModelOption = {
   has_api_key: boolean;
 };
 
+type SkillPickOption = {
+  id: string;
+  displayName: string;
+  description?: string;
+  enabled: boolean;
+};
+
 type AiAgentConfigPanelProps = {
   channelType: 'home_ai' | 'doc_ai';
   title: string;
@@ -116,12 +127,6 @@ type AiAgentConfigPanelProps = {
   allowedProviders?: AiAgentProvider[];
   /** 新建按钮文案 */
   createLabel?: string;
-  /** OxAgent 卡片快捷入口：跳转知识与检索 */
-  onManageOxKnowledge?: () => void;
-  /** OxAgent：跳转模型配置 */
-  onManageModels?: () => void;
-  /** OxAgent：跳转 Skill 运营 */
-  onManageSkills?: () => void;
 };
 
 function emptyConfigForProvider(provider: AiAgentProvider): Record<string, string> {
@@ -140,6 +145,20 @@ function configFromChannel(ch: AIChannelConfig): Record<string, string> {
       base[f.key] = String(v);
     }
   }
+  // 面板自定义键（不在 schema.fields）
+  for (const key of [
+    'model_provider_ids',
+    'default_model_provider_id',
+    'model_provider_id',
+    'skill_scope',
+    'skill_ids',
+    'use_rag',
+  ] as const) {
+    const v = ch.config_values[key];
+    if (v !== undefined && v !== null) {
+      base[key] = String(v);
+    }
+  }
   return base;
 }
 
@@ -150,9 +169,6 @@ export function AiAgentConfigPanel({
   icon,
   allowedProviders,
   createLabel = '新建 Agent',
-  onManageOxKnowledge,
-  onManageModels,
-  onManageSkills,
 }: AiAgentConfigPanelProps) {
   const providerChoices =
     allowedProviders && allowedProviders.length > 0
@@ -166,6 +182,7 @@ export function AiAgentConfigPanel({
   const [channels, setChannels] = useState<AIChannelConfig[]>([]);
   const [schemas, setSchemas] = useState<ProviderSchemas | null>(null);
   const [modelOptions, setModelOptions] = useState<ModelOption[]>([]);
+  const [skillPickOptions, setSkillPickOptions] = useState<SkillPickOption[]>([]);
   const [showPassword, setShowPassword] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [testing, setTesting] = useState<string | null>(null);
@@ -219,6 +236,37 @@ export function AiAgentConfigPanel({
     }
   }, []);
 
+  const loadSkills = useCallback(async () => {
+    try {
+      const res = await fetch(apiPath('/api/skills?manage=1'));
+      const data = await res.json();
+      const rows = Array.isArray(data.data?.skills)
+        ? data.data.skills
+        : Array.isArray(data.data)
+          ? data.data
+          : [];
+      if (data.success) {
+        setSkillPickOptions(
+          rows.map(
+            (s: {
+              id: string;
+              displayName?: string;
+              description?: string;
+              enabled?: boolean;
+            }) => ({
+              id: s.id,
+              displayName: s.displayName || s.id,
+              description: s.description || '',
+              enabled: s.enabled !== false,
+            })
+          )
+        );
+      }
+    } catch {
+      /* Skill 列表失败不阻断 Agent 列表 */
+    }
+  }, []);
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
@@ -228,13 +276,13 @@ export function AiAgentConfigPanel({
         setChannels((data.data || []) as AIChannelConfig[]);
         setSchemas(data.providerSchemas || null);
       }
-      await loadModels();
+      await Promise.all([loadModels(), loadSkills()]);
     } catch {
       setMessage({ type: 'error', text: '加载配置失败' });
     } finally {
       setLoading(false);
     }
-  }, [channelType, loadModels]);
+  }, [channelType, loadModels, loadSkills]);
 
   useEffect(() => {
     load();
@@ -248,6 +296,9 @@ export function AiAgentConfigPanel({
   const selectedModelIds = parseAllowedModelProviderIds(formValues);
   const defaultModelId = getDefaultModelProviderId(formValues);
   const enabledModelOptions = modelOptions.filter((m) => m.enabled);
+  const skillScopeMode = parseAgentSkillScopeMode(formValues);
+  const selectedSkillIds = parseAllowedSkillIds(formValues);
+  const enabledSkillPickOptions = skillPickOptions.filter((s) => s.enabled);
 
   const applyOxModelSelection = (ids: string[], defaultId?: string) => {
     const unique = [...new Set(ids.filter(Boolean))];
@@ -260,6 +311,18 @@ export function AiAgentConfigPanel({
       model_provider_ids: serializeModelProviderIds(unique),
       default_model_provider_id: nextDefault,
       model_provider_id: nextDefault,
+    }));
+  };
+
+  const applyOxSkillScope = (
+    mode: AgentSkillScopeMode,
+    ids?: string[]
+  ) => {
+    const unique = [...new Set((ids ?? selectedSkillIds).filter(Boolean))];
+    setFormValues((prev) => ({
+      ...prev,
+      skill_scope: mode,
+      skill_ids: mode === 'skill_allowlist' ? serializeSkillIds(unique) : '',
     }));
   };
 
@@ -278,10 +341,15 @@ export function AiAgentConfigPanel({
     setFormName('');
     setFormRemark('');
     const next = emptyConfigForProvider(defaultProvider);
-    if (defaultProvider === 'openai_rag' && preferredModelId) {
-      next.model_provider_ids = preferredModelId;
-      next.default_model_provider_id = preferredModelId;
-      next.model_provider_id = preferredModelId;
+    if (defaultProvider === 'openai_rag') {
+      if (preferredModelId) {
+        next.model_provider_ids = preferredModelId;
+        next.default_model_provider_id = preferredModelId;
+        next.model_provider_id = preferredModelId;
+      }
+      next.skill_scope = 'inherit_global';
+      next.skill_ids = '';
+      next.use_rag = 'true';
     }
     setFormValues(next);
     setFormAllowedRoles(defaultAllowedRoles());
@@ -290,6 +358,7 @@ export function AiAgentConfigPanel({
     setPendingAvatarFile(null);
     setFormError(null);
     void loadModels();
+    void loadSkills();
     setFormOpen(true);
   };
 
@@ -310,6 +379,20 @@ export function AiAgentConfigPanel({
       values.model_provider_ids = serializeModelProviderIds(ids);
       values.default_model_provider_id = def;
       values.model_provider_id = def;
+      const scope = parseAgentSkillScopeMode(channel.config_values);
+      values.skill_scope = scope;
+      values.skill_ids =
+        scope === 'skill_allowlist'
+          ? serializeSkillIds(parseAllowedSkillIds(channel.config_values))
+          : '';
+      const useRag = channel.config_values?.use_rag;
+      values.use_rag =
+        useRag === false ||
+        useRag === 0 ||
+        useRag === '0' ||
+        useRag === 'false'
+          ? 'false'
+          : 'true';
     }
     setFormValues(values);
     setFormAllowedRoles(rolesFromChannel(channel));
@@ -318,6 +401,7 @@ export function AiAgentConfigPanel({
     setPendingAvatarFile(null);
     setFormError(null);
     void loadModels();
+    void loadSkills();
     setFormOpen(true);
   };
 
@@ -404,10 +488,15 @@ export function AiAgentConfigPanel({
     if (formMode === 'edit') return;
     setFormProvider(provider);
     const next = emptyConfigForProvider(provider);
-    if (provider === 'openai_rag' && preferredModelId) {
-      next.model_provider_ids = preferredModelId;
-      next.default_model_provider_id = preferredModelId;
-      next.model_provider_id = preferredModelId;
+    if (provider === 'openai_rag') {
+      if (preferredModelId) {
+        next.model_provider_ids = preferredModelId;
+        next.default_model_provider_id = preferredModelId;
+        next.model_provider_id = preferredModelId;
+      }
+      next.skill_scope = 'inherit_global';
+      next.skill_ids = '';
+      next.use_rag = 'true';
     }
     setFormValues(next);
   };
@@ -433,11 +522,20 @@ export function AiAgentConfigPanel({
       }
       let def = getDefaultModelProviderId(configToSave);
       if (!def || !ids.includes(def)) def = ids[0];
+      const scope = parseAgentSkillScopeMode(configToSave);
+      const skillIds =
+        scope === 'skill_allowlist' ? parseAllowedSkillIds(configToSave) : [];
       configToSave = {
         ...configToSave,
         model_provider_ids: serializeModelProviderIds(ids),
         default_model_provider_id: def,
         model_provider_id: def,
+        skill_scope: scope,
+        skill_ids: serializeSkillIds(skillIds),
+        use_rag:
+          configToSave.use_rag === 'false' || configToSave.use_rag === '0'
+            ? 'false'
+            : 'true',
       };
     }
 
@@ -786,27 +884,6 @@ export function AiAgentConfigPanel({
         </div>
 
         <div className="flex flex-wrap gap-2 shrink-0">
-          {channel.provider === 'openai_rag' &&
-          onManageModels ? (
-            <Button size="sm" variant="secondary" onClick={onManageModels}>
-              <Cpu className="h-4 w-4 mr-1" />
-              会话模型
-            </Button>
-          ) : null}
-          {channel.provider === 'openai_rag' &&
-          onManageOxKnowledge ? (
-            <Button size="sm" variant="secondary" onClick={onManageOxKnowledge}>
-              <BookOpen className="h-4 w-4 mr-1" />
-              知识与检索
-            </Button>
-          ) : null}
-          {channel.provider === 'openai_rag' &&
-          onManageSkills ? (
-            <Button size="sm" variant="secondary" onClick={onManageSkills}>
-              <Sparkles className="h-4 w-4 mr-1" />
-              Skill
-            </Button>
-          ) : null}
           <Button size="sm" variant="outline" onClick={() => openEditForm(channel)}>
             <Pencil className="h-4 w-4 mr-1" />
             编辑
@@ -1079,40 +1156,38 @@ export function AiAgentConfigPanel({
 
             {formProvider === 'openai_rag' && (
               <div className="rounded-md border border-dashed border-primary/30 bg-primary/5 px-3 py-2 text-xs text-muted-foreground space-y-1">
-                <p className="font-medium text-foreground">OxAgent</p>
+                <p className="font-medium text-foreground">场景专家（SubAgent）</p>
                 <p>
-                  绑定会话模型白名单；知识库、Skill、检索策略请到运营侧「知识与检索 /
-                  Skill」维护。
+                  在此绑定本专家可用的会话模型白名单、知识库连接与技能能力范围。知识库与技能目录请到对应菜单维护；专精专家可改为「仅指定 Skill」。
                 </p>
-                <div className="flex flex-wrap gap-2 pt-1">
-                  {onManageModels ? (
-                    <button
-                      type="button"
-                      className="text-primary underline-offset-2 hover:underline"
-                      onClick={onManageModels}
-                    >
-                      会话模型
-                    </button>
-                  ) : null}
-                  {onManageOxKnowledge ? (
-                    <button
-                      type="button"
-                      className="text-primary underline-offset-2 hover:underline"
-                      onClick={onManageOxKnowledge}
-                    >
-                      知识与检索
-                    </button>
-                  ) : null}
-                  {onManageSkills ? (
-                    <button
-                      type="button"
-                      className="text-primary underline-offset-2 hover:underline"
-                      onClick={onManageSkills}
-                    >
-                      Skill
-                    </button>
-                  ) : null}
-                </div>
+              </div>
+            )}
+
+            {formProvider === 'openai_rag' && (
+              <div className="space-y-2 rounded-md border bg-muted/20 p-3">
+                <label className="flex items-start gap-2.5 cursor-pointer">
+                  <Checkbox
+                    className="mt-0.5"
+                    checked={formValues.use_rag !== 'false' && formValues.use_rag !== '0'}
+                    disabled={formSubmitting}
+                    onCheckedChange={(v) =>
+                      setFormValues((prev) => ({
+                        ...prev,
+                        use_rag: v === true ? 'true' : 'false',
+                      }))
+                    }
+                  />
+                  <span className="min-w-0 space-y-0.5">
+                    <span className="block text-sm font-medium leading-tight">
+                      连接系统 RAG 知识库
+                    </span>
+                    <span className="block text-xs text-muted-foreground">
+                      关闭后本专家仅依据人设、补充要求与已选 Skill
+                      指引作答，不检索「知识与检索」中的系统知识库。适用于立项初审等不依赖 API
+                      档案的场景。
+                    </span>
+                  </span>
+                </label>
               </div>
             )}
 
@@ -1122,18 +1197,6 @@ export function AiAgentConfigPanel({
                   <Label>可用会话模型（白名单）</Label>
                   <p className="text-xs text-muted-foreground">
                     可多选。会话页仅能在白名单内切换；改写/重排等固定步骤始终使用默认模型。
-                    {onManageModels ? (
-                      <>
-                        {' '}
-                        <button
-                          type="button"
-                          className="text-primary underline-offset-2 hover:underline"
-                          onClick={onManageModels}
-                        >
-                          去配置会话模型
-                        </button>
-                      </>
-                    ) : null}
                   </p>
                 </div>
                 {enabledModelOptions.length === 0 ? (
@@ -1199,6 +1262,83 @@ export function AiAgentConfigPanel({
                     未切换会话模型时使用；并作为改写/重排的固定模型。
                   </p>
                 </div>
+              </div>
+            )}
+
+            {formProvider === 'openai_rag' && (
+              <div className="space-y-3 rounded-md border bg-muted/20 p-3">
+                <div className="space-y-1">
+                  <Label>Skill 能力范围</Label>
+                  <p className="text-xs text-muted-foreground">
+                    默认继承全局（用户已开通 ∩ 已上架）。专精专家改为「仅指定
+                    Skill」后，对话下拉与 Auto 路由只在白名单内生效；MCP 仍跟随各
+                    Skill 声明的连接器。
+                  </p>
+                </div>
+                <Select
+                  value={skillScopeMode}
+                  onValueChange={(value) =>
+                    applyOxSkillScope(
+                      value === 'skill_allowlist'
+                        ? 'skill_allowlist'
+                        : 'inherit_global'
+                    )
+                  }
+                  disabled={formSubmitting}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="inherit_global">
+                      继承全局（全部可用 Skill）
+                    </SelectItem>
+                    <SelectItem value="skill_allowlist">
+                      仅指定 Skill（白名单）
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+                {skillScopeMode === 'skill_allowlist' ? (
+                  enabledSkillPickOptions.length === 0 ? (
+                    <p className="text-xs text-amber-700 dark:text-amber-400">
+                      暂无已启用 Skill。可先到 Skill 运营页启用，或不勾选（本专家仅人设/RAG）。
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {enabledSkillPickOptions.map((s) => {
+                        const checked = selectedSkillIds.includes(s.id);
+                        return (
+                          <label
+                            key={s.id}
+                            className="flex items-start gap-2 rounded-md border bg-background/60 px-2.5 py-2 text-sm cursor-pointer"
+                          >
+                            <Checkbox
+                              className="mt-0.5"
+                              checked={checked}
+                              disabled={formSubmitting}
+                              onCheckedChange={(v) => {
+                                const on = v === true;
+                                const next = on
+                                  ? Array.from(new Set([...selectedSkillIds, s.id]))
+                                  : selectedSkillIds.filter((id) => id !== s.id);
+                                applyOxSkillScope('skill_allowlist', next);
+                              }}
+                            />
+                            <span className="min-w-0">
+                              <span className="block font-medium leading-tight">
+                                {s.displayName}
+                              </span>
+                              <span className="block text-xs text-muted-foreground truncate">
+                                {s.id}
+                                {s.description ? ` · ${s.description}` : ''}
+                              </span>
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )
+                ) : null}
               </div>
             )}
 

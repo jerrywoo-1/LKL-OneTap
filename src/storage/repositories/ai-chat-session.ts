@@ -21,6 +21,8 @@ let tablesReady = false;
 let tablesEnsurePromise: Promise<void> | null = null;
 let skillStateColumnsReady = false;
 let skillStateColumnsPromise: Promise<void> | null = null;
+let pinnedColumnReady = false;
+let pinnedColumnPromise: Promise<void> | null = null;
 
 function parseJsonColumn(raw: unknown): Record<string, unknown> | null {
   if (!raw) return null;
@@ -69,6 +71,42 @@ async function ensureAiChatSkillStateColumns(): Promise<void> {
   });
 
   return skillStateColumnsPromise;
+}
+
+async function ensureAiChatPinnedColumn(): Promise<void> {
+  if (pinnedColumnReady) return;
+  if (pinnedColumnPromise) return pinnedColumnPromise;
+
+  pinnedColumnPromise = (async () => {
+    await ensureAiChatTables();
+    await ensureAiChatSkillStateColumns();
+    const conn = await getMysqlConnection();
+    try {
+      try {
+        await conn.execute(
+          `ALTER TABLE ${SESSIONS} ADD COLUMN is_pinned TINYINT(1) NOT NULL DEFAULT 0
+           COMMENT '用户置顶' AFTER selected_skill_id`
+        );
+      } catch (error) {
+        const code = (error as { code?: string }).code;
+        if (code !== 'ER_DUP_FIELDNAME') throw error;
+      }
+      try {
+        await conn.execute(
+          `CREATE INDEX idx_ai_chat_pinned ON ${SESSIONS} (owner_type, owner_id, is_pinned, updated_at)`
+        );
+      } catch {
+        // 索引已存在时忽略
+      }
+      pinnedColumnReady = true;
+    } finally {
+      conn.release();
+    }
+  })().finally(() => {
+    pinnedColumnPromise = null;
+  });
+
+  return pinnedColumnPromise;
 }
 
 export async function ensureAiChatTables(): Promise<void> {
@@ -136,6 +174,7 @@ interface SessionRow extends RowDataPacket {
   external_session_id: string | null;
   skill_context?: string | Record<string, unknown> | null;
   selected_skill_id?: string | null;
+  is_pinned?: number | boolean | null;
   message_count: number;
   created_at: string;
   updated_at: string;
@@ -150,6 +189,23 @@ interface MessageRow extends RowDataPacket {
   created_at: string;
 }
 
+function readPinnedFlag(value: unknown): boolean {
+  if (value === true || value === 1) return true;
+  if (value === false || value === 0 || value == null) return false;
+  if (typeof value === 'bigint') return value === BigInt(1);
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    return normalized === '1' || normalized === 'true';
+  }
+  if (typeof Buffer !== 'undefined' && Buffer.isBuffer(value)) {
+    return value.length > 0 && value[0] === 1;
+  }
+  if (value instanceof Uint8Array) {
+    return value.length > 0 && value[0] === 1;
+  }
+  return Number(value) === 1;
+}
+
 function mapSession(row: SessionRow): ChatSessionSummary {
   return {
     id: row.id,
@@ -162,6 +218,7 @@ function mapSession(row: SessionRow): ChatSessionSummary {
     externalSessionId: row.external_session_id,
     skillContext: parseJsonColumn(row.skill_context),
     selectedSkillId: row.selected_skill_id ?? null,
+    pinned: readPinnedFlag(row.is_pinned),
     messageCount: Number(row.message_count) || 0,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -193,13 +250,19 @@ function mapMessage(row: MessageRow): ChatMessageRecord {
 
 async function sessionSelectSql(): Promise<string> {
   await ensureAiChatSkillStateColumns();
+  await ensureAiChatPinnedColumn();
   const hasTagColor = await ensureAiChannelTagColorColumn();
   const tagCol = hasTagColor
     ? ', ac.tag_color AS ai_channel_tag_color'
     : ', NULL AS ai_channel_tag_color';
   return `s.id, s.owner_type, s.owner_id, s.title, s.channel, s.external_session_id,
-            s.skill_context, s.selected_skill_id,
+            s.skill_context, s.selected_skill_id, s.is_pinned,
             s.source_api_id, s.ai_channel_code, ac.channel_name AS ai_channel_name${tagCol}`;
+}
+
+/** 列表查询含 JOIN messages + GROUP BY 时，用 MAX 聚合保证 is_pinned 不被冲掉 */
+function sessionListSelectSql(selectCore: string): string {
+  return selectCore.replace(/s\.is_pinned/g, 'MAX(s.is_pinned) AS is_pinned');
 }
 
 const SESSION_FROM_JOIN = `FROM ${SESSIONS} s
@@ -212,7 +275,7 @@ export async function listAiChatSessions(
   await ensureAiChatTables();
   const conn = await getMysqlConnection();
   try {
-    const selectCore = await sessionSelectSql();
+    const selectCore = sessionListSelectSql(await sessionSelectSql());
     const baseSql = `SELECT ${selectCore},
             COUNT(m.id) AS message_count,
             DATE_FORMAT(s.created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
@@ -225,14 +288,14 @@ export async function listAiChatSessions(
       ? await conn.execute<SessionRow[]>(
           `${baseSql} AND s.channel = ?
      GROUP BY s.id
-     ORDER BY s.updated_at DESC
+     ORDER BY is_pinned DESC, s.updated_at DESC
      LIMIT 50`,
           [owner.ownerType, owner.ownerId, channel]
         )
       : await conn.execute<SessionRow[]>(
           `${baseSql}
      GROUP BY s.id
-     ORDER BY s.updated_at DESC
+     ORDER BY is_pinned DESC, s.updated_at DESC
      LIMIT 50`,
           [owner.ownerType, owner.ownerId]
         );
@@ -254,7 +317,7 @@ export async function createAiChatSession(
 ): Promise<ChatSessionSummary> {
   await ensureAiChatTables();
   const id = randomUUID();
-  const title = (params.title || '新对话').slice(0, 200);
+  const title = (params.title || '新任务').slice(0, 200);
   const sourceApiId = params.sourceApiId?.trim().slice(0, 128) || null;
   const conn = await getMysqlConnection();
   try {
@@ -438,24 +501,29 @@ export async function updateAiChatSessionMeta(
     externalSessionId?: string;
     skillContext?: Record<string, unknown> | null;
     selectedSkillId?: string | null;
+    pinned?: boolean;
   }
 ): Promise<boolean> {
-  const hasSkillContext = Object.prototype.hasOwnProperty.call(patch, 'skillContext');
-  const hasSelectedSkillId = Object.prototype.hasOwnProperty.call(patch, 'selectedSkillId');
+  // 用值是否到位判断，避免调用方写了 pinned: undefined 仍被当成「要改置顶」
+  const hasSkillContext = patch.skillContext !== undefined;
+  const hasSelectedSkillId = patch.selectedSkillId !== undefined;
+  const hasPinned = typeof patch.pinned === 'boolean';
   if (
     patch.title === undefined &&
     patch.externalSessionId === undefined &&
     !hasSkillContext &&
-    !hasSelectedSkillId
+    !hasSelectedSkillId &&
+    !hasPinned
   ) {
     return true;
   }
 
   await ensureAiChatSkillStateColumns();
+  if (hasPinned) await ensureAiChatPinnedColumn();
   const conn = await getMysqlConnection();
   try {
     const sets: string[] = [];
-    const args: (string | null)[] = [];
+    const args: (string | number | null)[] = [];
     if (patch.title !== undefined) {
       sets.push('title = ?');
       args.push(patch.title.slice(0, 200));
@@ -476,13 +544,22 @@ export async function updateAiChatSessionMeta(
       sets.push('selected_skill_id = ?');
       args.push(patch.selectedSkillId?.trim().slice(0, 64) || null);
     }
-    sets.push('updated_at = CURRENT_TIMESTAMP');
+    if (hasPinned) {
+      sets.push('is_pinned = ?');
+      args.push(patch.pinned ? 1 : 0);
+    }
+    // 重命名 / 置顶不抢「最近更新」排序；技能上下文等仍触达时间
+    const touchUpdatedAt =
+      patch.externalSessionId !== undefined || hasSkillContext || hasSelectedSkillId;
+    if (touchUpdatedAt) {
+      sets.push('updated_at = CURRENT_TIMESTAMP');
+    }
     args.push(sessionId, owner.ownerType, owner.ownerId);
 
     const [result] = await conn.execute<ResultSetHeader>(
       `UPDATE ${SESSIONS} SET ${sets.join(', ')}
        WHERE id = ? AND owner_type = ? AND owner_id = ?`,
-      args as string[]
+      args as (string | number | null)[]
     );
     return result.affectedRows > 0;
   } finally {

@@ -1,6 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -33,18 +39,26 @@ import { Loader2, Pencil, Plus, Star, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/contexts/auth-context';
 import { SchemaConfigButton } from '@/components/platform/credential-field-schema-panel';
+import { LakalaGatewayEnvSwitch } from '@/components/platform/lakala-gateway-env-switch';
 import {
   type CredentialFieldDefinition,
   getDefaultFieldSchema,
 } from '@/lib/credentials/field-schema';
 import {
+  readLakalaCredEnvPreference,
+  writeLakalaCredEnvPreference,
+  type LakalaGatewayEnv,
+} from '@/lib/connectors/lakala-open';
+import {
   CREDENTIAL_CATEGORY_META,
+  CREDENTIAL_SECTIONS,
   normalizeCredentialGatewayEnv,
   type CredentialAssetPublic,
   type CredentialProfilePublic,
   type CredentialSectionKey,
 } from '@/lib/credentials/types';
 import { apiPath } from '@/lib/app-base-path';
+import { cn } from '@/lib/utils';
 
 type FormMode = 'create' | 'edit';
 
@@ -65,10 +79,13 @@ type ProfileForm = {
   is_enabled: boolean;
 };
 
-function emptyAssetForm(schema: CredentialFieldDefinition[]): AssetFormState {
+function emptyAssetForm(
+  schema: CredentialFieldDefinition[],
+  gatewayEnv: LakalaGatewayEnv = 'test'
+): AssetFormState {
   const fields: Record<string, string> = {};
   for (const def of schema) {
-    fields[def.key] = def.key === 'env' ? 'test' : '';
+    fields[def.key] = def.key === 'env' ? gatewayEnv : '';
   }
   return { name: '', fields, remark: '', is_enabled: true };
 }
@@ -179,12 +196,30 @@ function AssetFieldInputs({
 }
 
 type CredentialsWorkspaceProps = {
-  section: CredentialSectionKey;
+  /** 独立路由页必传；嵌入连接器详情时可省略（内部 Tab） */
+  section?: CredentialSectionKey;
+  /** 嵌在连接器详情：自带分类 Tab，不再跳下级页 */
+  embedded?: boolean;
+  hideEnvSwitch?: boolean;
+  gatewayEnv?: LakalaGatewayEnv;
+  onGatewayEnvChange?: (env: LakalaGatewayEnv) => void;
 };
 
-export function CredentialsWorkspace({ section }: CredentialsWorkspaceProps) {
+export function CredentialsWorkspace({
+  section: sectionProp,
+  embedded = false,
+  hideEnvSwitch = false,
+  gatewayEnv: gatewayEnvProp,
+  onGatewayEnvChange,
+}: CredentialsWorkspaceProps) {
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
+  const [sectionState, setSectionState] =
+    useState<CredentialSectionKey>('profiles');
+  const section = embedded ? sectionState : sectionProp || 'profiles';
+  const [gatewayEnvLocal, setGatewayEnvLocal] =
+    useState<LakalaGatewayEnv>('test');
+  const gatewayEnv = gatewayEnvProp ?? gatewayEnvLocal;
   const [loading, setLoading] = useState(true);
   const [merchantAssets, setMerchantAssets] = useState<CredentialAssetPublic[]>([]);
   const [orgAssets, setOrgAssets] = useState<CredentialAssetPublic[]>([]);
@@ -252,8 +287,30 @@ export function CredentialsWorkspace({ section }: CredentialsWorkspaceProps) {
   }, []);
 
   useEffect(() => {
+    if (gatewayEnvProp == null) {
+      setGatewayEnvLocal(readLakalaCredEnvPreference());
+    }
+  }, [gatewayEnvProp]);
+
+  useEffect(() => {
     void loadAll();
   }, [loadAll, section]);
+
+  const setGatewayEnv = (env: LakalaGatewayEnv) => {
+    writeLakalaCredEnvPreference(env);
+    if (onGatewayEnvChange) onGatewayEnvChange(env);
+    else setGatewayEnvLocal(env);
+  };
+
+  const envFilteredProfiles = useMemo(
+    () => profiles.filter((p) => (p.gateway_env || 'test') === gatewayEnv),
+    [profiles, gatewayEnv]
+  );
+  const envFilteredDevelopers = useMemo(
+    () =>
+      developerAssets.filter((a) => gatewayEnvOfAsset(a) === gatewayEnv),
+    [developerAssets, gatewayEnv]
+  );
 
   const openCreateAsset = (category: 'merchant' | 'org' | 'developer') => {
     const schema =
@@ -265,7 +322,7 @@ export function CredentialsWorkspace({ section }: CredentialsWorkspaceProps) {
     setAssetCategory(category);
     setAssetMode('create');
     setAssetEditId(null);
-    setAssetForm(emptyAssetForm(schema));
+    setAssetForm(emptyAssetForm(schema, gatewayEnv));
     setAssetDialogOpen(true);
   };
 
@@ -461,15 +518,6 @@ export function CredentialsWorkspace({ section }: CredentialsWorkspaceProps) {
     }
   };
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center gap-2 py-20 text-sm text-muted-foreground">
-        <Loader2 className="h-4 w-4 animate-spin" />
-        加载凭证…
-      </div>
-    );
-  }
-
   const renderAssetSection = (
     category: 'merchant' | 'org' | 'developer',
     assets: CredentialAssetPublic[],
@@ -478,7 +526,7 @@ export function CredentialsWorkspace({ section }: CredentialsWorkspaceProps) {
     const meta = CREDENTIAL_CATEGORY_META[category];
     const listColumns = schema.filter((d) => !d.secret).slice(0, 4);
     return (
-      <div className="mx-auto w-full max-w-5xl space-y-6">
+      <div className={embedded ? 'space-y-6' : 'mx-auto w-full max-w-5xl space-y-6'}>
         <Card>
           <CardHeader className="flex flex-row items-start justify-between gap-4">
             <div>
@@ -624,27 +672,81 @@ export function CredentialsWorkspace({ section }: CredentialsWorkspaceProps) {
     );
   };
 
+  const envSwitchBar = hideEnvSwitch ? null : (
+    <LakalaGatewayEnvSwitch
+      value={gatewayEnv}
+      onChange={setGatewayEnv}
+      hint="切换后只看该环境的开发参数与凭证组合；测/产可各设一个默认组合。"
+    />
+  );
+
+  const sectionTabs = embedded ? (
+    <div
+      role="tablist"
+      aria-label="凭证分类"
+      className="flex flex-wrap gap-1.5"
+    >
+      {CREDENTIAL_SECTIONS.map((item) => {
+        const active = section === item.key;
+        return (
+          <button
+            key={item.key}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            className={cn(
+              'rounded-md border px-3 py-1.5 text-sm transition-colors',
+              active
+                ? 'border-foreground/20 bg-foreground text-background'
+                : 'border-border bg-background text-muted-foreground hover:text-foreground'
+            )}
+            onClick={() => setSectionState(item.key)}
+          >
+            {item.label}
+          </button>
+        );
+      })}
+    </div>
+  ) : null;
+
+  const shellClass = embedded
+    ? 'w-full space-y-4'
+    : 'mx-auto w-full max-w-5xl space-y-4';
+
+  if (loading) {
+    return (
+      <div className={cn(shellClass, 'flex items-center gap-2 text-sm text-muted-foreground')}>
+        <Loader2 className="h-4 w-4 animate-spin" />
+        加载凭证…
+      </div>
+    );
+  }
+
+  let body: ReactNode = null;
+
   if (section === 'merchant') {
-    return renderAssetSection('merchant', merchantAssets, merchantSchema);
-  }
-
-  if (section === 'org') {
-    return renderAssetSection('org', orgAssets, orgSchema);
-  }
-
-  if (section === 'developer') {
-    return renderAssetSection('developer', developerAssets, developerSchema);
-  }
-
-  return (
-    <div className="mx-auto w-full max-w-5xl space-y-6">
+    body = renderAssetSection('merchant', merchantAssets, merchantSchema);
+  } else if (section === 'org') {
+    body = renderAssetSection('org', orgAssets, orgSchema);
+  } else if (section === 'developer') {
+    body = renderAssetSection(
+      'developer',
+      envFilteredDevelopers,
+      developerSchema
+    );
+  } else {
+    body = (
       <Card>
         <CardHeader className="flex flex-row items-start justify-between gap-4">
           <div>
-            <CardTitle>凭证组合</CardTitle>
+            <CardTitle>
+              凭证组合
+              <span className="ml-2 text-sm font-normal text-muted-foreground">
+                · {gatewayEnv === 'prod' ? '生产' : '测试'}
+              </span>
+            </CardTitle>
             <CardDescription>
-              引用商户、渠道与开发参数。网关环境（测试/生产）跟随所绑「开发参数」的环境字段，Skill
-              将真实调用对应档案地址。
+              引用商户、渠道与开发参数。当前列表仅显示所选环境；默认标记按环境隔离。
             </CardDescription>
           </div>
           <Button type="button" size="sm" onClick={openCreateProfile}>
@@ -653,9 +755,10 @@ export function CredentialsWorkspace({ section }: CredentialsWorkspaceProps) {
           </Button>
         </CardHeader>
         <CardContent>
-          {profiles.length === 0 ? (
+          {envFilteredProfiles.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">
-              暂无凭证组合。请先在「商户信息」「渠道信息」「开发参数」中创建资产，再在此组合引用。
+              当前环境暂无凭证组合。请先在「开发参数」创建 {gatewayEnv === 'prod' ? '生产' : '测试'}{' '}
+              资产，再在此组合引用。
             </p>
           ) : (
             <Table>
@@ -671,7 +774,7 @@ export function CredentialsWorkspace({ section }: CredentialsWorkspaceProps) {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {profiles.map((row) => (
+                {envFilteredProfiles.map((row) => (
                   <TableRow key={row.id}>
                     <TableCell className="font-medium">
                       <span className="inline-flex items-center gap-1.5">
@@ -741,159 +844,164 @@ export function CredentialsWorkspace({ section }: CredentialsWorkspaceProps) {
           )}
         </CardContent>
       </Card>
+    );
 
-      <Dialog open={profileDialogOpen} onOpenChange={setProfileDialogOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>
-              {profileMode === 'create' ? '新建凭证组合' : '编辑凭证组合'}
-            </DialogTitle>
-          </DialogHeader>
-          <div className="space-y-3 py-2">
-            <div className="space-y-1.5">
-              <Label>名称</Label>
-              <Input
-                value={profileForm.name}
-                onChange={(e) =>
-                  setProfileForm((f) => ({ ...f, name: e.target.value }))
-                }
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label>商户信息</Label>
-              <Select
-                value={profileForm.merchant_asset_id}
-                onValueChange={(v) =>
-                  setProfileForm((f) => ({ ...f, merchant_asset_id: v }))
-                }
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="选择商户信息" />
-                </SelectTrigger>
-                <SelectContent>
-                  {merchantAssets
-                    .filter((a) => a.is_enabled)
-                    .map((a) => (
-                      <SelectItem key={a.id} value={String(a.id)}>
-                        {a.name}（
-                        {a.fields[merchantSchema[0]?.key || 'merchant_no'] || '—'}）
-                      </SelectItem>
-                    ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <Label>渠道信息（可选）</Label>
-              <Select
-                value={profileForm.org_asset_id || 'none'}
-                onValueChange={(v) =>
-                  setProfileForm((f) => ({
-                    ...f,
-                    org_asset_id: v === 'none' ? '' : v,
-                  }))
-                }
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="不绑定渠道信息" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">不绑定</SelectItem>
-                  {orgAssets
-                    .filter((a) => a.is_enabled)
-                    .map((a) => (
-                      <SelectItem key={a.id} value={String(a.id)}>
-                        {a.name}（
-                        {a.fields[orgSchema[0]?.key || 'org_no'] || '—'}）
-                      </SelectItem>
-                    ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <Label>开发参数</Label>
-              <Select
-                value={profileForm.developer_asset_id}
-                onValueChange={(v) =>
-                  setProfileForm((f) => ({ ...f, developer_asset_id: v }))
-                }
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="选择开发参数（含测试/生产环境）" />
-                </SelectTrigger>
-                <SelectContent>
-                  {developerAssets
-                    .filter((a) => a.is_enabled)
-                    .map((a) => {
-                      const env = gatewayEnvOfAsset(a);
-                      const appid =
-                        a.fields.appid ||
-                        a.fields[
-                          developerSchema.find((d) => !d.secret && d.key !== 'env')
-                            ?.key || 'appid'
-                        ] ||
-                        '—';
-                      return (
+    body = (
+      <>
+        {body}
+        <Dialog open={profileDialogOpen} onOpenChange={setProfileDialogOpen}>
+          <DialogContent className="max-w-md">
+            <DialogHeader>
+              <DialogTitle>
+                {profileMode === 'create' ? '新建凭证组合' : '编辑凭证组合'}
+              </DialogTitle>
+            </DialogHeader>
+            <div className="space-y-3 py-2">
+              <div className="space-y-1.5">
+                <Label>名称</Label>
+                <Input
+                  value={profileForm.name}
+                  onChange={(e) =>
+                    setProfileForm((f) => ({ ...f, name: e.target.value }))
+                  }
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>商户信息</Label>
+                <Select
+                  value={profileForm.merchant_asset_id}
+                  onValueChange={(v) =>
+                    setProfileForm((f) => ({ ...f, merchant_asset_id: v }))
+                  }
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="选择商户信息" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {merchantAssets
+                      .filter((a) => a.is_enabled)
+                      .map((a) => (
                         <SelectItem key={a.id} value={String(a.id)}>
-                          {env === 'prod' ? '[生产] ' : '[测试] '}
-                          {a.name}（{appid}）
+                          {a.name}（
+                          {a.fields[merchantSchema[0]?.key || 'merchant_no'] ||
+                            '—'}
+                          ）
                         </SelectItem>
-                      );
-                    })}
-                </SelectContent>
-              </Select>
-              {profileForm.developer_asset_id ? (
-                <p className="text-xs text-muted-foreground">
-                  当前组合将走
-                  {gatewayEnvOfAsset(
-                    developerAssets.find(
-                      (a) => String(a.id) === profileForm.developer_asset_id
-                    )
-                  ) === 'prod'
-                    ? '生产'
-                    : '测试'}
-                  网关；要改环境请编辑对应「开发参数」资产，或改绑另一套开发参数。
-                </p>
-              ) : null}
+                      ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label>渠道信息（可选）</Label>
+                <Select
+                  value={profileForm.org_asset_id || 'none'}
+                  onValueChange={(v) =>
+                    setProfileForm((f) => ({
+                      ...f,
+                      org_asset_id: v === 'none' ? '' : v,
+                    }))
+                  }
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="不绑定渠道信息" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">不绑定</SelectItem>
+                    {orgAssets
+                      .filter((a) => a.is_enabled)
+                      .map((a) => (
+                        <SelectItem key={a.id} value={String(a.id)}>
+                          {a.name}（
+                          {a.fields[orgSchema[0]?.key || 'org_no'] || '—'}）
+                        </SelectItem>
+                      ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label>开发参数</Label>
+                <Select
+                  value={profileForm.developer_asset_id}
+                  onValueChange={(v) =>
+                    setProfileForm((f) => ({ ...f, developer_asset_id: v }))
+                  }
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="选择开发参数" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {envFilteredDevelopers
+                      .filter((a) => a.is_enabled)
+                      .map((a) => {
+                        const appid =
+                          a.fields.appid ||
+                          a.fields[
+                            developerSchema.find(
+                              (d) => !d.secret && d.key !== 'env'
+                            )?.key || 'appid'
+                          ] ||
+                          '—';
+                        return (
+                          <SelectItem key={a.id} value={String(a.id)}>
+                            {a.name}（{appid}）
+                          </SelectItem>
+                        );
+                      })}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label>备注</Label>
+                <Input
+                  value={profileForm.remark}
+                  onChange={(e) =>
+                    setProfileForm((f) => ({ ...f, remark: e.target.value }))
+                  }
+                />
+              </div>
+              <label className="flex items-center gap-2 text-sm">
+                <Checkbox
+                  checked={profileForm.is_default}
+                  onCheckedChange={(v) =>
+                    setProfileForm((f) => ({ ...f, is_default: Boolean(v) }))
+                  }
+                />
+                设为当前环境默认组合
+              </label>
+              <label className="flex items-center gap-2 text-sm">
+                <Checkbox
+                  checked={profileForm.is_enabled}
+                  onCheckedChange={(v) =>
+                    setProfileForm((f) => ({ ...f, is_enabled: Boolean(v) }))
+                  }
+                />
+                启用
+              </label>
             </div>
-            <div className="space-y-1.5">
-              <Label>备注</Label>
-              <Input
-                value={profileForm.remark}
-                onChange={(e) =>
-                  setProfileForm((f) => ({ ...f, remark: e.target.value }))
-                }
-              />
-            </div>
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox
-                checked={profileForm.is_default}
-                onCheckedChange={(v) =>
-                  setProfileForm((f) => ({ ...f, is_default: Boolean(v) }))
-                }
-              />
-              设为默认组合
-            </label>
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox
-                checked={profileForm.is_enabled}
-                onCheckedChange={(v) =>
-                  setProfileForm((f) => ({ ...f, is_enabled: Boolean(v) }))
-                }
-              />
-              启用
-            </label>
-          </div>
-          <DialogFooter>
-            <Button
-              type="button"
-              onClick={() => void saveProfile()}
-              disabled={submitting}
-            >
-              {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : '保存'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+            <DialogFooter>
+              <Button
+                type="button"
+                onClick={() => void saveProfile()}
+                disabled={submitting}
+              >
+                {submitting ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  '保存'
+                )}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      </>
+    );
+  }
+
+  return (
+    <div className={shellClass}>
+      {envSwitchBar}
+      {sectionTabs}
+      {body}
     </div>
   );
 }

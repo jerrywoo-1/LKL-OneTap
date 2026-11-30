@@ -130,7 +130,9 @@ export function SkillPackageBrowser({
         if (mode === 'stored') {
           if (!skillId) throw new Error('缺少 skillId');
           const res = await fetch(
-            `/api/skills/${encodeURIComponent(skillId)}/package/file?path=${encodeURIComponent(path)}`,
+            apiPath(
+              `/api/skills/${encodeURIComponent(skillId)}/package/file?path=${encodeURIComponent(path)}`
+            ),
             { credentials: 'include' }
           );
           const data = await res.json();

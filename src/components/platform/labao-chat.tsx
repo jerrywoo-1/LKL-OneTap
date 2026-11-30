@@ -8,7 +8,7 @@ import { QuickStartChat } from '@/components/quick-start-chat';
  */
 export function LabaoChat() {
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="flex h-full min-h-0 w-full min-w-0 flex-col">
       <QuickStartChat
         variant="labao"
         workspace="labao"

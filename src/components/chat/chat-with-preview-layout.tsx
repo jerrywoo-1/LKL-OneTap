@@ -283,12 +283,20 @@ export function ChatPreviewLayoutInner({ children }: { children: ReactNode }) {
 export function ChatWithPreviewLayout({
   children,
   activeSkillId = null,
+  packageHtmlPath = null,
+  skillHtmlCatalog = [],
 }: {
   children: ReactNode;
   activeSkillId?: string | null;
+  packageHtmlPath?: string | null;
+  skillHtmlCatalog?: import('@/lib/skills/package-html-link').SkillHtmlCatalogEntry[];
 }) {
   return (
-    <ChatPreviewProvider activeSkillId={activeSkillId}>
+    <ChatPreviewProvider
+      activeSkillId={activeSkillId}
+      packageHtmlPath={packageHtmlPath}
+      skillHtmlCatalog={skillHtmlCatalog}
+    >
       <ChatPreviewLayoutInner>{children}</ChatPreviewLayoutInner>
     </ChatPreviewProvider>
   );

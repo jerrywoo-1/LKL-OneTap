@@ -294,8 +294,7 @@ export function PlatformMcpServersPanel({
                 </div>
               ) : entitlements.length === 0 ? (
                 <div className="rounded-md border border-dashed px-3 py-4 text-xs text-muted-foreground">
-                  尚未开通任何 {kind === 'agent' ? 'OxAgent' : 'Skill'}
-                  。请先在能力市场开通，否则 MCP 无法调用业务能力。
+                  尚未开通任何{kind === 'agent' ? '专家' : '技能'}。请先在「工具」里开通，否则 MCP 无法调用。
                 </div>
               ) : (
                 <div className="flex flex-wrap gap-1.5">

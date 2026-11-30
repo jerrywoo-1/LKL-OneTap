@@ -17,6 +17,8 @@ export interface ChatSessionSummary {
   skillContext?: Record<string, unknown> | null;
   /** 拉宝当前选中的 Skill id */
   selectedSkillId?: string | null;
+  /** 是否置顶 */
+  pinned?: boolean;
   messageCount: number;
   createdAt: string;
   updatedAt: string;

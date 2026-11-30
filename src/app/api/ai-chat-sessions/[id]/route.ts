@@ -8,6 +8,8 @@ import {
 } from '@/storage/repositories/ai-chat-session';
 import { publicErrorMessage } from '@/lib/api-error-response';
 
+export const dynamic = 'force-dynamic';
+
 type RouteContext = { params: Promise<{ id: string }> };
 
 export async function GET(request: NextRequest, context: RouteContext) {
@@ -44,23 +46,32 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
     }
 
     const body = await request.json();
-    const ok = await updateAiChatSessionMeta(id, owner, {
-      title: typeof body.title === 'string' ? body.title : undefined,
-      externalSessionId:
-        typeof body.externalSessionId === 'string' ? body.externalSessionId : undefined,
-      skillContext:
-        body.skillContext === null
-          ? null
-          : body.skillContext && typeof body.skillContext === 'object'
-            ? (body.skillContext as Record<string, unknown>)
-            : undefined,
-      selectedSkillId:
-        body.selectedSkillId === null
-          ? null
-          : typeof body.selectedSkillId === 'string'
-            ? body.selectedSkillId
-            : undefined,
-    });
+    // 只写入请求里真正带的字段。若始终带 pinned: undefined，hasOwnProperty 仍为 true，
+    // 会把 is_pinned 误写成 0（改标题 / 写 skillContext / 记 conversationId 时冲掉置顶）。
+    const patch: {
+      title?: string;
+      externalSessionId?: string;
+      skillContext?: Record<string, unknown> | null;
+      selectedSkillId?: string | null;
+      pinned?: boolean;
+    } = {};
+    if (typeof body.title === 'string') patch.title = body.title;
+    if (typeof body.externalSessionId === 'string') {
+      patch.externalSessionId = body.externalSessionId;
+    }
+    if (body.skillContext === null) {
+      patch.skillContext = null;
+    } else if (body.skillContext && typeof body.skillContext === 'object') {
+      patch.skillContext = body.skillContext as Record<string, unknown>;
+    }
+    if (body.selectedSkillId === null) {
+      patch.selectedSkillId = null;
+    } else if (typeof body.selectedSkillId === 'string') {
+      patch.selectedSkillId = body.selectedSkillId;
+    }
+    if (typeof body.pinned === 'boolean') patch.pinned = body.pinned;
+
+    const ok = await updateAiChatSessionMeta(id, owner, patch);
 
     if (!ok) {
       return NextResponse.json({ success: false, message: '会话不存在' }, { status: 404 });

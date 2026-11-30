@@ -57,20 +57,21 @@
 
 | 机制 | 作用 |
 |------|------|
-| **APP & Keys + entitlement** | 某个 `oxak_` 能调哪些 OxAgent（唯一对客边界） |
+| **工具版块 · 用户开通** | 登录用户在「工具 → 专家 / 技能 / 连接器」开通；站内作业台按账号门禁 |
+| **开放 · APP & Keys + entitlement** | 某个 `oxak_` / `oxsk_` 能调哪些 OxAgent / Skill（Open API / MCP 对客边界）；授权前须已完成用户开通 |
 | **独立 OxAgent 实例** | 人设 / 模型 / Skill / 知识策略不同时拆实例 |
 | **`knowledge_domain` 文档标签** | 知识条目逻辑分区（api-doc 等），便于运营与同步；**不是**代码写死的 Pack |
 
-不要用枚举「developer / merchant-ops …」能力包当产品配置：没有运营入口、也无法按客户定制，边界应落在「开了哪些 Agent」。
+不要用枚举「developer / merchant-ops …」能力包当产品配置。站内可用性看「用户开了哪些」；对外调用看「App 被授权了哪些」。
 
 ### 何时升格为独立 Sub Agent
 
 1. Skill 白名单几乎不重叠  
-2. 安全策略不同（金额阈值、双人确认）  
+2. 安全策略不同（金额频率、双人确认）  
 3. 人设 / 话术固定且差异大  
 4. 面向不同用户群或需独立质检 / 上下架  
 
-一期建议：拉宝少数 OxAgent + 按 App 开通；对开发者平台只开通调试/接入类实例。
+一期建议：拉宝少数 OxAgent；站内按用户开通；对开发者平台只授权调试/接入类实例。
 
 ---
 
@@ -78,18 +79,19 @@
 
 - **不建议** 多套物理库（同步成本高）。  
 - **一套** `rag_documents` + **`knowledge_domain` 逻辑分区**（见 `src/lib/rag-knowledge-domains.ts`）。  
-- API 档案：开发者平台发布 → `syncApiConfigToRag` → `source_type=api_config` 且 **`knowledge_domain=api-doc`**（单向）。  
+- **api-doc 只是语料类型之一**，不是 Skill 执行面；真实调用走连接器（见 [`mcp-first-architecture.md`](./mcp-first-architecture.md)）。  
+- API 档案：开发者平台发布 → `syncApiConfigToRag` → `source_type=api_config` 且 **`knowledge_domain=api-doc`**（单向，供「问文档」）。  
 - 运营 / 对账文档：仅在拉宝运营台录入，域为 `ops-sop` / `recon` 等；**不同步回**开发者平台。  
 
 | Domain | 含义 | 主要来源 |
 |--------|------|----------|
-| `api-doc` | 接口档案投影 | 开发者平台发布 |
+| `api-doc` | 接口档案投影（知识，非执行） | 开发者平台发布 |
 | `onboarding` | 接入 / 场景说明 | 拉宝运营或开发者发布子集 |
 | `ops-sop` | 商户运营 SOP | 拉宝 |
 | `recon` | 对账口径 / FAQ | 拉宝 |
 | `general` | 未分类手工 / URL | 拉宝 |
 
-检索默认不过滤域；若某 Agent 需要收窄语料，应在该实例侧配置（运营），而不是全局写死 Pack。
+检索默认不过滤域；业务 Skill 应用 `knowledge_domains` 收窄（如对账用 `recon`），避免全局先搜 api-doc。
 
 ---
 

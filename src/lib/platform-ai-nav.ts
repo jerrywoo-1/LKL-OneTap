@@ -31,11 +31,11 @@ const SECTION_META: Record<
 > = {
   catalog: {
     label: '能力市场',
-    description: '浏览并开通能力',
+    description: '浏览能力；账号开通在「工具」，应用授权在此对接区',
   },
   apps: {
     label: 'APP & Keys',
-    description: '应用与密钥（HTTP / MCP 共用）',
+    description: '应用与密钥；将已开通能力授权给应用（HTTP / MCP）',
   },
   docs: {
     label: 'Playground',
@@ -60,13 +60,13 @@ export const AI_MARKET_ITEMS: ReadonlyArray<{
 }> = [
   {
     kind: 'skill',
-    label: 'Skills',
+    label: '技能',
     description: '自然语言组参并发起开放平台请求',
     pathSegment: 'skills',
   },
   {
     kind: 'agent',
-    label: 'OxAgents',
+    label: '专家',
     description: '知识库问答（SSE）',
     pathSegment: 'agents',
   },
@@ -98,7 +98,7 @@ export const AI_KIND_META: Record<
   skill: {
     label: 'Skill',
     shortLabel: 'Skill',
-    marketLabel: 'Skills',
+    marketLabel: '技能',
     keyPrefix: 'oxsk_',
     description: '自然语言组参并发起开放平台请求',
     marketPath: 'skills',
@@ -106,7 +106,7 @@ export const AI_KIND_META: Record<
   agent: {
     label: 'OxAgent',
     shortLabel: 'OxAgent',
-    marketLabel: 'OxAgents',
+    marketLabel: '专家',
     keyPrefix: 'oxak_',
     description: '知识库问答（SSE）',
     marketPath: 'agents',
@@ -236,7 +236,7 @@ export function catalogPageMeta(kind: AiCapabilityKind): {
   const m = AI_KIND_META[kind];
   return {
     label: m.marketLabel,
-    description: `浏览并开通 ${m.label} · ${m.description}`,
+    description: m.description,
   };
 }
 

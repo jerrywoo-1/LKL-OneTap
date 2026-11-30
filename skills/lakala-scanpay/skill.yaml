@@ -1,0 +1,242 @@
+# 聚合扫码 — 产品组标准 Skill 包（依赖 lakala-open）
+# 工具定义即原「API 配置」：主扫/被扫/查单/关单/撤销/退款均在本包内。
+spec_version: '0.1'
+id: lakala-scanpay
+version: 0.1.0
+display_name: 聚合扫码
+description: >-
+  产品组 Skill：经拉卡拉开放平台连接器 完成主扫预下单、被扫付款、交易查询、关单、撤销、退款。
+category: 收单收银
+provider: 拉卡拉
+profile: api_orchestration
+connectors:
+  - lakala-open
+knowledge_domains:
+  - ops-sop
+  - onboarding
+rag_mode: on_demand
+help_suggestions:
+  - 帮我下一笔 1 分的支付宝主扫测试单
+  - 用付款码被扫收款 1 分
+  - 查一下刚才那笔扫码交易
+  - 把刚才未支付的主扫单关了
+  - 对刚才成功单退 1 分
+agent:
+  runtime: workflow
+  replan_every_turn: true
+  prefer_llm_plan: true
+  allow_heuristic_fallback: true
+runtime:
+  env: test
+  executor: platform_debug
+  max_amount_fen: 100
+  credentials_source: platform_debug_settings
+
+docs:
+  - name: 聚合主扫
+    url: https://o.lakala.com/#/home/document/detail?id=110
+    api_id: scanpay_preorder
+  - name: 聚合被扫
+    url: https://o.lakala.com/#/home/document/detail?id=112
+    api_id: scanpay_micropay
+  - name: 交易查询
+    url: https://o.lakala.com/#/home/document/detail?id=116
+    api_id: scanpay_tradequery
+  - name: 关单
+    url: https://o.lakala.com/#/home/document/detail?id=115
+    api_id: scanpay_close
+  - name: 撤销
+    url: https://o.lakala.com/#/home/document/detail?id=114
+    api_id: scanpay_revoked
+  - name: 退款
+    url: https://o.lakala.com/#/home/document/detail?id=113
+    api_id: scanpay_refund
+
+tools:
+  - id: scanpay_preorder
+    label: 聚合主扫
+    api_id: scanpay_preorder
+    api_path: /api/v3/labs/trans/preorder
+    side_effect: write
+    require_confirm: true
+    triggers:
+      - 主扫
+      - 预下单
+      - 生成二维码
+      - 收款码
+      - 聚合主扫
+      - 扫码下单
+      - NATIVE
+    params:
+      merchant_no: { type: debug }
+      term_no: { type: debug }
+      out_trade_no: { type: generate, generate: out_trade_no }
+      account_type: { type: fixed, value: ALIPAY }
+      trans_type: { type: fixed, value: '41' }
+      total_amount: { type: generate, generate: total_amount_default }
+      location_info:
+        type: fixed
+        value:
+          request_ip: 127.0.0.1
+      subject: { type: fixed, value: OxAgent扫码体验单 }
+      notify_url: { type: debug }
+    capture:
+      - out_trade_no
+      - trade_no
+      - qr_code
+      - total_amount
+      - merchant_no
+      - account_type
+
+  - id: scanpay_micropay
+    label: 聚合被扫
+    api_id: scanpay_micropay
+    api_path: /api/v3/labs/trans/micropay
+    side_effect: write
+    require_confirm: true
+    triggers:
+      - 被扫
+      - 付款码
+      - 聚合被扫
+      - micropay
+      - 扫码收款
+      - 刷付款码
+    params:
+      merchant_no: { type: debug }
+      term_no: { type: debug }
+      out_trade_no: { type: generate, generate: out_trade_no }
+      auth_code: { type: context, contextKey: auth_code }
+      total_amount: { type: generate, generate: total_amount_default }
+      location_info:
+        type: fixed
+        value:
+          request_ip: 127.0.0.1
+      subject: { type: fixed, value: OxAgent扫码体验单 }
+      notify_url: { type: debug }
+    capture:
+      - out_trade_no
+      - trade_no
+      - total_amount
+      - merchant_no
+      - trade_state
+      - trade_status
+
+  - id: scanpay_tradequery
+    label: 交易查询
+    api_id: scanpay_tradequery
+    api_path: /api/v3/labs/query/tradequery
+    side_effect: read
+    require_confirm: false
+    triggers:
+      - 查扫码
+      - 扫码查询
+      - 交易查询
+      - 查一下扫码
+      - 查交易
+      - tradequery
+    params:
+      merchant_no: { type: debug }
+      term_no: { type: debug }
+      out_trade_no: { type: context, contextKey: out_trade_no }
+      trade_no: { type: context, contextKey: trade_no, optional: true }
+    capture:
+      - out_trade_no
+      - trade_no
+      - trade_state
+      - trade_status
+      - total_amount
+      - merchant_no
+
+  - id: scanpay_close
+    label: 关单
+    api_id: scanpay_close
+    api_path: /api/v3/labs/relation/close
+    side_effect: write
+    require_confirm: true
+    triggers:
+      - 关单
+      - 关闭扫码单
+      - 关闭主扫
+    params:
+      merchant_no: { type: debug }
+      term_no: { type: debug }
+      origin_out_trade_no: { type: context, contextKey: out_trade_no }
+      origin_trade_no: { type: context, contextKey: trade_no, optional: true }
+      location_info:
+        type: fixed
+        value:
+          request_ip: 127.0.0.1
+    capture:
+      - out_trade_no
+      - trade_no
+      - trade_state
+      - trade_status
+
+  - id: scanpay_revoked
+    label: 撤销
+    api_id: scanpay_revoked
+    api_path: /api/v3/labs/relation/revoked
+    side_effect: write
+    require_confirm: true
+    triggers:
+      - 撤销
+      - 撤销交易
+      - 撤销被扫
+    params:
+      merchant_no: { type: debug }
+      term_no: { type: debug }
+      out_trade_no: { type: generate, generate: out_trade_no }
+      origin_out_trade_no: { type: context, contextKey: out_trade_no }
+      origin_trade_no: { type: context, contextKey: trade_no, optional: true }
+      location_info:
+        type: fixed
+        value:
+          request_ip: 127.0.0.1
+    capture:
+      - out_trade_no
+      - trade_no
+      - trade_state
+      - trade_status
+
+  - id: scanpay_refund
+    label: 退款
+    api_id: scanpay_refund
+    api_path: /api/v3/labs/relation/refund
+    side_effect: write
+    require_confirm: true
+    triggers:
+      - 退款
+      - 扫码退款
+      - 退货
+    params:
+      merchant_no: { type: debug }
+      term_no: { type: debug }
+      out_trade_no: { type: generate, generate: out_trade_no }
+      refund_amount: { type: context, contextKey: total_amount }
+      refund_reason: { type: fixed, value: OxAgent扫码体验退款 }
+      origin_out_trade_no: { type: context, contextKey: out_trade_no }
+      origin_trade_no: { type: context, contextKey: trade_no, optional: true }
+      location_info:
+        type: fixed
+        value:
+          request_ip: 127.0.0.1
+    capture:
+      - out_trade_no
+      - trade_no
+      - refund_amount
+      - trade_state
+      - trade_status
+
+flows:
+  - id: preorder_then_query
+    name: 主扫→查单
+    mvp: true
+    steps: [scanpay_preorder, scanpay_tradequery]
+  - id: micropay_then_query
+    name: 被扫→查单
+    mvp: true
+    steps: [scanpay_micropay, scanpay_tradequery]
+  - id: preorder_then_close
+    name: 主扫→关单
+    mvp: true
+    steps: [scanpay_preorder, scanpay_close]

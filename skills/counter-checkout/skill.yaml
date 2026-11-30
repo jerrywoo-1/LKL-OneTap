@@ -1,0 +1,192 @@
+# 聚合收银台全流程 — 产品组标准 Skill 包（依赖 lakala-open）
+# 工具定义即原「API 配置」：api_id / path / params / capture 均在本包内。
+# 过渡期经 platform_debug HTTP 适配；官方 MCP 就绪后改连接器映射。
+spec_version: '0.1'
+id: counter-checkout
+version: 0.2.0
+display_name: 聚合收银台全流程
+description: >-
+  产品组 Skill：经拉卡拉开放平台连接器 完成收银台下单 → 查支付 → 关单 → 退款 → 查退款。
+category: 收单收银
+provider: 拉卡拉
+profile: api_orchestration
+connectors:
+  - lakala-open
+knowledge_domains:
+  - ops-sop
+  - onboarding
+rag_mode: on_demand
+help_suggestions:
+  - 帮我下一笔 1 分的收银台测试单
+  - 查一下刚才那笔支付状态
+  - 把刚才那笔关了
+  - 对刚才成功单退 1 分
+  - 查退款状态
+agent:
+  runtime: workflow
+  replan_every_turn: true
+  prefer_llm_plan: true
+  allow_heuristic_fallback: true
+runtime:
+  env: test
+  executor: platform_debug
+  max_amount_fen: 100
+  # 对话任务：走用户连接器凭证组合；体验参数留给「开放」模块模拟调用
+  credentials_source: user_default
+  omit_fields:
+    - vpos_id
+  default_order_info: OxAgent收银台体验单
+  out_order_prefix: OX
+  out_refund_prefix: OXR
+
+docs:
+  - name: 收银台下单
+    url: https://o.lakala.com/open/document/1200
+    api_id: counter_order_create
+  - name: 订单支付状态查询
+    url: https://o.lakala.com/open/document/1201
+    api_id: counter_order_query
+  - name: 订单关单
+    url: https://o.lakala.com/open/document/1621
+    api_id: counter_order_close
+  - name: 订单退款
+    url: https://o.lakala.com/open/document/1826
+    api_id: refund_create
+  - name: 退款订单状态查询
+    url: https://o.lakala.com/open/document/1827
+    api_id: refund_query
+
+tools:
+  - id: counter_order_create
+    label: 收银台下单
+    api_id: counter_order_create
+    api_path: /api/v3/ccss/counter/order/special_create
+    side_effect: write
+    require_confirm: false
+    triggers:
+      - 下一笔
+      - 来一笔
+      - 下个单
+      - 来个单
+      - 创建订单
+      - 帮我下
+      - 测试单
+      - 体验单
+      - 收银台测试单
+    omit_fields:
+      - vpos_id
+    params:
+      merchant_no: { type: debug }
+      out_order_no: { type: generate, generate: out_order_no }
+      total_amount: { type: generate, generate: total_amount_default }
+      order_efficient_time: { type: generate, generate: order_efficient_time }
+      order_info: { type: fixed, value: OxAgent收银台体验单 }
+      support_refund: { type: fixed, value: 1 }
+      support_repeat_pay: { type: fixed, value: 1 }
+    capture:
+      - out_order_no
+      - pay_order_no
+      - counter_url
+      - total_amount
+      - merchant_no
+
+  - id: counter_order_query
+    label: 支付状态查询
+    api_id: counter_order_query
+    api_path: /api/v3/ccss/counter/order/query
+    side_effect: read
+    require_confirm: false
+    triggers:
+      - 支付状态
+      - 订单状态
+      - 查单
+      - 查一下支付
+      - 查下支付
+      - 查支付
+    params:
+      merchant_no: { type: debug }
+      pay_order_no: { type: context, contextKey: pay_order_no }
+      out_order_no: { type: context, contextKey: out_order_no }
+    capture:
+      - out_order_no
+      - pay_order_no
+      - order_status
+      - total_amount
+      - merchant_no
+
+  - id: counter_order_close
+    label: 订单关单
+    api_id: counter_order_close
+    api_path: /api/v3/ccss/counter/order/close
+    side_effect: write
+    require_confirm: true
+    triggers:
+      - 关单
+      - 关闭订单
+      - 关闭这
+    params:
+      merchant_no: { type: debug }
+      pay_order_no: { type: context, contextKey: pay_order_no }
+      out_order_no: { type: context, contextKey: out_order_no }
+    capture:
+      - out_order_no
+      - pay_order_no
+      - order_status
+      - merchant_no
+
+  - id: refund_create
+    label: 订单退款
+    api_id: refund_create
+    api_path: /api/v3/rfd/refund_front/refund
+    side_effect: write
+    require_confirm: true
+    triggers:
+      - 退款
+      - 退货
+    params:
+      merchant_no: { type: debug }
+      term_no: { type: debug }
+      out_refund_no: { type: generate, generate: out_refund_no }
+      refund_amount: { type: context, contextKey: total_amount }
+      refund_reason: { type: fixed, value: OxAgent收银台体验退款 }
+      origin_out_order_no: { type: context, contextKey: out_order_no }
+    capture:
+      - out_refund_no
+      - refund_no
+      - refund_status
+      - refund_amount
+
+  - id: refund_query
+    label: 退款状态查询
+    api_id: refund_query
+    api_path: /api/v3/rfd/refund_front/refund_query
+    side_effect: read
+    require_confirm: false
+    triggers:
+      - 退款查询
+      - 查退款
+      - 退货查询
+      - 退款状态
+    params:
+      merchant_no: { type: debug }
+      out_refund_no: { type: context, contextKey: out_refund_no }
+      refund_no: { type: context, contextKey: refund_no }
+    capture:
+      - out_refund_no
+      - refund_no
+      - refund_status
+      - refund_amount
+
+flows:
+  - id: create_then_query
+    name: 下单→查支付
+    mvp: true
+    steps: [counter_order_create, counter_order_query]
+  - id: create_then_close
+    name: 下单→关单→再查
+    mvp: true
+    steps: [counter_order_create, counter_order_close, counter_order_query]
+  - id: refund_then_query
+    name: 退款→查退款
+    mvp: false
+    steps: [refund_create, refund_query]

@@ -1226,7 +1226,8 @@ export function RagKnowledgePanel() {
           <DialogHeader>
             <DialogTitle>同步 API 档案到知识库</DialogTitle>
             <DialogDescription>
-              档案保存时已会自动投影；此处用于补齐历史数据或强制重刷。每个 API 一条知识（正文内分节）；再次同步会覆盖同 api_id 内容。需配置向量模型才会生成向量。
+              从开发者平台 Archives Open API（ark_）拉取已发布档案并投影为知识条目（每个
+              api_id 一条）。再次同步按 content_hash 幂等覆盖；全量同步会清理远端已下架条目。需配置向量模型才会生成向量。
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2 max-h-[50vh] overflow-y-auto pr-1">

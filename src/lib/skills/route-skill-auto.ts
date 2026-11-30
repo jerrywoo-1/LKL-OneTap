@@ -4,11 +4,14 @@
  * 2) 默认 LLM 选 Skill（含对话历史）
  * 3) 模型不可用/失败/低置信 none 时，再关键词启发式降级
  */
+import { filterByAgentSkillScope } from '@/lib/ai-agent-skill-scope';
+import { resolveAgentSkillScopeForChannel } from '@/lib/ai-agent-skill-scope-server';
 import type { HistoryItem } from '@/lib/rag/resolve-followup';
 import type { RagProviderConfig } from '@/lib/rag/types';
 import { requestLlmRoutePlan } from '@/lib/skills/orchestration-plan';
 import type { SkillDefinition } from '@/lib/skills/skill-definition';
 import { listSkillDefinitions } from '@/lib/skills/skill-definition-store';
+import { listEnabledSkillIdsForUser } from '@/lib/skills/user-enable-store';
 import { messageWantsHtmlReport } from '@/lib/skills/html-report-intent';
 import {
   historySuggestsReconBill,
@@ -136,9 +139,13 @@ function routeByHeuristicFallback(params: {
     );
   }
 
-  // 「生成某月账单 + html」应先走对账（文件交付后再 composes 出报告）；
-  // 否则会被下面 html 分支抢到报告 Skill，而报告 Skill 没有申请能力。
-  const billish = /账单|对账|明细|汇总|流水|TRAN_|下载中心|交易/i.test(message);
+  // 「生成某月账单 + html」应先走下载中心产品组（文件交付后再 composes 出报告）
+  const settleish = /结算|STL_/i.test(message);
+  const splitish = /分账|SEP_/i.test(message);
+  const billish =
+    /账单|对账|明细|汇总|流水|TRAN_|下载中心|交易|结算|分账|STL_|SEP_/i.test(
+      message
+    );
   if (
     billish &&
     intentForReconciliation(
@@ -146,10 +153,15 @@ function routeByHeuristicFallback(params: {
       (context || {}) as Record<string, unknown>
     ) === 'GENERATE'
   ) {
+    const target = splitish
+      ? 'lakala-split'
+      : settleish
+        ? 'lakala-settle'
+        : 'recon-download-center';
     return tryRouteSkill(
       skills,
-      'recon-download-center',
-      '降级：账单生成意图 → recon-download-center'
+      target,
+      `降级：账单生成意图 → ${target}`
     );
   }
 
@@ -162,10 +174,15 @@ function routeByHeuristicFallback(params: {
   }
 
   if (messageWantsReconBill(message)) {
+    const target = splitish
+      ? 'lakala-split'
+      : settleish
+        ? 'lakala-settle'
+        : 'recon-download-center';
     return tryRouteSkill(
       skills,
-      'recon-download-center',
-      '降级：账单/对账话术 → recon-download-center'
+      target,
+      `降级：账单/对账话术 → ${target}`
     );
   }
 
@@ -177,6 +194,30 @@ function routeByHeuristicFallback(params: {
       skills,
       'recon-download-center',
       '降级：账单日期补全 → recon-download-center'
+    );
+  }
+
+  // 收单产品组：扫码 vs 收银台
+  if (
+    /主扫|被扫|付款码|聚合扫码|扫码支付|micropay|preorder|收款二维码/i.test(
+      message
+    )
+  ) {
+    return tryRouteSkill(
+      skills,
+      'lakala-scanpay',
+      '降级：聚合扫码话术 → lakala-scanpay'
+    );
+  }
+  if (
+    /收银台|counter_url|收银台下单|收银台测试单|查支付状态|收银台退款/i.test(
+      message
+    )
+  ) {
+    return tryRouteSkill(
+      skills,
+      'counter-checkout',
+      '降级：收银台话术 → counter-checkout'
     );
   }
 
@@ -239,13 +280,32 @@ export async function routeSkillForMessage(params: {
   context?: SkillContext | null;
   config: RagProviderConfig;
   history?: HistoryItem[];
+  /** 登录用户；传入时仅在用户已开通的 Skill 中路由 */
+  ownerUserId?: string | null;
+  /** 当前专家；白名单模式下仅在允许的 Skill 中路由 */
+  channelCode?: string | null;
 }): Promise<SkillRouteResult> {
   const message = params.message.trim();
   const all = await listSkillDefinitions();
-  const skills = all.filter((s) => s.enabled);
+  let skills = all.filter((s) => s.enabled);
+  if (params.ownerUserId) {
+    const enabledIds = await listEnabledSkillIdsForUser(params.ownerUserId);
+    skills = skills.filter((s) => enabledIds.has(s.id));
+  }
+  const skillScope = await resolveAgentSkillScopeForChannel(params.channelCode);
+  skills = filterByAgentSkillScope(skills, skillScope);
 
   if (!skills.length) {
-    return { skillId: null, reason: '无已启用 Skill', method: 'none' };
+    return {
+      skillId: null,
+      reason:
+        skillScope.mode === 'skill_allowlist'
+          ? '当前专家未开放可用 Skill（或未开通白名单内技能）'
+          : params.ownerUserId
+            ? '无已开通 Skill（请到「工具 → 技能」开通）'
+            : '无已启用 Skill',
+      method: 'none',
+    };
   }
 
   // —— 硬动作：待确认 / 任务续跑（不经模型）——

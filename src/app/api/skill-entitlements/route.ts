@@ -9,6 +9,7 @@ import {
   listEntitlementsForOwner,
 } from '@/lib/skills/skill-apps-store';
 import { getSkillDefinition } from '@/lib/skills/skill-definition-store';
+import { isUserSkillEnabled } from '@/lib/skills/user-enable-store';
 
 /** GET 当前用户已开通列表；?appId= 则按应用筛选 */
 export async function GET(request: NextRequest) {
@@ -64,12 +65,21 @@ export async function POST(request: NextRequest) {
         { status: 404 }
       );
     }
+    if (!(await isUserSkillEnabled(user.userId, def.id))) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: '请先在「工具 → 技能」为当前账号开通该技能，再授权给应用',
+        },
+        { status: 400 }
+      );
+    }
 
     const item = await enableSkillForApp({
       appId: app.id,
       skillId: def.id,
     });
-    return NextResponse.json({ success: true, data: item, message: '已开通' });
+    return NextResponse.json({ success: true, data: item, message: '已授权给应用' });
   } catch (error) {
     return handleAuthError(error);
   }

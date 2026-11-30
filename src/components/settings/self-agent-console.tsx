@@ -17,7 +17,9 @@ import { AgentSkillPanel } from '@/components/settings/agent-skill-panel';
 import { SkillDetailPanel } from '@/components/settings/skill-detail-panel';
 import { AgentPipelineDocPanel } from '@/components/settings/agent-pipeline-doc-panel';
 import { ExperienceConfigPanel } from '@/components/settings/experience-config-panel';
-import { apiPath, withAppBasePath } from '@/lib/app-base-path';
+import { ConnectorAdminPanel } from '@/components/settings/connector-admin-panel';
+import { IsvAdminPanel } from '@/components/settings/isv-admin-panel';
+import { apiPath } from '@/lib/app-base-path';
 
 export type SelfAgentSection =
   | 'agent'
@@ -25,6 +27,8 @@ export type SelfAgentSection =
   | 'knowledge'
   | 'skill'
   | 'experience'
+  | 'connector'
+  | 'isv'
   | 'quality'
   | 'health'
   | 'pipeline';
@@ -44,32 +48,46 @@ export const SELF_AGENT_SECTIONS: Array<{
   groupHint: string;
 }> = [
   {
-    key: 'skill',
-    label: 'Skills',
+    key: 'agent',
+    label: '场景专家（SubAgent）',
     group: 'agent',
     groupLabel: 'Agent 配置',
-    groupHint: 'Skills、OxAgent、模型与体验参数',
+    groupHint: '场景专家、技能、连接器、ISV、会话模型与体验参数',
   },
   {
-    key: 'agent',
-    label: 'OxAgent',
+    key: 'skill',
+    label: '技能（Skills）',
     group: 'agent',
     groupLabel: 'Agent 配置',
-    groupHint: 'Skills、OxAgent、模型与体验参数',
+    groupHint: '场景专家、技能、连接器、ISV、会话模型与体验参数',
+  },
+  {
+    key: 'connector',
+    label: '连接器（MCP Server）',
+    group: 'agent',
+    groupLabel: 'Agent 配置',
+    groupHint: '场景专家、技能、连接器、ISV、会话模型与体验参数',
+  },
+  {
+    key: 'isv',
+    label: 'ISV（提供商）',
+    group: 'agent',
+    groupLabel: 'Agent 配置',
+    groupHint: '场景专家、技能、连接器、ISV、会话模型与体验参数',
   },
   {
     key: 'model',
     label: '会话模型',
     group: 'agent',
     groupLabel: 'Agent 配置',
-    groupHint: 'Skills、OxAgent、模型与体验参数',
+    groupHint: '场景专家、技能、连接器、ISV、会话模型与体验参数',
   },
   {
     key: 'experience',
     label: '体验参数配置',
     group: 'agent',
     groupLabel: 'Agent 配置',
-    groupHint: 'Skills、OxAgent、模型与体验参数',
+    groupHint: '场景专家、技能、连接器、ISV、会话模型与体验参数',
   },
   {
     key: 'health',
@@ -114,7 +132,7 @@ export function isAiOpsSection(
   return isSelfAgentSection(value) && value !== 'agent';
 }
 
-export const AI_ADMIN_DEFAULT_SECTION: SelfAgentSection = 'skill';
+export const AI_ADMIN_DEFAULT_SECTION: SelfAgentSection = 'agent';
 
 export function buildAiAdminHref(
   section: SelfAgentSection = AI_ADMIN_DEFAULT_SECTION
@@ -189,13 +207,23 @@ const SECTION_META: Record<
       'Ox 知识条目、向量与检索。API 档案发布后投影至此。',
   },
   skill: {
-    title: 'Skills',
-    description: '组装与启停；对客上架见能力市场 → Skills。',
+    title: '技能（Skills）',
+    description: '组装与启停；对客上架见工具 → 技能。',
   },
   experience: {
     title: '体验参数配置',
     description:
-      'Skills 试跑 / Playground 用沙箱商户与签名材料，不对客暴露。',
+      '技能试跑 / Playground 用沙箱商户与签名材料，不对客暴露。',
+  },
+  connector: {
+    title: '连接器（MCP Server）',
+    description:
+      '上架连接器目录。用户在「工具 → 连接器」开通并填写密钥；新增仅支持远程 MCP。',
+  },
+  isv: {
+    title: 'ISV（提供商）',
+    description:
+      '维护 ISV 名称、简称、Logo、站点。技能与连接器的「提供商」从此列表选择。',
   },
   quality: {
     title: '质量管控',
@@ -228,9 +256,9 @@ export function SelfAgentConsole({
   const meta =
     surface === 'workbench' && effectiveSection === 'agent'
       ? {
-          title: 'OxAgent',
+          title: '场景专家（SubAgent）',
           description:
-            '创建与维护本平台 OxAgent（模型白名单、人设、启用）。扣子 / 拉卡拉等外部渠道在「系统设置 → Agent 渠道」配置。',
+            '创建与维护本平台场景专家 / SubAgent（模型白名单、人设、启用）。扣子 / 拉卡拉等外部渠道在「系统设置 → Agent 渠道」配置。',
         }
       : SECTION_META[effectiveSection];
 
@@ -256,14 +284,6 @@ export function SelfAgentConsole({
   useEffect(() => {
     void refreshOxPresence();
   }, [refreshOxPresence, effectiveSection]);
-
-  const goOps = (section: SelfAgentSection) => {
-    if (surface === 'settings') {
-      window.location.assign(withAppBasePath(buildAiAdminHref(section)));
-      return;
-    }
-    onNavigate(section);
-  };
 
   return (
     <div className="space-y-6">
@@ -352,6 +372,14 @@ export function SelfAgentConsole({
         <ExperienceConfigPanel />
       ) : null}
 
+      {surface === 'workbench' && effectiveSection === 'connector' ? (
+        <ConnectorAdminPanel />
+      ) : null}
+
+      {surface === 'workbench' && effectiveSection === 'isv' ? (
+        <IsvAdminPanel />
+      ) : null}
+
       {surface === 'workbench' && effectiveSection === 'health' ? (
         <AgentRagHealthPanel
           onGoKnowledge={() => onNavigate('knowledge')}
@@ -375,11 +403,11 @@ export function SelfAgentConsole({
       {effectiveSection === 'agent' ? (
         <AiAgentConfigPanel
           channelType="home_ai"
-          title={surface === 'settings' ? 'Agent 渠道' : 'OxAgent'}
+          title={surface === 'settings' ? 'Agent 渠道' : '场景专家（SubAgent）'}
           description={
             surface === 'settings'
-              ? '扣子 / 拉卡拉 / OneTap Ox（Open API）。调用 OneTap 请填 oxak_ Key，不要在此运营 Ox 本体。'
-              : '仅管理本平台 OxAgent 本体（人设、模型、知识、Skills）。外部系统用 Open API 渠道调用。'
+              ? '扣子 / 拉卡拉 / OneTap Ox（Open API）。调用 OneTap 请填 oxak_ Key，不要在此运营场景专家本体。'
+              : '仅管理本平台场景专家 / SubAgent（人设、模型、知识、技能）。外部系统用 Open API 渠道调用。'
           }
           icon={
             <MessageSquare className="h-5 w-5 text-blue-600 dark:text-blue-400" />
@@ -390,21 +418,7 @@ export function SelfAgentConsole({
               : ['coze', 'lakala', 'ox_open']
           }
           createLabel={
-            surface === 'workbench' ? '新建 OxAgent' : '新建渠道'
-          }
-          onManageOxKnowledge={
-            surface === 'workbench'
-              ? () => {
-                  goOps('knowledge');
-                  void refreshOxPresence();
-                }
-              : undefined
-          }
-          onManageModels={
-            surface === 'workbench' ? () => goOps('model') : undefined
-          }
-          onManageSkills={
-            surface === 'workbench' ? () => goOps('skill') : undefined
+            surface === 'workbench' ? '新建场景专家' : '新建渠道'
           }
         />
       ) : null}

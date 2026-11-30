@@ -69,20 +69,23 @@ export function extractStreamDelta(
     return { delta: '', next: incoming, replace: true };
   }
 
-  // 真增量切片（OpenAI delta / RAG 定长切片）：互不为前缀 → 追加
-  // 阈值需覆盖 RAG streamTextChunks 的片长（约 120）
+  // 真增量切片（OpenAI delta / RAG / remote_mcp 定长片）：互不为前缀 → 追加
+  // 阈值需覆盖 RAG(~120) 与 guidance-remote-mcp finish 分片(~800)
   if (
     !incoming.startsWith(accumulated) &&
     !accumulated.startsWith(incoming) &&
     !accumulated.includes(incoming) &&
-    incoming.length <= 512
+    incoming.length <= 2048
   ) {
     return { delta: incoming, next: accumulated + incoming };
   }
 
-  // 更长的新文本且像全文替换：以 incoming 为准
-  if (incoming.length >= accumulated.length * 0.75) {
-    return { delta: '', next: incoming, replace: true };
+  // 仅当共享开头时才视为「completed 重发全文」；否则追加，避免长切片冲掉前文
+  if (incoming.length >= accumulated.length * 0.75 && accumulated.length >= 20) {
+    const headLen = Math.min(24, accumulated.length, incoming.length);
+    if (accumulated.slice(0, headLen) === incoming.slice(0, headLen)) {
+      return { delta: '', next: incoming, replace: true };
+    }
   }
   return { delta: incoming, next: accumulated + incoming };
 }

@@ -1,11 +1,32 @@
 /**
  * 会话 Skill 上下文持久化：保留交付摘要，去掉 STS 等密钥。
+ * 交付卡片快照可嵌入助手正文（HTML 注释），切会话后仍能还原卡片。
  */
 import type { ChatPreviewItem } from '@/lib/chat-preview-types';
 import type { SkillContext } from '@/lib/skills/types';
 
 const SECRET_KEY_RE =
   /^(securityToken|accessKeyId|accessKeySecret|accessKey|secret|password|token|private)/i;
+
+/** 写入助手消息末尾；Markdown 渲染不可见，加载时可解析 */
+const DELIVERY_MARKER_RE =
+  /\n?<!--ontap-delivery:([\s\S]*?)-->\s*$/;
+
+const DELIVERY_SNAPSHOT_KEYS = [
+  'filePublicUrl',
+  'fileName',
+  'fileSize',
+  'taskType',
+  'taskId',
+  'startDate',
+  'endDate',
+  'reportPublicUrl',
+  'reportFileName',
+  'reportTitle',
+  'reportRowCount',
+  /** 本轮下一步建议，切会话后仍可在交付卡展示 */
+  'nextSuggestions',
+] as const;
 
 const DROP_ROOT_KEYS = new Set([
   'securityToken',
@@ -138,4 +159,151 @@ export async function deliveryFileStillAvailable(url: string): Promise<boolean> 
   } catch {
     return false;
   }
+}
+
+function isUploadOrHttpUrl(url: string): boolean {
+  return (
+    url.startsWith('/uploads/') ||
+    /^https?:\/\//i.test(url)
+  );
+}
+
+/** 正文是否像交付轮次（含历史无 marker 的消息） */
+export function isDeliveryAssistantContent(text: string): boolean {
+  const raw = String(text || '');
+  if (DELIVERY_MARKER_RE.test(raw)) return true;
+  if (!/##\s*交付完成/.test(raw)) return false;
+  if (!/\]\((?:\/uploads\/|https?:\/\/)/i.test(raw)) return false;
+  // 纯讲解里带示例链接的排除：没有任务进度且没有 /uploads/ 产物
+  if (!/任务进度/.test(raw) && !/\/uploads\//.test(raw)) return false;
+  return true;
+}
+
+export function stripDeliverySnapshotMarker(content: string): string {
+  return String(content || '').replace(DELIVERY_MARKER_RE, '').trimEnd();
+}
+
+/** 从 SkillContext 抽出卡片所需字段（不含密钥） */
+export function buildDeliverySnapshot(
+  ctx: SkillContext | Record<string, unknown> | null | undefined
+): SkillContext | null {
+  if (!ctx || typeof ctx !== 'object') return null;
+  const bag = ctx as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const key of DELIVERY_SNAPSHOT_KEYS) {
+    const v = bag[key];
+    if (v == null || v === '') continue;
+    if (key === 'nextSuggestions' && Array.isArray(v)) {
+      out.nextSuggestions = v
+        .map((item) => String(item ?? '').trim().slice(0, 40))
+        .filter(Boolean)
+        .slice(0, 4);
+      continue;
+    }
+    if (typeof v === 'string') out[key] = v.slice(0, 4000);
+    else if (typeof v === 'number' || typeof v === 'boolean') out[key] = v;
+  }
+  const fileUrl =
+    typeof out.filePublicUrl === 'string' ? out.filePublicUrl.trim() : '';
+  const reportUrl =
+    typeof out.reportPublicUrl === 'string' ? out.reportPublicUrl.trim() : '';
+  if (!isUploadOrHttpUrl(fileUrl) && !isUploadOrHttpUrl(reportUrl)) {
+    return null;
+  }
+  const job = bag.job;
+  if (job && typeof job === 'object') {
+    const status = String((job as { status?: unknown }).status || '').trim();
+    out.job = { status: status || 'completed' };
+  } else {
+    out.job = { status: 'completed' };
+  }
+  return out as SkillContext;
+}
+
+export function embedDeliverySnapshotInContent(
+  content: string,
+  ctx: SkillContext | Record<string, unknown> | null | undefined
+): string {
+  const snap = buildDeliverySnapshot(ctx);
+  if (!snap) return stripDeliverySnapshotMarker(content);
+  const body = stripDeliverySnapshotMarker(content);
+  try {
+    return `${body}\n\n<!--ontap-delivery:${JSON.stringify(snap)}-->`;
+  } catch {
+    return body;
+  }
+}
+
+function parseDeliveryMarker(
+  content: string
+): { content: string; snapshot: SkillContext | null } {
+  const raw = String(content || '');
+  const match = raw.match(DELIVERY_MARKER_RE);
+  if (!match?.[1]) {
+    return { content: raw, snapshot: null };
+  }
+  const stripped = stripDeliverySnapshotMarker(raw);
+  try {
+    const parsed = JSON.parse(match[1]) as Record<string, unknown>;
+    const snap = buildDeliverySnapshot(parsed);
+    return { content: stripped, snapshot: snap };
+  } catch {
+    return { content: stripped, snapshot: null };
+  }
+}
+
+/** 无 marker 时从 Markdown 链接回推最小交付上下文 */
+export function parseDeliveryContextFromMarkdown(
+  content: string
+): SkillContext | null {
+  if (!isDeliveryAssistantContent(content)) return null;
+  const text = stripDeliverySnapshotMarker(content);
+  const linkRe = /\[([^\]]*)\]\((\/uploads\/[^)\s]+|https?:\/\/[^)\s]+)\)/gi;
+  let filePublicUrl = '';
+  let fileName = '';
+  let reportPublicUrl = '';
+  let reportTitle = '';
+  let m: RegExpExecArray | null;
+  while ((m = linkRe.exec(text))) {
+    const label = (m[1] || '').trim();
+    const url = (m[2] || '').trim();
+    if (!url) continue;
+    if (/\/uploads\/reports\//i.test(url) || /\.html?(?:\?|$)/i.test(url)) {
+      if (!reportPublicUrl) {
+        reportPublicUrl = url;
+        reportTitle = label || 'HTML 报告';
+      }
+      continue;
+    }
+    if (!filePublicUrl) {
+      filePublicUrl = url;
+      fileName = label || '交付文件';
+    }
+  }
+  if (!filePublicUrl && !reportPublicUrl) return null;
+  return buildDeliverySnapshot({
+    filePublicUrl: filePublicUrl || undefined,
+    fileName: fileName || undefined,
+    reportPublicUrl: reportPublicUrl || undefined,
+    reportTitle: reportTitle || undefined,
+    job: { status: 'completed' },
+  });
+}
+
+/**
+ * 加载消息时：剥 marker，并还原 deliveryContext。
+ */
+export function hydrateAssistantDeliveryContent(content: string): {
+  content: string;
+  deliveryContext: SkillContext | null;
+} {
+  const marked = parseDeliveryMarker(content);
+  if (marked.snapshot) {
+    return { content: marked.content, deliveryContext: marked.snapshot };
+  }
+  const fromMd = parseDeliveryContextFromMarkdown(content);
+  return {
+    content: stripDeliverySnapshotMarker(content),
+    deliveryContext: fromMd,
+  };
 }

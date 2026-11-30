@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { requireAdmin, handleAuthError } from '@/lib/auth-middleware';
+import { getCurrentUser, requireAdmin, handleAuthError } from '@/lib/auth-middleware';
 import {
-  createAssembledSkill,
-  defaultToolFromApi,
   deleteSkillDefinition,
   getSkillDefinition,
   listEnabledSkillOptions,
@@ -11,18 +9,22 @@ import {
   listSkillDefinitions,
   patchSkillDefinition,
 } from '@/lib/skills/skill-definition-store';
+import { filterByAgentSkillScope } from '@/lib/ai-agent-skill-scope';
+import { resolveAgentSkillScopeForChannel } from '@/lib/ai-agent-skill-scope-server';
+import { listEnabledSkillIdsForUser } from '@/lib/skills/user-enable-store';
 import {
   listSkillInvocationsPaged,
   skillInvocationStats,
 } from '@/lib/skills/skill-invocation-log';
 import { agentRunDeliveryStats } from '@/lib/skills/agent-run-store';
 import { tryRunSkillTool } from '@/lib/skills/run-assembled-skill';
-import type { SkillParamSource, SkillToolDefinition } from '@/lib/skills/skill-definition';
+import { skillPackageExists } from '@/lib/skills/skill-package-storage';
 
 const paramSourceSchema = z.object({
   type: z.enum(['fixed', 'debug', 'generate', 'context', 'omit']),
   value: z.unknown().optional(),
   contextKey: z.string().optional(),
+  asArray: z.boolean().optional(),
   generate: z
     .enum([
       'out_order_no',
@@ -38,6 +40,8 @@ const toolSchema = z.object({
   id: z.string().min(1),
   label: z.string().min(1),
   api_id: z.string().min(1),
+  api_path: z.string().optional(),
+  executor: z.enum(['platform_debug', 'file_loader', 'mcp']).optional(),
   side_effect: z.enum(['read', 'write']),
   require_confirm: z.boolean(),
   triggers: z.array(z.string()).optional(),
@@ -55,10 +59,23 @@ const patchSchema = z.object({
   require_confirm_refund: z.boolean().optional(),
   displayName: z.string().optional(),
   description: z.string().optional(),
+  category: z.union([z.string().max(32), z.null()]).optional(),
+  provider: z.union([z.string().max(64), z.null()]).optional(),
   logo: z.string().max(512).optional(),
   help_suggestions: z.array(z.string()).optional(),
   instructions: z.string().max(20000).optional(),
   tools: z.array(toolSchema).optional(),
+  /** 连接器绑定（运营可覆盖包声明） */
+  connectors: z.array(z.string().min(1).max(64)).max(32).optional(),
+  connector_policy: z
+    .object({
+      require_all: z.array(z.string().min(1).max(64)).max(32).optional(),
+      require_any: z.array(z.string().min(1).max(64)).max(32).optional(),
+    })
+    .nullable()
+    .optional(),
+  /** false = 清除运营覆盖，恢复包/指引声明 */
+  connectors_override: z.boolean().optional(),
   agent: z
     .object({
       replan_every_turn: z.boolean().optional(),
@@ -66,16 +83,6 @@ const patchSchema = z.object({
       allow_heuristic_fallback: z.boolean().optional(),
     })
     .optional(),
-});
-
-const createSchema = z.object({
-  id: z.string().min(1).max(64),
-  displayName: z.string().min(1).max(128),
-  description: z.string().optional(),
-  category: z.string().optional(),
-  enabled: z.boolean().optional(),
-  max_amount_fen: z.number().int().min(1).max(10000).optional(),
-  apiIds: z.array(z.string()).optional(),
 });
 
 const trySchema = z.object({
@@ -101,7 +108,22 @@ export async function GET(request: NextRequest) {
 
   if (!manage) {
     try {
-      const data = await listEnabledSkillOptions();
+      let data = await listEnabledSkillOptions();
+      const authUser = await getCurrentUser();
+      if (authUser?.userId) {
+        const enabledIds = await listEnabledSkillIdsForUser(authUser.userId);
+        data = data.filter((item) => enabledIds.has(item.id));
+      } else {
+        data = [];
+      }
+      const channelCode =
+        request.nextUrl.searchParams.get('channel_code')?.trim() ||
+        request.nextUrl.searchParams.get('agent_id')?.trim() ||
+        '';
+      if (channelCode) {
+        const scope = await resolveAgentSkillScopeForChannel(channelCode);
+        data = filterByAgentSkillScope(data, scope);
+      }
       return NextResponse.json({ success: true, data });
     } catch (error) {
       const msg = error instanceof Error ? error.message : '加载 Skill 失败';
@@ -145,20 +167,25 @@ export async function GET(request: NextRequest) {
       skills.map(async (s) => {
         const close = s.tools.find((t) => t.id === 'counter_order_close');
         const refund = s.tools.find((t) => t.id === 'refund_create');
+        const has_package = await skillPackageExists(s.id);
         return {
           id: s.id,
           displayName: s.displayName,
           description: s.description,
           category: s.category,
+          provider: s.provider || '',
           kind: s.kind,
           template: s.template,
           source:
             s.source ||
             (s.kind === 'template' || s.kind === 'artifact'
               ? 'builtin_template'
-              : 'platform_assembled'),
+              : has_package
+                ? 'imported_package'
+                : 'platform_assembled'),
           version: s.version || null,
           package_hash: s.package_hash || null,
+          has_package,
           config: {
             enabled: s.enabled,
             published: Boolean(s.published),
@@ -257,69 +284,16 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const parsed = createSchema.safeParse(body);
-    if (!parsed.success) {
-      return NextResponse.json(
-        { success: false, message: '创建参数无效', details: parsed.error.flatten() },
-        { status: 400 }
-      );
-    }
-
-    let tools: SkillToolDefinition[] | undefined;
-    if (parsed.data.apiIds?.length) {
-      const { listActiveOrdered } = await import(
-        '@/storage/repositories/lkl-api-config'
-      );
-      const rows = await listActiveOrdered({ includeDrafts: false });
-      const byId = new Map(rows.map((r) => [r.api_id, r]));
-      tools = [];
-      for (const apiId of parsed.data.apiIds) {
-        const row = byId.get(apiId);
-        if (!row) continue;
-        let request_params: Array<{
-          name: string;
-          required?: boolean;
-          example?: string;
-          type?: string;
-        }> = [];
-        try {
-          const raw = row.request_params;
-          const parsed =
-            typeof raw === 'string' ? JSON.parse(raw) : (raw as never) || [];
-          request_params = Array.isArray(parsed)
-            ? parsed.map((p: Record<string, unknown>) => ({
-                name: String(p?.name || ''),
-                required: Boolean(p?.required),
-                example:
-                  p?.example != null && p.example !== ''
-                    ? String(p.example)
-                    : undefined,
-                type: p?.type != null ? String(p.type) : undefined,
-              }))
-            : [];
-        } catch {
-          request_params = [];
-        }
-        tools.push(
-          defaultToolFromApi({
-            api_id: row.api_id,
-            name: row.name,
-            request_params,
-          })
-        );
-      }
-    }
-
-    const def = await createAssembledSkill({
-      id: parsed.data.id,
-      displayName: parsed.data.displayName,
-      description: parsed.data.description,
-      category: parsed.data.category,
-      enabled: parsed.data.enabled,
-      max_amount_fen: parsed.data.max_amount_fen,
-      tools,
-    });
-    return NextResponse.json({ success: true, data: def });
+    // 已废弃：勾选 API 组装。统一走标准 Skill 包（上传 zip / 仓库 skills/{id}）
+    return NextResponse.json(
+      {
+        success: false,
+        message:
+          '已停用「勾选 API 组装」。请上传标准 Skill 包（skill.yaml + connectors），拉卡拉等通道仅为连接器之一。',
+        code: 'ASSEMBLE_REMOVED',
+      },
+      { status: 410 }
+    );
   } catch (error) {
     const msg = error instanceof Error ? error.message : '操作失败';
     return NextResponse.json({ success: false, message: msg }, { status: 500 });
@@ -342,14 +316,36 @@ export async function PATCH(request: NextRequest) {
         { status: 400 }
       );
     }
-    const { skillId, tools, ...rest } = parsed.data;
-    const patch: Parameters<typeof patchSkillDefinition>[1] = { ...rest };
-    if (tools) {
-      patch.tools = tools.map((t) => ({
-        ...t,
-        params: t.params as Record<string, SkillParamSource>,
-      }));
+    const { skillId, tools, category, provider, ...rest } = parsed.data;
+    const existing = await getSkillDefinition(skillId);
+    if (!existing) {
+      return NextResponse.json(
+        { success: false, message: 'Skill 不存在' },
+        { status: 404 }
+      );
     }
+    const isPackageSkill =
+      existing.source === 'imported_package' ||
+      (await skillPackageExists(skillId));
+    // 标准包 tools 以 skill.yaml 为准；仅遗留无包组装允许运营写回 tools
+    const allowToolsPatch = Boolean(tools) && !isPackageSkill;
+    const patch: Parameters<typeof patchSkillDefinition>[1] = {
+      ...rest,
+      ...(category !== undefined ? { category: category ?? '' } : {}),
+      ...(provider !== undefined ? { provider: provider ?? '' } : {}),
+      ...(allowToolsPatch && tools
+        ? {
+            tools: tools.map((t) => {
+              const prev = existing.tools.find((x) => x.id === t.id);
+              return {
+                ...(prev || {}),
+                ...t,
+                params: t.params,
+              };
+            }),
+          }
+        : {}),
+    };
     const item = await patchSkillDefinition(skillId, patch);
     if (!item) {
       return NextResponse.json({ success: false, message: 'Skill 不存在' }, { status: 404 });

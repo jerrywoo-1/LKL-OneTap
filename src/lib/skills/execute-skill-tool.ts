@@ -38,6 +38,8 @@ import {
 import { nbillTaskIdsMatch } from '@/lib/lakala-json';
 import { recordSkillInvocation } from '@/lib/skills/skill-invocation-log';
 import type { SkillToolDefinition } from '@/lib/skills/skill-definition';
+import { assertLakalaHttpToolAllowed } from '@/lib/skills/skill-connector-gate';
+import { getSkillDefinition } from '@/lib/skills/skill-definition-store';
 import type {
   SkillContext,
   SkillCredentialBinding,
@@ -119,7 +121,31 @@ export async function executeSkillTool(params: {
   const credOpts = {
     profileId: credentials?.profileId ?? null,
     ownerUserId: credentials?.ownerUserId,
+    gatewayEnv: credentials?.gatewayEnv ?? null,
   };
+
+  // platform_debug = lakala-open HTTP 适配：须声明连接器且用户侧就绪
+  {
+    const def = await getSkillDefinition(skillId);
+    const lakalaGate = await assertLakalaHttpToolAllowed({
+      skillId,
+      def,
+      tool,
+      ownerUserId: credentials?.ownerUserId,
+    });
+    if (!lakalaGate.ok) {
+      return {
+        result: {
+          tool: tool.id,
+          apiId: tool.api_id,
+          ok: false,
+          error: lakalaGate.error || '拉卡拉开放平台连接器未就绪',
+        },
+        context,
+      };
+    }
+  }
+
   const built = await buildParamsFromToolDef({
     tool,
     context,

@@ -23,6 +23,11 @@ import { checkRateLimit, rateLimitExceededResponse } from '@/lib/rate-limit';
 import { listActiveOrdered } from '@/storage/repositories/lkl-api-config';
 import { findApiArchiveOverlap } from '@/lib/rag/api-overlap';
 import { parseUrlImportTable } from '@/lib/rag/parse-url-import-table';
+import { isArchivesClientConfigured } from '@/lib/developer-archives/client';
+import {
+  listDeveloperArchiveCandidates,
+  syncDeveloperArchivesToRag,
+} from '@/lib/developer-archives/sync-to-rag';
 
 const createSchema = z.object({
   title: z.string().trim().min(1, '标题不能为空').max(256),
@@ -75,6 +80,15 @@ export async function GET(request: NextRequest) {
     }
 
     if (searchParams.get('api_candidates') === '1') {
+      if (isArchivesClientConfigured()) {
+        const items = await listDeveloperArchiveCandidates();
+        return NextResponse.json({
+          success: true,
+          data: items,
+          source: 'developer_archives',
+        });
+      }
+      // 未配置 ark_ 时回退本仓 lkl_api_config（过渡期）
       const apis = await listActiveOrdered({ includeDrafts: true });
       const items = [];
       for (const api of apis) {
@@ -88,7 +102,11 @@ export async function GET(request: NextRequest) {
           documentId: null,
         });
       }
-      return NextResponse.json({ success: true, data: items });
+      return NextResponse.json({
+        success: true,
+        data: items,
+        source: 'local_lkl_api_config',
+      });
     }
 
     const q = searchParams.get('q') || undefined;
@@ -166,6 +184,19 @@ export async function POST(request: NextRequest) {
       } catch (e) {
         if (embed) throw e;
       }
+      if (isArchivesClientConfigured()) {
+        const result = await syncDeveloperArchivesToRag({
+          apiIds,
+          embed,
+          config,
+          pruneMissing: !apiIds?.length,
+        });
+        return NextResponse.json({
+          success: true,
+          message: `已从开发者平台同步：新增 ${result.imported}，更新 ${result.updated}，清理 ${result.removed}，向量 ${result.embedded}`,
+          data: { ...result, source: 'developer_archives' },
+        });
+      }
       const result = await importApiConfigsAsDocuments({
         apiIds,
         embed,
@@ -174,7 +205,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({
         success: true,
         message: `导入完成：新增 ${result.imported}，更新 ${result.updated}，向量 ${result.embedded}`,
-        data: result,
+        data: { ...result, source: 'local_lkl_api_config' },
       });
     }
 

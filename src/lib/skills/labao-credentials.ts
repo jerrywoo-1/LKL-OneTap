@@ -1,40 +1,90 @@
 /**
- * 拉宝对话 Skill：解析当前用户默认凭证组合；无则回退体验参数并给出提示
+ * 拉宝对话 Skill：解析出站凭证。
+ * - Skill 声明 lakala-open
+ * - 环境：用户话术意图 > 连接器详情页切换并保存的偏好 > 默认测试
+ * - credentials_source=experience：平台体验参数（仅「开放」模拟）
  */
-import { getDefaultCredentialProfileId } from '@/lib/credentials/credential-store';
+import { getCredentialProfileIdForGatewayEnv } from '@/lib/credentials/credential-store';
+import {
+  detectLakalaEnvIntent,
+  pickLakalaOpenConnectorForTurn,
+  type LakalaGatewayEnv,
+} from '@/lib/connectors/lakala-open';
+import { getLakalaPreferredGatewayEnv } from '@/lib/connectors/store';
 import type { SkillCredentialBinding } from '@/lib/skills/types';
 
 export const LABAO_EXPERIENCE_FALLBACK_TIP =
-  '未配置默认凭证组合，本轮使用平台体验参数。请到「凭证 → 凭证组合」创建并设为默认后再试。';
+  '未配置对应环境的凭证组合，本轮使用平台体验参数。请到「工具 → 连接器 → 拉卡拉开放平台」切换到目标环境并配置凭证组合。';
 
 export const LABAO_GUEST_EXPERIENCE_TIP =
-  '当前未登录账号，本轮使用平台体验参数。登录后可在「凭证」中配置并设为默认组合。';
+  '当前未登录账号，本轮使用平台体验参数。登录后可在「工具 → 连接器」配置拉卡拉开放平台凭证。';
 
 export type LabaoSkillCredentialResolve = SkillCredentialBinding & {
   source: 'profile' | 'experience';
   tip?: string;
+  lakalaConnectorId?: string | null;
+  gatewayEnv?: 'test' | 'prod' | null;
 };
 
 export async function resolveLabaoSkillCredentialBinding(options: {
-  /** 登录用户 id；访客 / 未登录为 null */
   ownerUserId?: string | null;
+  credentialsSource?: 'user_default' | 'experience' | null;
+  skillConnectors?: string[] | null;
+  message?: string | null;
 }): Promise<LabaoSkillCredentialResolve> {
+  const forceExperience = options.credentialsSource === 'experience';
   const ownerUserId = (options.ownerUserId || '').trim();
+  const pick = pickLakalaOpenConnectorForTurn({
+    skillConnectors: options.skillConnectors,
+    message: options.message,
+  });
+  const lakalaConnectorId = pick?.connectorId ?? null;
+
+  const intent = detectLakalaEnvIntent(options.message);
+  let gatewayEnv: LakalaGatewayEnv | null = intent;
+  if (!gatewayEnv && ownerUserId && lakalaConnectorId) {
+    gatewayEnv = await getLakalaPreferredGatewayEnv(ownerUserId);
+  }
+  if (!gatewayEnv && pick) {
+    gatewayEnv = pick.gatewayEnv;
+  }
+
+  if (forceExperience) {
+    return {
+      ownerUserId: ownerUserId || 'platform',
+      profileId: null,
+      source: 'experience',
+      lakalaConnectorId,
+      gatewayEnv: gatewayEnv || 'test',
+    };
+  }
+
   if (!ownerUserId) {
     return {
       ownerUserId: 'platform',
       profileId: null,
       source: 'experience',
       tip: LABAO_GUEST_EXPERIENCE_TIP,
+      lakalaConnectorId,
+      gatewayEnv: gatewayEnv || 'test',
     };
   }
 
-  const profileId = await getDefaultCredentialProfileId(ownerUserId);
+  let profileId: number | null = null;
+  if (gatewayEnv) {
+    profileId = await getCredentialProfileIdForGatewayEnv(
+      ownerUserId,
+      gatewayEnv
+    );
+  }
+
   if (profileId != null) {
     return {
       ownerUserId,
       profileId,
       source: 'profile',
+      lakalaConnectorId,
+      gatewayEnv,
     };
   }
 
@@ -43,6 +93,8 @@ export async function resolveLabaoSkillCredentialBinding(options: {
     profileId: null,
     source: 'experience',
     tip: LABAO_EXPERIENCE_FALLBACK_TIP,
+    lakalaConnectorId,
+    gatewayEnv: gatewayEnv || 'test',
   };
 }
 

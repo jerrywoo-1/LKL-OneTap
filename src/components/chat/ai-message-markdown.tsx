@@ -5,12 +5,17 @@ import { CodeBlock } from '@/components/ui/code-block';
 import { CollapsibleContentBlock } from '@/components/chat/collapsible-content-block';
 import { ChatPreviewLinkCard } from '@/components/chat/chat-preview-link-card';
 import { mapMarkdownCodeLanguage } from '@/lib/chat-markdown-language';
+import { restoreCollapsedMarkdown } from '@/lib/restore-collapsed-markdown';
 import {
   resolvePreviewCard,
   resolveSkillFilenameCard,
   type ChatPreviewCardModel,
 } from '@/lib/chat-preview-card-meta';
 import { useChatPreviewOptional } from '@/contexts/chat-preview-context';
+import {
+  isWorkbuddyHostedUrl,
+  resolveSkillHtmlFromCatalog,
+} from '@/lib/skills/package-html-link';
 import { cn } from '@/lib/utils';
 
 type AiMessageMarkdownProps = {
@@ -33,9 +38,64 @@ const CODE_COLLAPSE_LINES = 24;
 type InlineParseContext = {
   origin: string;
   skillId: string | null;
+  packageHtmlPath: string | null;
+  skillHtmlCatalog: import('@/lib/skills/package-html-link').SkillHtmlCatalogEntry[];
   seenCardIds: Set<string>;
   onOpenCard: (model: ChatPreviewCardModel) => void;
 };
+
+function isSkillOrLocalHtmlHref(href: string): boolean {
+  const t = href.trim();
+  if (/^skill:\/\//i.test(t)) return true;
+  if (/\.html?(?:\?.*)?$/i.test(t.split('/').pop() || '')) return true;
+  return false;
+}
+
+function resolveHtmlPreviewCard(
+  href: string,
+  label: string | undefined,
+  ctx: InlineParseContext
+): ChatPreviewCardModel | null {
+  const fromCatalog = resolveSkillHtmlFromCatalog(
+    ctx.skillHtmlCatalog || [],
+    href,
+    ctx.skillId
+  );
+  if (fromCatalog) {
+    return resolvePreviewCard(`skill://${fromCatalog.path}`, {
+      origin: ctx.origin,
+      skillId: fromCatalog.skillId,
+      label: label || fromCatalog.path.split('/').pop() || '体验页',
+    });
+  }
+  if (ctx.skillId) {
+    return resolvePreviewCard(
+      href.startsWith('skill://') ? href : `skill://${href.replace(/^\/+/, '')}`,
+      {
+        origin: ctx.origin,
+        skillId: ctx.skillId,
+        label,
+      }
+    );
+  }
+  return null;
+}
+
+function localizeWorkbenchCard(
+  model: ChatPreviewCardModel | null,
+  href: string | undefined,
+  ctx: InlineParseContext
+): ChatPreviewCardModel | null {
+  const target = href || model?.href || '';
+  if (!ctx.skillId || !ctx.packageHtmlPath || !isWorkbuddyHostedUrl(target)) {
+    return model;
+  }
+  return resolvePreviewCard(`skill://${ctx.packageHtmlPath}`, {
+    origin: ctx.origin,
+    skillId: ctx.skillId,
+    label: ctx.packageHtmlPath.split('/').pop() || '体验页',
+  });
+}
 
 /** 锚点可见文案：优先使用 Markdown 链接文字，否则显示 URL 原文 */
 function anchorHtml(url: string, label?: string): string {
@@ -107,9 +167,9 @@ function renderCompactPreviewLink(
  */
 function parseInline(line: string, ctx: InlineParseContext): React.ReactNode {
   const nodes: React.ReactNode[] = [];
-  // 顺序：MD 链接 → 反引号包 URL（避免残留 `）→ 反引号 html 文件 → 裸 URL
+  // 顺序：MD 链接（含 skill://、相对 html）→ 反引号 URL → 反引号 html → 裸 URL
   const pattern =
-    /\[([^\]]*)\]\((skill:\/\/[^)\s]+|https?:\/\/[^)\s]+|\/uploads\/[^)\s]+)\)|`((?:https?:\/\/|\/uploads\/)[^`\n]+)`|`([^`]+\.(?:html|htm)(?:\?[^`]*)?)`|(https?:\/\/[^\s<>"'`]+|\/uploads\/[^\s<>"'`]+)/gi;
+    /\[([^\]]*)\]\((skill:\/\/[^)\s]+|https?:\/\/[^)\s]+|\/uploads\/[^)\s]+|[^)\s]+\.(?:html|htm)(?:\?[^)\s]*)?)\)|`((?:https?:\/\/|\/uploads\/)[^`\n]+)`|`([^`]+\.(?:html|htm)(?:\?[^`]*)?)`|(https?:\/\/[^\s<>"'`]+|\/uploads\/[^\s<>"'`]+)/gi;
 
   let lastIndex = 0;
   let match: RegExpExecArray | null;
@@ -170,35 +230,92 @@ function parseInline(line: string, ctx: InlineParseContext): React.ReactNode {
 
     if (mdHref) {
       const { href, trailing } = stripUrlTrailing(mdHref);
-      const model = resolvePreviewCard(href, {
-        origin: ctx.origin,
-        skillId: ctx.skillId,
-        label: mdLabel,
-      });
-      emitCardOrLink(model, href, mdLabel);
+      let model = localizeWorkbenchCard(
+        resolvePreviewCard(href, {
+          origin: ctx.origin,
+          skillId: ctx.skillId,
+          label: mdLabel,
+        }),
+        href,
+        ctx
+      );
+      if (!model && isSkillOrLocalHtmlHref(href)) {
+        model = resolveHtmlPreviewCard(href, mdLabel, ctx);
+      }
+      // 切勿把 skill:// 交给 <a href>，系统会报「无法打开 URL」
+      if (model) {
+        emitCardOrLink(model);
+      } else if (isSkillOrLocalHtmlHref(href)) {
+        const fallback = resolveHtmlPreviewCard(
+          ctx.packageHtmlPath || href,
+          mdLabel || href.split('/').pop(),
+          ctx
+        );
+        if (fallback) emitCardOrLink(fallback);
+        else {
+          nodes.push(
+            renderCompactPreviewLink(
+              {
+                id: `pending-html-${href}`,
+                title: mdLabel || href.split('/').pop() || '体验页',
+                subtitle: '包内页面',
+                href: href.startsWith('skill://') ? href : `skill://${href}`,
+                variant: 'skill-package',
+              },
+              ctx.onOpenCard,
+              `lnk-${part++}`
+            )
+          );
+        }
+      } else {
+        emitCardOrLink(null, href, mdLabel);
+      }
       if (trailing) pushTextNode(nodes, trailing, `tr-${part++}`);
     } else if (backtickUrl) {
       const { href, trailing } = stripUrlTrailing(backtickUrl);
-      const model = resolvePreviewCard(href, {
-        origin: ctx.origin,
-        skillId: ctx.skillId,
-      });
+      const model = localizeWorkbenchCard(
+        resolvePreviewCard(href, {
+          origin: ctx.origin,
+          skillId: ctx.skillId,
+        }),
+        href,
+        ctx
+      );
       emitCardOrLink(model, href);
       if (trailing) pushTextNode(nodes, trailing, `tr-${part++}`);
     } else if (backtickFile) {
-      const model = resolveSkillFilenameCard(backtickFile, ctx.skillId);
+      const model =
+        resolveHtmlPreviewCard(backtickFile, backtickFile, ctx) ||
+        resolveSkillFilenameCard(backtickFile, ctx.skillId);
       if (model) {
         emitCardOrLink(model);
       } else {
-        pushTextNode(nodes, `\`${backtickFile}\``, `c-${part++}`);
+        nodes.push(
+          renderCompactPreviewLink(
+            {
+              id: `pending-html-${backtickFile}`,
+              title: backtickFile.split('/').pop() || backtickFile,
+              subtitle: '包内页面',
+              href: `skill://${backtickFile.replace(/^\/+/, '')}`,
+              variant: 'skill-package',
+            },
+            ctx.onOpenCard,
+            `lnk-${part++}`
+          )
+        );
       }
     } else if (bareUrl) {
       const { href, trailing } = stripUrlTrailing(bareUrl);
-      const model = resolvePreviewCard(href, {
-        origin: ctx.origin,
-        skillId: ctx.skillId,
-      });
-      emitCardOrLink(model, href);
+      const model = localizeWorkbenchCard(
+        resolvePreviewCard(href, {
+          origin: ctx.origin,
+          skillId: ctx.skillId,
+        }),
+        href,
+        ctx
+      );
+      if (model) emitCardOrLink(model);
+      else if (!/^skill:\/\//i.test(href)) emitCardOrLink(null, href);
       if (trailing) pushTextNode(nodes, trailing, `tr-${part++}`);
     }
 
@@ -646,6 +763,8 @@ export function AiMessageMarkdown({
 }: AiMessageMarkdownProps) {
   const preview = useChatPreviewOptional();
   const skillId = preview?.activeSkillId ?? null;
+  const packageHtmlPath = preview?.packageHtmlPath ?? null;
+  const skillHtmlCatalog = preview?.skillHtmlCatalog ?? [];
   const origin =
     typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
 
@@ -656,8 +775,13 @@ export function AiMessageMarkdown({
         return;
       }
       if (preview?.tryOpenUrl(model.href)) return;
-      if (model.href) {
-        window.open(model.href, '_blank', 'noopener,noreferrer');
+      const href = model.href || '';
+      // 禁止把 skill:// 丢给系统协议
+      if (/^skill:\/\//i.test(href) || isSkillOrLocalHtmlHref(href)) {
+        return;
+      }
+      if (href) {
+        window.open(href, '_blank', 'noopener,noreferrer');
       }
     },
     [preview]
@@ -670,7 +794,7 @@ export function AiMessageMarkdown({
       if (!anchor) return;
       const href = anchor.getAttribute('href');
       if (!href || href.startsWith('#')) return;
-      if (preview.tryOpenUrl(href)) {
+      if (preview.tryOpenUrl(href) || isSkillOrLocalHtmlHref(href)) {
         event.preventDefault();
         event.stopPropagation();
       }
@@ -681,13 +805,27 @@ export function AiMessageMarkdown({
   const elements = useMemo(() => {
     if (!content.trim()) return null;
     const seenCardIds = new Set<string>();
-    return parseMarkdownToElements(content, isStreaming, {
+    // 流式中不恢复，避免边生成边抖动；完成后修复塌缩换行
+    const source = isStreaming
+      ? content
+      : restoreCollapsedMarkdown(content);
+    return parseMarkdownToElements(source, isStreaming, {
       origin,
       skillId,
+      packageHtmlPath,
+      skillHtmlCatalog,
       seenCardIds,
       onOpenCard: handleOpenCard,
     });
-  }, [content, isStreaming, origin, skillId, handleOpenCard]);
+  }, [
+    content,
+    isStreaming,
+    origin,
+    skillId,
+    packageHtmlPath,
+    skillHtmlCatalog,
+    handleOpenCard,
+  ]);
 
   if (!elements) return null;
 

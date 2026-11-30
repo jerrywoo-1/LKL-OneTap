@@ -1,9 +1,18 @@
 import type { Metadata, Viewport } from 'next';
+import { Syne } from 'next/font/google';
 import './globals.css';
 import { ThemeProvider } from '@/components/theme-provider';
 import { Toaster } from '@/components/ui/sonner';
 import { ConfigProvider } from '@/lib/config-context';
 import { AuthProvider } from '@/contexts/auth-context';
+
+/** 品牌词 OneTap 专用展示字体 */
+const fontBrand = Syne({
+  subsets: ['latin'],
+  weight: ['500', '600', '700', '800'],
+  variable: '--font-syne',
+  display: 'swap',
+});
 
 export const metadata: Metadata = {
   title: {
@@ -31,7 +40,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="zh-CN" suppressHydrationWarning>
+    <html lang="zh-CN" suppressHydrationWarning className={fontBrand.variable}>
       <body className="antialiased overflow-x-hidden">
         <ThemeProvider
           attribute="class"

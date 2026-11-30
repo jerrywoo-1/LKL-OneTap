@@ -184,7 +184,7 @@ function helpText(cfg: SkillRuntimeConfig): string {
       ? '关单/退款会先复述参数，请确认后再执行。'
       : '关单/退款将直接执行（管理端已关闭二次确认）。';
   return [
-    '已启用 **收银台闭环** Skill（测试环境，商户号等复用默认调试参数，不传 vpos_id）。',
+    '已启用 **聚合收银台全流程** Skill（测试环境，商户号等复用默认调试参数，不传 vpos_id）。',
     '',
     '可点击下方选项快速体验，或直接输入指令。',
     '',
@@ -204,6 +204,7 @@ async function callTool(
     bodyParams,
     profileId: credentials?.profileId ?? null,
     ownerUserId: credentials?.ownerUserId,
+    gatewayEnv: credentials?.gatewayEnv ?? null,
   });
   const biz = extractBizPayload(res.data);
   const ok = Boolean(res.success && biz.code === '000000');
@@ -289,7 +290,7 @@ export async function runCounterCheckoutTurn(params: {
   const message = params.message.trim();
   let ctx: SkillContext = { ...(params.context || {}) };
   const tools: SkillToolResult[] = [];
-  const steps: string[] = ['Skill：收银台闭环'];
+  const steps: string[] = ['Skill：聚合收银台全流程'];
   const credentials = params.credentials ?? null;
 
   const cfg =
@@ -309,7 +310,7 @@ export async function runCounterCheckoutTurn(params: {
   if (!cfg.enabled) {
     return {
       handled: true,
-      content: '「收银台闭环」Skill 已在管理端停用。请联系管理员在「AI Agent → Skill」中启用。',
+      content: '「聚合收银台全流程」Skill 已在管理端停用。请联系管理员在「AI Agent → Skill」中启用。',
       context: ctx,
       tools,
       steps,

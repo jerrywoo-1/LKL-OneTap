@@ -61,6 +61,11 @@ type CatalogItem = {
   displayName: string;
   description: string;
   category: string;
+  provider?: string;
+  /** 依赖连接器 id */
+  connectors?: string[];
+  /** 交付形态短标签 */
+  deliveryHint?: string | null;
   logo?: string;
   kind: 'template' | 'assembled' | 'artifact';
   toolCount: number;
@@ -181,16 +186,16 @@ export function SkillMarketPanels({ onGotoApps, onGotoPlayground }: Props) {
       });
       const data = await res.json();
       if (!data.success) {
-        toast.error(data.message || '开通失败');
+        toast.error(data.message || '授权失败');
         return;
       }
-      toast.success('已开通，可在「我的 Skills」与 Playground 中使用');
+      toast.success('已授权给应用，可在 Playground / MCP 中调用');
       setEnableOpen(false);
       setDetailSkillId(null);
       setTab('mine');
       await loadAll();
     } catch {
-      toast.error('开通失败');
+      toast.error('授权失败');
     } finally {
       setBusy(false);
     }
@@ -273,7 +278,7 @@ export function SkillMarketPanels({ onGotoApps, onGotoPlayground }: Props) {
                               {item.kind === 'artifact'
                                 ? '产物'
                                 : item.kind === 'assembled'
-                                  ? '组装'
+                                  ? '标准包'
                                   : '模板'}
                             </Badge>
                             {enabled ? (
@@ -289,9 +294,20 @@ export function SkillMarketPanels({ onGotoApps, onGotoPlayground }: Props) {
                           ) : (
                             <p className="text-xs text-muted-foreground/70">暂无描述</p>
                           )}
-                          <p className="font-mono text-[10px] text-muted-foreground break-all">
-                            {item.id}
-                            {` · ${item.toolCount} 工具 · 上限 ${item.max_amount_fen} 分`}
+                          <p className="text-[11px] text-muted-foreground">
+                            {[
+                              item.provider?.trim() || null,
+                              item.category || null,
+                              item.deliveryHint || null,
+                              item.connectors?.length
+                                ? `连接器 ${item.connectors.join('/')}`
+                                : null,
+                              item.toolCount > 0
+                                ? `${item.toolCount} 工具`
+                                : null,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
                           </p>
                         </div>
                       </div>
@@ -312,7 +328,7 @@ export function SkillMarketPanels({ onGotoApps, onGotoPlayground }: Props) {
                         disabled={busy}
                         onClick={() => openEnable(item.id)}
                       >
-                        {enabled ? '开通到其他应用' : '开通'}
+                        {enabled ? '授权到其他应用' : '授权给应用'}
                       </Button>
                     </div>
                   </li>
@@ -328,7 +344,7 @@ export function SkillMarketPanels({ onGotoApps, onGotoPlayground }: Props) {
               <div>
                 <CardTitle className="text-base">我的 Skills</CardTitle>
                 <CardDescription>
-                  已开通的 Skill 才可发起调用。未开通请先到「Skill 市场」开通。
+                  已授权给应用的 Skill 才可 Open API / MCP 调用。请先在「工具 → 技能」开通账号，再到此授权给应用。
                 </CardDescription>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -356,8 +372,8 @@ export function SkillMarketPanels({ onGotoApps, onGotoPlayground }: Props) {
               {mineRows.length === 0 ? (
                 <div className="rounded-lg border border-dashed px-4 py-10 text-center text-sm text-muted-foreground">
                   {enabledSkillIdsForFilter.size === 0
-                    ? '尚未开通任何 Skill。'
-                    : '当前筛选下无开通记录。'}
+                    ? '尚未授权任何 Skill 给应用。'
+                    : '当前筛选下无授权记录。'}
                 </div>
               ) : (
                 <ul className="space-y-3">
@@ -380,7 +396,7 @@ export function SkillMarketPanels({ onGotoApps, onGotoPlayground }: Props) {
                             {skill?.displayName || e.skill_id}
                           </p>
                           <p className="font-mono text-[10px] text-muted-foreground">
-                            {e.skill_id} · 应用 {e.app_name || `#${e.app_id}`} · 开通于{' '}
+                            {e.skill_id} · 应用 {e.app_name || `#${e.app_id}`} · 授权于{' '}
                             {e.created_at}
                           </p>
                           </div>
@@ -446,7 +462,7 @@ export function SkillMarketPanels({ onGotoApps, onGotoPlayground }: Props) {
                         {detailSkill.kind === 'artifact'
                           ? '产物'
                           : detailSkill.kind === 'assembled'
-                            ? '组装'
+                            ? '标准包'
                             : '模板'}
                       </Badge>
                       {isEnabledOnAnyApp(detailSkill.id) ? (
@@ -456,9 +472,22 @@ export function SkillMarketPanels({ onGotoApps, onGotoPlayground }: Props) {
                       ) : null}
                     </div>
                     <SheetDescription className="font-mono text-[11px]">
-                      {detailSkill.id}
-                      {detailSkill.category ? ` · ${detailSkill.category}` : ''}
+                      {[
+                        detailSkill.id,
+                        detailSkill.provider?.trim() || null,
+                        detailSkill.category || null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
                     </SheetDescription>
+                    {detailSkill.connectors?.length ? (
+                      <p className="text-[11px] text-muted-foreground">
+                        依赖连接器 ·{' '}
+                        <span className="font-mono">
+                          {detailSkill.connectors.join(', ')}
+                        </span>
+                      </p>
+                    ) : null}
                   </div>
                 </div>
               </SheetHeader>
@@ -507,7 +536,7 @@ export function SkillMarketPanels({ onGotoApps, onGotoPlayground }: Props) {
                         : '按工具定义执行；查询类可直接调用'}
                     </li>
                     <li>
-                      开通后可通过 HTTP Chat / MCP（
+                      授权给应用后可通过 HTTP Chat / MCP（
                       <code className="rounded bg-muted px-1">skill_chat</code>
                       ）自然语言调用
                     </li>
@@ -516,17 +545,21 @@ export function SkillMarketPanels({ onGotoApps, onGotoPlayground }: Props) {
 
                 <section className="space-y-2">
                   <h3 className="text-xs font-semibold text-foreground">
-                    业务工具与 API
+                    业务工具
                   </h3>
                   {detailSkill.tools.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">暂无工具</p>
+                    <p className="text-xs text-muted-foreground">
+                      暂无固定工具
+                      {detailSkill.connectors?.length
+                        ? `（经连接器 ${detailSkill.connectors.join('/')} 动态调用）`
+                        : '（指导类）'}
+                    </p>
                   ) : (
                     <div className="overflow-hidden rounded-md border">
                       <Table>
                         <TableHeader>
                           <TableRow>
                             <TableHead>工具</TableHead>
-                            <TableHead>API</TableHead>
                             <TableHead className="w-[4.5rem]">类型</TableHead>
                           </TableRow>
                         </TableHeader>
@@ -537,6 +570,12 @@ export function SkillMarketPanels({ onGotoApps, onGotoPlayground }: Props) {
                                 <div className="font-medium">{t.label}</div>
                                 <div className="font-mono text-[10px] text-muted-foreground">
                                   {t.id}
+                                  {t.api_id && t.api_id !== t.id ? (
+                                    <span className="text-muted-foreground/70">
+                                      {' '}
+                                      · {t.api_id}
+                                    </span>
+                                  ) : null}
                                 </div>
                                 {t.triggers && t.triggers.length > 0 ? (
                                   <div className="mt-1 flex flex-wrap gap-1">
@@ -552,9 +591,6 @@ export function SkillMarketPanels({ onGotoApps, onGotoPlayground }: Props) {
                                   </div>
                                 ) : null}
                               </TableCell>
-                              <TableCell className="align-top font-mono text-[11px]">
-                                {t.api_id}
-                              </TableCell>
                               <TableCell className="align-top text-xs">
                                 {t.side_effect === 'write' ? '写' : '读'}
                                 {t.require_confirm ? ' · 确认' : ''}
@@ -566,7 +602,8 @@ export function SkillMarketPanels({ onGotoApps, onGotoPlayground }: Props) {
                     </div>
                   )}
                   <p className="text-[11px] text-muted-foreground">
-                    每个业务工具对应一个开放平台接口（api_id）；自然语言会路由到其中之一再组参调用。
+                    出站经声明的连接器；过渡期逻辑 tool 键仅作排障参考，不以 API
+                    清单为主展示。
                   </p>
                 </section>
 
@@ -576,7 +613,7 @@ export function SkillMarketPanels({ onGotoApps, onGotoPlayground }: Props) {
                   </h3>
                   <ol className="list-decimal space-y-1 pl-4 text-xs text-muted-foreground">
                     <li>在 APP & Keys 创建应用并生成密钥</li>
-                    <li>开通本 Skill 到该应用</li>
+                    <li>在「工具 → 技能」开通账号，再授权到该应用</li>
                     <li>
                       HTTP：
                       <code className="rounded bg-muted px-1">POST /api/v1/skills/chat</code>
@@ -602,8 +639,8 @@ export function SkillMarketPanels({ onGotoApps, onGotoPlayground }: Props) {
                   onClick={() => openEnable(detailSkill.id)}
                 >
                   {isEnabledOnAnyApp(detailSkill.id)
-                    ? '开通到其他应用'
-                    : '开通此 Skill'}
+                    ? '授权到其他应用'
+                    : '授权给应用'}
                 </Button>
               </SheetFooter>
             </>
@@ -614,12 +651,12 @@ export function SkillMarketPanels({ onGotoApps, onGotoPlayground }: Props) {
       <Dialog open={enableOpen} onOpenChange={setEnableOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>开通 Skill</DialogTitle>
+            <DialogTitle>授权 Skill 给应用</DialogTitle>
           </DialogHeader>
           <div className="space-y-3 py-2">
             <p className="text-sm text-muted-foreground font-mono">{enableSkillId}</p>
             <div className="space-y-1.5">
-              <Label>开通到应用</Label>
+              <Label>授权到应用</Label>
               <Select value={enableAppId} onValueChange={setEnableAppId}>
                 <SelectTrigger>
                   <SelectValue />
@@ -639,7 +676,7 @@ export function SkillMarketPanels({ onGotoApps, onGotoPlayground }: Props) {
               取消
             </Button>
             <Button type="button" disabled={busy} onClick={() => void confirmEnable()}>
-              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : '确认开通'}
+              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : '确认授权'}
             </Button>
           </DialogFooter>
         </DialogContent>

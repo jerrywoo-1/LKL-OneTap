@@ -24,7 +24,21 @@ export async function GET(request: NextRequest) {
     const allModels = await listModelProviders();
     const modelMap = new Map(allModels.map((m) => [m.id, m]));
 
-    const enabled = rows.map((row) => {
+    let enabledExpertIds: Set<string> | null = null;
+    if (authUser?.userId) {
+      const { listEnabledExpertIdsForUser } = await import(
+        '@/lib/agents/user-enable-store'
+      );
+      enabledExpertIds = await listEnabledExpertIdsForUser(authUser.userId);
+    }
+
+    const visibleRows = rows.filter((row) => {
+      if (row.provider !== 'openai_rag') return true;
+      if (!enabledExpertIds) return false;
+      return enabledExpertIds.has(row.channel_code);
+    });
+
+    const enabled = visibleRows.map((row) => {
       const base = toPublicAgentOption(row);
       if (row.provider !== 'openai_rag') {
         return { ...base, models: [] as Array<{ id: string; name: string; chat_model: string }>, default_model_provider_id: null as string | null };

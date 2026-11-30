@@ -76,6 +76,25 @@ export async function POST(request: NextRequest) {
     const apiIds = Array.isArray(body?.api_ids)
       ? body.api_ids.map((x: unknown) => String(x)).filter(Boolean)
       : undefined;
+    const { isArchivesClientConfigured } = await import(
+      '@/lib/developer-archives/client'
+    );
+    if (isArchivesClientConfigured()) {
+      const { syncDeveloperArchivesToRag } = await import(
+        '@/lib/developer-archives/sync-to-rag'
+      );
+      const result = await syncDeveloperArchivesToRag({
+        apiIds,
+        embed: true,
+        config,
+        pruneMissing: !apiIds?.length,
+      });
+      return NextResponse.json({
+        success: true,
+        message: `已从开发者平台同步：新增 ${result.imported}，更新 ${result.updated}，清理 ${result.removed}，向量 ${result.embedded}，库内共 ${result.totalDocuments} 条`,
+        data: { ...result, source: 'developer_archives' },
+      });
+    }
     const result = await importApiConfigsAsDocuments({
       apiIds,
       embed: true,
@@ -84,7 +103,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       success: true,
       message: `已从 API 档案同步：新增 ${result.imported}，更新 ${result.updated}，向量 ${result.embedded}，库内共 ${result.totalDocuments} 条`,
-      data: result,
+      data: { ...result, source: 'local_lkl_api_config' },
     });
   } catch (error) {
     console.error('[rag/reindex]', error);

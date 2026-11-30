@@ -20,6 +20,16 @@ import type { ReconRouteIntent } from '@/lib/skills/skill-turn-intent';
 
 export const RECON_WORKFLOW_SKILL_ID = 'recon-download-center';
 
+/** 下载中心产品组：共用申请→查询→OSS→加载工作流 */
+export const DOWNLOAD_CENTER_PRODUCT_SKILL_IDS = [
+  'recon-download-center',
+  'lakala-settle',
+  'lakala-split',
+] as const;
+
+export type DownloadCenterProductSkillId =
+  (typeof DOWNLOAD_CENTER_PRODUCT_SKILL_IDS)[number];
+
 /** 单次 HTTP 请求内的查询时间片，避免一次请求睡满 3 分钟后停住 */
 export const RECON_TURN_SLICE_MS = 22_000;
 
@@ -27,7 +37,19 @@ export const RECON_TURN_SLICE_MS = 22_000;
 export const RECON_AUTO_RESUME_MAX = 8;
 
 export function isReconWorkflowSkill(skillId: string | null | undefined): boolean {
-  return skillId === RECON_WORKFLOW_SKILL_ID;
+  if (!skillId) return false;
+  return (DOWNLOAD_CENTER_PRODUCT_SKILL_IDS as readonly string[]).includes(
+    skillId
+  );
+}
+
+/** 产品组缺省 taskType（用户未指明明细/汇总时） */
+export function defaultTaskTypeForDownloadCenterSkill(
+  skillId: string | null | undefined
+): string {
+  if (skillId === 'lakala-settle') return 'STL_DETAIL';
+  if (skillId === 'lakala-split') return 'SEP_TRAN_DETAIL';
+  return 'TRAN_DETAIL';
 }
 
 /** 本轮还能轮询多久。spent 达到总上限时返回 0。 */

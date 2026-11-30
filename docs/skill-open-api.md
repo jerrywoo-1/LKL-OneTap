@@ -5,7 +5,7 @@
 路径按**能力域**划分（`/api/v1/skills/…`），并提供 **MCP 通道**（`/api/v1/mcp`）。  
 OxAgent 知识问答见独立能力域：`docs/agent-open-api.md`（`oxak_` / `/api/v1/agents/…`）。
 
-前台：侧栏「能力市场」分 Skills / OxAgents；「开放接入」为 APP & Keys / Playground / MCP Servers / 日志（`/ai/open/{skill|agent}/…`）。HTTP 与 MCP 契约仍分域，但共用「APP & Keys」（`oxsk_` / `oxak_`）。
+前台：「工具 → 技能」为登录用户开通；「开放」里 APP & Keys / Playground / MCP（`/ai/open/{skill|agent}/…`）把已开通技能**授权给应用**。HTTP 与 MCP 契约仍分域，共用「APP & Keys」（`oxsk_` / `oxak_`）。
 
 请求日志记录调用方式（HTTP / MCP / 控制台）。当前对客 Skill 路径主要为规则组参、不调用大模型，Tokens 列通常为空（字段已预留）。
 

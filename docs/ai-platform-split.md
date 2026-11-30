@@ -142,15 +142,18 @@
 
 ---
 
-### 契约 B — 开发者平台 → AI：API 档案发布（RAG 投影）
+### 契约 B — OneTap ← 开发者：API 档案只读同步（RAG 投影）
 
-**用途：** 开发者发布/恢复接口文档 → 拉宝索引 `knowledge_domain=api-doc`。
+**用途：** OneTap 经 Archives Open API（`ark_`）拉取已发布档案 → 索引 `knowledge_domain=api-doc`。
 
 | 项 | 约定 |
 |----|------|
-| 方向 | 开发者 → 拉宝（单向） |
-| 当前 | 同进程 `syncApiConfigToRagSafe` |
-| 目标 | `POST {AI}/api/internal/rag/api-doc-sync`（或 webhook） |
+| 方向 | OneTap 主动拉取开发者（只读） |
+| 当前 | `ARCHIVE_BASE_URL` + `ARCHIVE_APP_KEY`；`src/lib/developer-archives/*`；运营台「同步 API 档案」 |
+| 鉴权 | `Authorization: Bearer ark_…`（scope：`rag` + `export`） |
+| 冷启动 | `POST /api/v1/archives/export` `view=rag` |
+| 增量 | `GET /api/v1/archives?updated_since=…`（后续可挂定时任务） |
+| 旧目标（webhook 推送） | 可选后置；不阻塞只读拉取 |
 
 **请求草案（目标态）：**
 

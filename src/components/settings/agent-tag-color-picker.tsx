@@ -17,9 +17,9 @@ interface AgentTagColorPickerProps {
 export function AgentTagColorPicker({ value, onChange, disabled }: AgentTagColorPickerProps) {
   return (
     <div className="space-y-2">
-      <Label>会话列表标签色</Label>
+      <Label>任务列表标签色</Label>
       <p className="text-xs text-muted-foreground">
-        用于 AI 会话列表中 Agent 标签的背景色，全站用户看到同一 Agent 的颜色一致
+        用于任务列表中 Agent 标签的背景色，全站用户看到同一 Agent 的颜色一致
       </p>
       <div className="grid grid-cols-5 gap-2 sm:grid-cols-5">
         {AGENT_TAG_COLOR_OPTIONS.map((opt) => {

@@ -10,6 +10,7 @@ import {
   getPublishedOxAgent,
   listPublishedOxAgents,
 } from '@/lib/agents/list-open-agents';
+import { isUserExpertEnabled } from '@/lib/agents/user-enable-store';
 
 const postSchema = z.object({
   appId: z.number().int().positive(),
@@ -61,12 +62,25 @@ export async function POST(request: NextRequest) {
         { status: 404 }
       );
     }
+    const nextStatus = parsed.data.status || 'active';
+    if (
+      nextStatus === 'active' &&
+      !(await isUserExpertEnabled(user.userId, published.id))
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: '请先在「工具 → 专家」为当前账号开通该专家，再授权给应用',
+        },
+        { status: 400 }
+      );
+    }
     await upsertAgentEntitlement({
       appId: app.id,
       channelCode: parsed.data.channel_code,
-      status: parsed.data.status || 'active',
+      status: nextStatus,
     });
-    return NextResponse.json({ success: true, message: '已更新开通状态' });
+    return NextResponse.json({ success: true, message: '已更新应用授权' });
   } catch (error) {
     return handleAuthError(error);
   }

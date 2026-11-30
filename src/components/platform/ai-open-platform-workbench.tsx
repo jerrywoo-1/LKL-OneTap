@@ -1,25 +1,24 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
-import { usePathname, useSearchParams } from 'next/navigation';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { usePathname } from 'next/navigation';
 import {
   Activity,
   BookOpen,
   Bot,
+  Boxes,
+  Building2,
+  Cable,
   ClipboardCheck,
   Cpu,
   FileText,
-  KeyRound,
-  Layers,
   Loader2,
   Menu,
   MessageSquare,
-  Network,
   Settings2,
+  MousePointerClick,
   Sparkles,
   SlidersHorizontal,
-  Store,
-  Code2,
   X,
   type LucideIcon,
 } from 'lucide-react';
@@ -32,6 +31,12 @@ import { PlatformAiSidebar } from '@/components/platform/platform-ai-sidebar';
 import { PlatformOpenApiPanel } from '@/components/platform/platform-open-api-panel';
 import { LabaoChat } from '@/components/platform/labao-chat';
 import { CredentialsWorkspace } from '@/components/platform/credentials-workspace';
+import {
+  ConnectorsWorkspace,
+} from '@/components/platform/connectors-workspace';
+import { ExpertsWorkspace } from '@/components/platform/experts-workspace';
+import { SkillsWorkspace } from '@/components/platform/skills-workspace';
+import { ToolsSidebar } from '@/components/platform/tools-sidebar';
 import {
   SelfAgentConsole,
   SELF_AGENT_SECTIONS,
@@ -54,16 +59,18 @@ import { parsePlatformUrl, buildAiWorkbenchPath } from '@/lib/platform-deep-link
 import { type AiPlatformRuntimePublic } from '@/lib/ai-platform-runtime';
 import { useAuth } from '@/contexts/auth-context';
 import { cn } from '@/lib/utils';
-import {
-  CREDENTIAL_SECTIONS,
-  buildCredentialsHref,
-  credentialSectionFromPath,
-  isCredentialsPath,
-  type CredentialSectionKey,
-} from '@/lib/credentials/types';
+import { type CredentialSectionKey } from '@/lib/credentials/types';
 import { apiPath, stripAppBasePath, withAppBasePath } from '@/lib/app-base-path';
+import { type ConnectorId } from '@/lib/connectors/types';
+import {
+  buildToolHref,
+  isCanonicalToolPath,
+  parseToolPath,
+  type ToolLocation,
+  type ToolSection,
+} from '@/lib/tools-nav';
 
-type PrimaryRail = 'labao' | 'open' | 'credentials' | 'admin';
+type PrimaryRail = 'labao' | 'tools' | 'open' | 'admin';
 
 function isAdminPath(pathname: string): boolean {
   const parts = pathname.split('/').filter(Boolean);
@@ -97,6 +104,8 @@ const ADMIN_SECTION_ICONS: Record<SelfAgentSection, LucideIcon> = {
   knowledge: BookOpen,
   skill: Sparkles,
   experience: SlidersHorizontal,
+  connector: Cable,
+  isv: Building2,
   quality: ClipboardCheck,
   health: Activity,
   pipeline: FileText,
@@ -191,98 +200,52 @@ function AiAdminSidebar({
   );
 }
 
-const CREDENTIAL_SECTION_ICONS: Record<CredentialSectionKey, LucideIcon> = {
-  merchant: Store,
-  org: Network,
-  developer: Code2,
-  profiles: Layers,
-};
-
-function CredentialsSidebar({
-  section,
-  onNavigate,
-}: {
-  section: CredentialSectionKey;
-  onNavigate: (section: CredentialSectionKey) => void;
-}) {
-  return (
-    <>
-      <div className="flex h-14 shrink-0 items-center border-b border-border bg-card px-4">
-        <div className="min-w-0">
-          <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
-            <KeyRound className="h-4 w-4 shrink-0 text-primary" />
-            凭证
-          </h2>
-          <p className="truncate text-xs text-muted-foreground">
-            商户 · 渠道 · 开发参数 · 组合
-          </p>
-        </div>
-      </div>
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-muted/30 p-3">
-        <nav className="space-y-1" aria-label="凭证目录">
-          {CREDENTIAL_SECTIONS.map((item) => {
-            const active = section === item.key;
-            const Icon = CREDENTIAL_SECTION_ICONS[item.key];
-            return (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => onNavigate(item.key)}
-                className={cn(
-                  'flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors',
-                  active
-                    ? 'bg-primary/15'
-                    : 'hover:bg-muted/50'
-                )}
-              >
-                <Icon
-                  className={cn(
-                    'mt-0.5 h-4 w-4 shrink-0',
-                    active ? 'text-primary' : 'text-muted-foreground'
-                  )}
-                />
-                <div className="min-w-0 flex-1">
-                  <span
-                    className={cn(
-                      'block text-sm font-semibold leading-tight',
-                      active ? 'text-primary' : 'text-foreground'
-                    )}
-                  >
-                    {item.label}
-                  </span>
-                  <span className="mt-0.5 block text-[10px] leading-snug text-muted-foreground">
-                    {item.description}
-                  </span>
-                </div>
-              </button>
-            );
-          })}
-        </nav>
-      </div>
-    </>
-  );
-}
-
-function railFromPath(path: string, isAdminUser: boolean): PrimaryRail {
-  if (isAdminPath(path) && isAdminUser) return 'admin';
-  if (isCredentialsPath(path)) return 'credentials';
+function railFromPath(path: string, _isAdminUser: boolean): PrimaryRail {
+  // 运营路径始终落到运营轨，避免鉴权尚未返回时被当成开放/工具并改写 URL
+  if (isAdminPath(path)) return 'admin';
+  if (parseToolPath(path)) return 'tools';
   if (isLabaoPath(path)) return 'labao';
   return 'open';
 }
 
-function replaceWorkbenchUrl(href: string) {
-  if (typeof window === 'undefined') return;
-  const full = withAppBasePath(href);
-  if (window.location.pathname !== full) {
-    window.history.replaceState(null, '', full);
+/** 模块级缓存：避免二级导航误触发重挂载时再闪全页 Spinner */
+let cachedRuntime: AiPlatformRuntimePublic | null | undefined;
+let runtimeLoadPromise: Promise<AiPlatformRuntimePublic | null> | null = null;
+
+function loadAiPlatformRuntime(): Promise<AiPlatformRuntimePublic | null> {
+  if (cachedRuntime !== undefined) {
+    return Promise.resolve(cachedRuntime);
   }
+  if (!runtimeLoadPromise) {
+    runtimeLoadPromise = (async () => {
+      try {
+        const res = await fetch(apiPath('/api/ai-platform/runtime'));
+        const data = await res.json();
+        cachedRuntime =
+          data.success && data.data
+            ? (data.data as AiPlatformRuntimePublic)
+            : null;
+      } catch {
+        cachedRuntime = null;
+      }
+      return cachedRuntime ?? null;
+    })();
+  }
+  return runtimeLoadPromise;
 }
 
-function pushWorkbenchUrl(href: string) {
+/**
+ * 工作台内二级导航只用 History API 改 URL，避免 router.push 触发
+ * `[[...slug]]` 软导航整页重挂载（运营二级必闪的根因）。
+ */
+function writeWorkbenchUrl(href: string, mode: 'push' | 'replace') {
   if (typeof window === 'undefined') return;
   const full = withAppBasePath(href);
-  if (window.location.pathname !== full) {
-    window.history.pushState(null, '', full);
+  if (window.location.pathname === full) return;
+  if (mode === 'replace') {
+    window.history.replaceState(window.history.state, '', full);
+  } else {
+    window.history.pushState(window.history.state, '', full);
   }
 }
 
@@ -291,12 +254,27 @@ function pushWorkbenchUrl(href: string) {
  */
 export function AiOpenPlatformWorkbench() {
   const pathname = usePathname() || '/ai';
-  const searchParams = useSearchParams();
-  const { user, isLoading: authLoading } = useAuth();
+  const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
+  /** 本组件乐观导航后，忽略紧随其后的 pathname 回写，避免重复 setState */
+  const ignoreNextPathSyncRef = useRef(false);
 
-  const [runtime, setRuntime] = useState<AiPlatformRuntimePublic | null>(null);
-  const [runtimeLoaded, setRuntimeLoaded] = useState(false);
+  const replaceWorkbenchUrl = useCallback((href: string) => {
+    ignoreNextPathSyncRef.current = true;
+    writeWorkbenchUrl(href, 'replace');
+  }, []);
+
+  const pushWorkbenchUrl = useCallback((href: string) => {
+    ignoreNextPathSyncRef.current = true;
+    writeWorkbenchUrl(href, 'push');
+  }, []);
+
+  const [runtime, setRuntime] = useState<AiPlatformRuntimePublic | null>(
+    () => cachedRuntime ?? null
+  );
+  const [runtimeLoaded, setRuntimeLoaded] = useState(
+    () => cachedRuntime !== undefined
+  );
   const [aiKind, setAiKind] = useState<AiCapabilityKind>(DEFAULT_AI_CAPABILITY_KIND);
   const [aiSection, setAiSection] = useState<AiSectionKey>(DEFAULT_AI_SECTION);
   const [adminSection, setAdminSection] =
@@ -304,8 +282,16 @@ export function AiOpenPlatformWorkbench() {
   const [adminSkillDetailId, setAdminSkillDetailId] = useState<string | null>(
     () => parseAdminSkillIdFromPath(pathname)
   );
-  const [credentialsSection, setCredentialsSection] =
-    useState<CredentialSectionKey>('profiles');
+  const [credentialSection, setCredentialSection] =
+    useState<CredentialSectionKey | null>(
+      () => parseToolPath(pathname)?.credentialSection ?? null
+    );
+  const [toolSection, setToolSection] = useState<ToolSection>(
+    () => parseToolPath(pathname)?.section ?? 'experts'
+  );
+  const [connectorId, setConnectorId] = useState<ConnectorId | null>(
+    () => parseToolPath(pathname)?.connectorId ?? null
+  );
   const [primaryRail, setPrimaryRail] = useState<PrimaryRail>(() =>
     railFromPath(pathname, false)
   );
@@ -326,46 +312,78 @@ export function AiOpenPlatformWorkbench() {
         setAdminSkillDetailId(parseAdminSkillIdFromPath(path));
         return;
       }
-      if (rail === 'credentials') {
-        setCredentialsSection(credentialSectionFromPath(path));
+      const tool = parseToolPath(path);
+      if (tool) {
+        setPrimaryRail('tools');
+        setToolSection(tool.section);
+        setConnectorId(tool.connectorId);
+        setCredentialSection(tool.credentialSection);
+        if (tool.section === 'experts') {
+          setAiKind('agent');
+          setAiSection('catalog');
+        }
+        if (tool.section === 'skills') {
+          setAiKind('skill');
+          setAiSection('catalog');
+        }
+        if (!isCanonicalToolPath(path)) {
+          replaceWorkbenchUrl(buildToolHref(tool));
+        }
         return;
       }
       if (rail === 'labao') return;
       const link = parsePlatformUrl(path, new URLSearchParams(search));
+      const section = link.aiSection ?? DEFAULT_AI_SECTION;
+      if (section === 'catalog') {
+        const moved = {
+          section: link.aiKind === 'agent' ? 'experts' : 'skills',
+          connectorId: null,
+          credentialSection: null,
+        } satisfies ToolLocation;
+        setPrimaryRail('tools');
+        setToolSection(moved.section);
+        setConnectorId(moved.connectorId);
+        setCredentialSection(null);
+        setAiKind(link.aiKind === 'agent' ? 'agent' : 'skill');
+        setAiSection('catalog');
+        replaceWorkbenchUrl(buildToolHref(moved));
+        return;
+      }
+      setPrimaryRail('open');
       setAiKind(link.aiKind ?? DEFAULT_AI_CAPABILITY_KIND);
-      setAiSection(link.aiSection ?? DEFAULT_AI_SECTION);
+      setAiSection(section);
     },
-    [isAdmin]
+    [isAdmin, replaceWorkbenchUrl]
   );
 
   useEffect(() => {
     let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch(apiPath('/api/ai-platform/runtime'));
-        const data = await res.json();
-        if (!cancelled && data.success && data.data) {
-          setRuntime(data.data as AiPlatformRuntimePublic);
-        }
-      } catch {
-        /* ignore */
-      } finally {
-        if (!cancelled) setRuntimeLoaded(true);
-      }
-    })();
+    void loadAiPlatformRuntime().then((data) => {
+      if (cancelled) return;
+      setRuntime(data);
+      setRuntimeLoaded(true);
+    });
     return () => {
       cancelled = true;
     };
   }, []);
 
-  // 首屏 / Next 软导航进入：用 usePathname 初始化
+  // 仅同步「外部」进入的路径（直链 / 浏览器前进后退）。侧栏乐观导航已改本地 state，勿再刷。
   useEffect(() => {
-    applyPathToState(pathname, searchParams?.toString() || '');
-  }, [pathname, searchParams, applyPathToState]);
+    if (ignoreNextPathSyncRef.current) {
+      ignoreNextPathSyncRef.current = false;
+      return;
+    }
+    const search =
+      typeof window !== 'undefined'
+        ? window.location.search.replace(/^\?/, '')
+        : '';
+    applyPathToState(pathname, search);
+  }, [pathname, applyPathToState]);
 
-  // 浏览器前进/后退（History API 写入的条目）
   useEffect(() => {
     const onPopState = () => {
+      ignoreNextPathSyncRef.current = false;
       applyPathToState(
         stripAppBasePath(window.location.pathname),
         window.location.search.replace(/^\?/, '')
@@ -385,58 +403,85 @@ export function AiOpenPlatformWorkbench() {
       setMobileMenuOpen(false);
       pushWorkbenchUrl(buildAiWorkbenchPath(kind, section));
     },
-    [aiKind]
+    [aiKind, pushWorkbenchUrl]
   );
 
-  const onAdminNavigate = useCallback((section: SelfAgentSection) => {
-    setPrimaryRail('admin');
-    setAdminSection(section);
-    setAdminSkillDetailId(null);
-    setMobileMenuOpen(false);
-    pushWorkbenchUrl(buildAdminHref(section));
-  }, []);
+  const onAdminNavigate = useCallback(
+    (section: SelfAgentSection) => {
+      setPrimaryRail('admin');
+      setAdminSection(section);
+      setAdminSkillDetailId(null);
+      setMobileMenuOpen(false);
+      pushWorkbenchUrl(buildAdminHref(section));
+    },
+    [pushWorkbenchUrl]
+  );
 
-  const onOpenSkillDetail = useCallback((skillId: string) => {
-    setPrimaryRail('admin');
-    setAdminSection('skill');
-    setAdminSkillDetailId(skillId);
-    setMobileMenuOpen(false);
-    pushWorkbenchUrl(buildAiAdminSkillHref(skillId));
-  }, []);
+  const onOpenSkillDetail = useCallback(
+    (skillId: string) => {
+      setPrimaryRail('admin');
+      setAdminSection('skill');
+      setAdminSkillDetailId(skillId);
+      setMobileMenuOpen(false);
+      pushWorkbenchUrl(buildAiAdminSkillHref(skillId));
+    },
+    [pushWorkbenchUrl]
+  );
 
   const onCloseSkillDetail = useCallback(() => {
     setAdminSkillDetailId(null);
     setMobileMenuOpen(false);
     pushWorkbenchUrl(buildAdminHref('skill'));
-  }, []);
+  }, [pushWorkbenchUrl]);
 
   const goOpen = () => {
     setPrimaryRail('open');
     setAiKind(DEFAULT_AI_CAPABILITY_KIND);
-    setAiSection(DEFAULT_AI_SECTION);
+    setAiSection('apps');
     setMobileMenuOpen(false);
-    pushWorkbenchUrl(buildAiWorkbenchPath(DEFAULT_AI_CAPABILITY_KIND, DEFAULT_AI_SECTION));
+    pushWorkbenchUrl(buildAiWorkbenchPath(DEFAULT_AI_CAPABILITY_KIND, 'apps'));
   };
+
+  const openTool = useCallback(
+    (location: {
+      section: ToolSection;
+      connectorId?: ConnectorId | null;
+      credentialSection?: CredentialSectionKey | null;
+    }) => {
+      const next = {
+        section: location.section,
+        connectorId:
+          location.section === 'connectors' ? location.connectorId ?? null : null,
+        credentialSection:
+          location.section === 'connectors'
+            ? location.credentialSection ?? null
+            : null,
+      };
+      setPrimaryRail('tools');
+      setToolSection(next.section);
+      setConnectorId(next.connectorId);
+      setCredentialSection(next.credentialSection);
+      if (next.section === 'experts') {
+        setAiKind('agent');
+        setAiSection('catalog');
+      }
+      if (next.section === 'skills') {
+        setAiKind('skill');
+        setAiSection('catalog');
+      }
+      setMobileMenuOpen(false);
+      pushWorkbenchUrl(buildToolHref(next));
+    },
+    [pushWorkbenchUrl]
+  );
+
+  const goTools = () => openTool({ section: 'experts' });
 
   const goLabao = () => {
     setPrimaryRail('labao');
     setMobileMenuOpen(false);
     pushWorkbenchUrl('/ai/labao');
   };
-
-  const goCredentials = () => {
-    setPrimaryRail('credentials');
-    setCredentialsSection('profiles');
-    setMobileMenuOpen(false);
-    pushWorkbenchUrl(buildCredentialsHref('profiles'));
-  };
-
-  const onCredentialsNavigate = useCallback((section: CredentialSectionKey) => {
-    setPrimaryRail('credentials');
-    setCredentialsSection(section);
-    setMobileMenuOpen(false);
-    pushWorkbenchUrl(buildCredentialsHref(section));
-  }, []);
 
   const goAdmin = () => {
     if (!isAdmin) return;
@@ -446,7 +491,8 @@ export function AiOpenPlatformWorkbench() {
     pushWorkbenchUrl(buildAiAdminHref(AI_ADMIN_DEFAULT_SECTION));
   };
 
-  if (!runtimeLoaded || authLoading) {
+  // auth 未返回前不要挡整页；runtime 已缓存时也不要再闪 Spinner
+  if (!runtimeLoaded) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background">
         <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
@@ -472,8 +518,15 @@ export function AiOpenPlatformWorkbench() {
             className="h-6 object-contain"
           />
           <Separator orientation="vertical" className="h-4 opacity-30" />
-          <span className="hidden text-sm font-semibold text-foreground sm:inline">
+          <span className="font-brand hidden items-center gap-1.5 text-lg font-semibold tracking-tight text-foreground sm:inline-flex">
+            <MousePointerClick
+              className="h-5 w-5 shrink-0 text-primary"
+              aria-hidden
+            />
             OneTap
+            <span className="rounded border border-border/70 bg-muted/60 px-1.5 py-0.5 text-[10px] font-medium leading-none tracking-normal text-muted-foreground">
+              内测版V1.0
+            </span>
           </span>
         </div>
         <div className="flex-1" />
@@ -517,7 +570,17 @@ export function AiOpenPlatformWorkbench() {
               className={railButtonClass(primaryRail === 'labao')}
             >
               <Bot className="h-5 w-5" />
-              <span className="text-[11px] font-medium">OneTap</span>
+              <span className="font-brand text-[11px] font-semibold tracking-tight">
+                OneTap
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={goTools}
+              className={railButtonClass(primaryRail === 'tools')}
+            >
+              <Boxes className="h-5 w-5" />
+              <span className="text-[11px] font-medium">工具</span>
             </button>
             <button
               type="button"
@@ -526,14 +589,6 @@ export function AiOpenPlatformWorkbench() {
             >
               <Sparkles className="h-5 w-5" />
               <span className="text-[11px] font-medium">开放</span>
-            </button>
-            <button
-              type="button"
-              onClick={goCredentials}
-              className={railButtonClass(primaryRail === 'credentials')}
-            >
-              <KeyRound className="h-5 w-5" />
-              <span className="text-[11px] font-medium">凭证</span>
             </button>
             {isAdmin ? (
               <button
@@ -565,10 +620,10 @@ export function AiOpenPlatformWorkbench() {
                 section={adminSection}
                 onNavigate={onAdminNavigate}
               />
-            ) : primaryRail === 'credentials' ? (
-              <CredentialsSidebar
-                section={credentialsSection}
-                onNavigate={onCredentialsNavigate}
+            ) : primaryRail === 'tools' ? (
+              <ToolsSidebar
+                section={toolSection}
+                onSection={(section) => openTool({ section })}
               />
             ) : (
               <PlatformAiSidebar
@@ -581,11 +636,16 @@ export function AiOpenPlatformWorkbench() {
         ) : null}
 
         <main className="flex min-h-0 flex-1 flex-col bg-background pb-14 lg:pb-0">
-          {primaryRail === 'labao' ? (
-            <div className="min-h-0 flex-1 overflow-hidden">
-              <LabaoChat />
-            </div>
-          ) : (
+          {/* 拉宝会话保持挂载，切一级菜单只隐藏，避免置顶等会话态被卸载丢失 */}
+          <div
+            className={cn(
+              'min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden',
+              primaryRail === 'labao' ? 'flex' : 'hidden'
+            )}
+          >
+            <LabaoChat />
+          </div>
+          {primaryRail !== 'labao' ? (
             <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-4 sm:p-6">
               {primaryRail === 'admin' ? (
                 isAdmin ? (
@@ -607,8 +667,43 @@ export function AiOpenPlatformWorkbench() {
                     </Button>
                   </div>
                 )
-              ) : primaryRail === 'credentials' ? (
-                <CredentialsWorkspace section={credentialsSection} />
+              ) : primaryRail === 'tools' && toolSection === 'connectors' && credentialSection ? (
+                <div className="mx-auto flex max-w-5xl flex-col gap-4">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="-ml-3 h-8 w-fit px-3"
+                    onClick={() =>
+                      openTool({
+                        section: 'connectors',
+                        connectorId: connectorId || 'lakala-open',
+                        credentialSection: null,
+                      })
+                    }
+                  >
+                    返回连接器
+                  </Button>
+                  <CredentialsWorkspace section={credentialSection} />
+                </div>
+              ) : primaryRail === 'tools' && toolSection === 'connectors' ? (
+                <ConnectorsWorkspace
+                  connectorId={connectorId}
+                  onSelect={(id) =>
+                    openTool({ section: 'connectors', connectorId: id, credentialSection: null })
+                  }
+                  onBack={() => openTool({ section: 'connectors' })}
+                  onOpenCredential={(section) =>
+                    openTool({
+                      section: 'connectors',
+                      connectorId: connectorId || 'lakala-open',
+                      credentialSection: section,
+                    })
+                  }
+                />
+              ) : primaryRail === 'tools' && toolSection === 'experts' ? (
+                <ExpertsWorkspace />
+              ) : primaryRail === 'tools' && toolSection === 'skills' ? (
+                <SkillsWorkspace />
               ) : (
                 <PlatformOpenApiPanel
                   section={aiSection}
@@ -620,7 +715,7 @@ export function AiOpenPlatformWorkbench() {
                 />
               )}
             </div>
-          )}
+          ) : null}
         </main>
       </div>
 
@@ -635,7 +730,18 @@ export function AiOpenPlatformWorkbench() {
           )}
         >
           <Bot className="h-5 w-5" />
-          OneTap
+          <span className="font-brand font-semibold tracking-tight">OneTap</span>
+        </button>
+        <button
+          type="button"
+          onClick={goTools}
+          className={cn(
+            'flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors',
+            primaryRail === 'tools' ? 'text-primary' : 'text-muted-foreground'
+          )}
+        >
+          <Boxes className="h-5 w-5" />
+          工具
         </button>
         <button
           type="button"
@@ -647,17 +753,6 @@ export function AiOpenPlatformWorkbench() {
         >
           <Sparkles className="h-5 w-5" />
           开放
-        </button>
-        <button
-          type="button"
-          onClick={goCredentials}
-          className={cn(
-            'flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors',
-            primaryRail === 'credentials' ? 'text-primary' : 'text-muted-foreground'
-          )}
-        >
-          <KeyRound className="h-5 w-5" />
-          凭证
         </button>
         {isAdmin ? (
           <button

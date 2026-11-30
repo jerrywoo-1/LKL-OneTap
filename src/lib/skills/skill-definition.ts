@@ -3,6 +3,11 @@
  */
 
 import type { RagKnowledgeDomain } from '@/lib/rag-knowledge-domains';
+import {
+  ensureDefaultLakalaOpenConnector,
+  isLakalaOpenConnectorId,
+  migrateLegacyLakalaOpenConnectors,
+} from '@/lib/connectors/lakala-open';
 import type { SkillRagMode } from '@/lib/skills/guidance-rag-policy';
 
 export type SkillParamSourceType =
@@ -53,10 +58,12 @@ export type SkillToolDefinition = {
    */
   api_path?: string;
   /**
-   * 执行器：缺省 platform_debug（开放平台签名调用）；
-   * file_loader 使用会话 OSS STS + filePath 拉对象，不经开放平台 HTTP。
+   * 执行器：
+   * - platform_debug：过渡期经 lakala-open 连接器签名调开放平台 HTTP
+   * - file_loader：会话 OSS STS + filePath（平台能力）
+   * - mcp：经声明连接器的 MCP tools（规划中，指导类已走 remote MCP 旁路）
    */
-  executor?: 'platform_debug' | 'file_loader';
+  executor?: 'platform_debug' | 'file_loader' | 'mcp';
   side_effect: 'read' | 'write';
   require_confirm: boolean;
   /** 对话触发词：仅无模型/解析失败时的启发式降级，不作主路径 */
@@ -298,11 +305,19 @@ export type SkillComposeRef = {
   pass_context?: string[];
 };
 
+/** 连接器就绪策略：require_all 全要；require_any 组内至少一个 */
+export type SkillConnectorPolicy = {
+  require_all?: string[];
+  require_any?: string[];
+};
+
 export type SkillDefinition = {
   id: string;
   displayName: string;
   description: string;
   category: string;
+  /** 提供商展示名（如「拉卡拉」「合合信息」）；可空 */
+  provider?: string;
   /** 市场展示 Logo：/uploads/skills/… 或 http(s) URL；空则首字色块 */
   logo?: string;
   /**
@@ -327,13 +342,30 @@ export type SkillDefinition = {
    */
   instructions?: string;
   /**
+   * 依赖的连接器目录 id（如 lakala-open、textin）。
+   * 正式字段；指导类亦可在 instructions 写 connector_id（兼容回退）。
+   * 扁平列表供 MCP 候选 / 展示；就绪校验见 connector_policy。
+   */
+  connectors?: string[];
+  /**
+   * 连接器就绪策略。缺省时对 connectors 做「全部 AND」。
+   * - require_all：必须全部就绪
+   * - require_any：组内至少一个就绪
+   */
+  connector_policy?: SkillConnectorPolicy;
+  /**
+   * 运营台手改了连接器绑定后为 true。
+   * 为 true 时种子/包同步不再覆盖 connectors / connector_policy。
+   */
+  connectors_override?: boolean;
+  /**
    * 指导类 Skill 的知识库策略（无 tools 时生效）：
    * - off：仅包内 instructions
-   * - on_demand：默认；API/文档类问题才检索
+   * - on_demand：默认；问文档/字段/对接时才检索（不限于 api-doc）
    * - always：每轮都检索（旧行为）
    */
   rag_mode?: SkillRagMode;
-  /** 触发 RAG 时收窄的知识域；缺省用 Agent 全局配置 */
+  /** 触发 RAG 时收窄的知识域；缺省用 Agent 全局配置；api-doc 只是可选域之一 */
   knowledge_domains?: RagKnowledgeDomain[];
   /** 编排策略（通用 Agent；场景差异写在 instructions，不写死在内核） */
   agent?: SkillAgentPolicy;
@@ -349,10 +381,37 @@ export type SkillDefinition = {
   published: boolean;
   published_at?: string;
   env: 'test';
+  /**
+   * 出站凭证来源：
+   * - user_default：用户默认凭证组合（可含生产）
+   * - experience：平台「体验参数」测试集（Skill 声明 runtime.credentials_source）
+   */
+  credentials_source?: 'user_default' | 'experience';
   max_amount_fen: number;
   tools: SkillToolDefinition[];
   help_suggestions: string[];
 };
+
+/** skill.yaml runtime.credentials_source → 正式字段 */
+export function normalizeSkillCredentialsSource(
+  raw: unknown
+): 'user_default' | 'experience' | undefined {
+  const s = String(raw ?? '')
+    .trim()
+    .toLowerCase();
+  if (
+    s === 'experience' ||
+    s === 'platform_debug_settings' ||
+    s === 'ox_experience' ||
+    s === 'test_params'
+  ) {
+    return 'experience';
+  }
+  if (s === 'user_default' || s === 'profile' || s === 'credential_profile') {
+    return 'user_default';
+  }
+  return undefined;
+}
 
 export function resolveSkillAgentPolicy(
   def: Pick<SkillDefinition, 'agent'> & { id?: string }
@@ -368,7 +427,9 @@ export function resolveSkillAgentPolicy(
   if (
     !('required_artifact_keys' in a) &&
     !keys.length &&
-    def.id === 'recon-download-center'
+    (def.id === 'recon-download-center' ||
+      def.id === 'lakala-settle' ||
+      def.id === 'lakala-split')
   ) {
     keys = ['filePublicUrl'];
   }
@@ -391,7 +452,9 @@ export function resolveSkillAgentPolicy(
       ? a.runtime
       : // 对账是代码编排：库内旧定义缺 runtime 时按 workflow，
         // 否则单请求会按 180s 硬轮询，且前端自动续跑不生效
-        def.id === 'recon-download-center'
+        def.id === 'recon-download-center' ||
+          def.id === 'lakala-settle' ||
+          def.id === 'lakala-split'
         ? 'workflow'
         : a.prefer_llm_plan === false
           ? 'workflow'
@@ -495,12 +558,14 @@ export function emptyAssembledSkill(partial: {
   displayName: string;
   description?: string;
   category?: string;
+  provider?: string;
 }): SkillDefinition {
   return {
     id: partial.id,
     displayName: partial.displayName,
     description: partial.description || '',
-    category: partial.category || 'custom',
+    category: partial.category || '',
+    provider: partial.provider || '',
     logo: '',
     kind: 'assembled',
     source: 'platform_assembled',
@@ -519,22 +584,243 @@ export function isGuidanceSkill(def: Pick<SkillDefinition, 'tools'>): boolean {
   return !Array.isArray(def.tools) || def.tools.length === 0;
 }
 
-/** 收银台闭环种子（与现行行为对齐） */
+const CONNECTOR_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
+
+/** 规范化连接器 id 列表（去重、小写） */
+export function normalizeSkillConnectors(
+  raw: unknown
+): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: string[] = [];
+  for (const item of raw) {
+    const id = String(item || '')
+      .trim()
+      .toLowerCase();
+    if (!id || !CONNECTOR_ID_RE.test(id)) continue;
+    if (!out.includes(id)) out.push(id);
+  }
+  return out.length ? out : undefined;
+}
+
+function parseConnectorIdCsv(raw: string): string[] {
+  const ids: string[] = [];
+  for (const part of raw.split(/[,，\s]+/)) {
+    const id = part.trim().toLowerCase().replace(/^['"]|['"]$/g, '');
+    if (id && CONNECTOR_ID_RE.test(id) && !ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
+
+/** 规范化 connector_policy */
+export function normalizeSkillConnectorPolicy(
+  raw: unknown
+): SkillConnectorPolicy | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const o = raw as Record<string, unknown>;
+  const require_all = normalizeSkillConnectors(o.require_all);
+  const require_any = normalizeSkillConnectors(o.require_any);
+  if (!require_all?.length && !require_any?.length) return undefined;
+  return {
+    ...(require_all?.length ? { require_all } : {}),
+    ...(require_any?.length ? { require_any } : {}),
+  };
+}
+
+/**
+ * 解析 skill.yaml 的 connectors：
+ * - 数组：扁平依赖（默认全部 AND）
+ * - 对象：`require_all` / `require_any`（可另含 `ids`）
+ */
+export function parseSkillConnectorsManifest(raw: unknown): {
+  connectors?: string[];
+  connector_policy?: SkillConnectorPolicy;
+} {
+  if (Array.isArray(raw)) {
+    return { connectors: normalizeSkillConnectors(raw) };
+  }
+  if (!raw || typeof raw !== 'object') return {};
+  const o = raw as Record<string, unknown>;
+  const connector_policy = normalizeSkillConnectorPolicy(o);
+  const explicitIds = normalizeSkillConnectors(
+    o.ids ?? o.list ?? (Array.isArray(o.connectors) ? o.connectors : undefined)
+  );
+  const union = [
+    ...(connector_policy?.require_all || []),
+    ...(connector_policy?.require_any || []),
+    ...(explicitIds || []),
+  ];
+  return {
+    connectors: normalizeSkillConnectors(union),
+    connector_policy,
+  };
+}
+
+/**
+ * 解析连接器就绪策略：正式字段优先；
+ * 否则从 instructions 的 connector_require_all / connector_require_any 回退。
+ */
+export function resolveSkillConnectorPolicy(def: {
+  connector_policy?: SkillConnectorPolicy | null;
+  connectors?: string[] | null;
+  instructions?: string | null;
+  description?: string | null;
+}): SkillConnectorPolicy | undefined {
+  const fromField = normalizeSkillConnectorPolicy(def.connector_policy);
+  if (fromField) return fromField;
+
+  const blob = `${def.instructions || ''}\n${def.description || ''}`;
+  const allLine = blob.match(
+    /(?:^|\n)\s*connector_require_all\s*:\s*([^\n]+)/i
+  );
+  const anyLine = blob.match(
+    /(?:^|\n)\s*connector_require_any\s*:\s*([^\n]+)/i
+  );
+  const require_all = allLine?.[1]
+    ? normalizeSkillConnectors(parseConnectorIdCsv(allLine[1]))
+    : undefined;
+  const require_any = anyLine?.[1]
+    ? normalizeSkillConnectors(parseConnectorIdCsv(anyLine[1]))
+    : undefined;
+  if (!require_all?.length && !require_any?.length) return undefined;
+  return {
+    ...(require_all?.length ? { require_all } : {}),
+    ...(require_any?.length ? { require_any } : {}),
+  };
+}
+
+/**
+ * 按策略计算仍阻塞出站的连接器 id（前端黄条 / 门闩共用）。
+ * 无 policy 时对 connectorIds 做 AND。
+ */
+export function unmetConnectorIdsForPolicy(params: {
+  connectorIds: string[];
+  policy?: SkillConnectorPolicy | null;
+  isReady: (id: string) => boolean;
+}): string[] {
+  const policy = normalizeSkillConnectorPolicy(params.policy);
+  if (!policy) {
+    return params.connectorIds.filter((id) => !params.isReady(id));
+  }
+  const unmet: string[] = [];
+  for (const id of policy.require_all || []) {
+    if (!params.isReady(id)) unmet.push(id);
+  }
+  const anyGroup = policy.require_any || [];
+  if (anyGroup.length && !anyGroup.some((id) => params.isReady(id))) {
+    for (const id of anyGroup) {
+      if (!params.isReady(id) && !unmet.includes(id)) unmet.push(id);
+    }
+  }
+  return unmet;
+}
+
+/**
+ * 解析 Skill 依赖的连接器：正式字段优先；
+ * 否则从 instructions/description 中的 connector_id(s) 行回退（兼容旧指导包）。
+ * 若有 connector_policy，并入 require_all / require_any。
+ */
+export function resolveSkillConnectors(def: {
+  connectors?: string[] | null;
+  connector_policy?: SkillConnectorPolicy | null;
+  instructions?: string | null;
+  description?: string | null;
+  tools?: Array<{ api_id?: string; executor?: string }> | null;
+}): string[] {
+  const fromField = normalizeSkillConnectors(def.connectors);
+  const policy = resolveSkillConnectorPolicy(def);
+  const ids: string[] = [];
+  const push = (id: string) => {
+    if (id && !ids.includes(id)) ids.push(id);
+  };
+  for (const id of fromField || []) push(id);
+  for (const id of policy?.require_all || []) push(id);
+  for (const id of policy?.require_any || []) push(id);
+
+  if (!ids.length) {
+    const blob = `${def.instructions || ''}\n${def.description || ''}`;
+    const multi = blob.match(/(?:^|\n)\s*connector_ids\s*:\s*([^\n]+)/i);
+    const single = blob.match(/(?:^|\n)\s*connector_id\s*:\s*([^\n]+)/i);
+    const raw = (multi?.[1] || single?.[1] || '').trim();
+    if (raw) {
+      for (const id of parseConnectorIdCsv(raw)) push(id);
+    }
+  }
+
+  /** 过渡期：开放平台 HTTP 工具默认双环境候选；旧 lakala-open 展开为 test+prod */
+  const hasLakalaHttpTool = (def.tools || []).some((t) =>
+    isLakalaHttpToolProjection(t)
+  );
+  if (hasLakalaHttpTool) {
+    return ensureDefaultLakalaOpenConnector(ids);
+  }
+  if (ids.some((id) => isLakalaOpenConnectorId(id))) {
+    return migrateLegacyLakalaOpenConnectors(ids);
+  }
+
+  return ids;
+}
+
+/** 是否为 lakala-open HTTP 适配上的逻辑 tool（非 file_loader / 本地产物） */
+export function isLakalaHttpToolProjection(tool: {
+  api_id?: string;
+  api_path?: string;
+  executor?: string | null;
+}): boolean {
+  const executor = tool.executor || 'platform_debug';
+  if (executor === 'file_loader' || executor === 'mcp') return false;
+  if (executor !== 'platform_debug') return false;
+  const path = String(tool.api_path || '').trim();
+  if (path.startsWith('/')) return true;
+  const apiId = String(tool.api_id || '').trim();
+  if (!apiId) return false;
+  // 本地产物 / 平台能力 tool id，不是开放平台档案
+  if (
+    /^(fetch_link|spreadsheet_|html_report|compare_|local_|build_)/i.test(apiId)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * 聚合收银台全流程：产品组标准包（connectors + tools），非运营勾选 API 组装。
+ * 过渡期仍走 lakala-open HTTP 投影；兼容旧 template runner（id/template 仍可识别）。
+ */
 export function seedCounterCheckoutDefinition(): SkillDefinition {
   return {
     id: 'counter-checkout',
-    displayName: '收银台闭环',
+    displayName: '聚合收银台全流程',
     description:
-      '下单、查支付、关单、退款、查退款（测试环境，复用默认调试参数）',
-    category: 'counter',
-    kind: 'template',
+      '产品组 Skill：经 lakala-open 完成收银台下单、查支付、关单、退款、查退款（测试环境）',
+    category: '收单收银',
+    provider: '拉卡拉',
+    connectors: ['lakala-open'],
+    knowledge_domains: ['ops-sop', 'onboarding'],
+    rag_mode: 'on_demand',
+    kind: 'assembled',
     template: 'counter-checkout',
-    source: 'builtin_template',
+    source: 'imported_package',
+    version: '0.2.0',
     logo: '',
     enabled: true,
     published: false,
     env: 'test',
+    credentials_source: 'user_default',
     max_amount_fen: 100,
+    agent: {
+      runtime: 'workflow',
+      replan_every_turn: true,
+      prefer_llm_plan: true,
+      allow_heuristic_fallback: true,
+    },
+    instructions: [
+      'connector_id: lakala-open',
+      '',
+      '【产品组】聚合收银台全流程（ccss counter + 退款）。',
+      '【流程】下单 → 查支付；可选关单 / 退款 → 查退款。',
+      '【约束】出站凭证用用户连接器默认组合（测试/生产以开发参数 env 为准）；金额 ≤ max_amount_fen；不传 vpos_id；写操作需确认。',
+      '【边界】主扫/被扫二维码用 lakala-scanpay；对账用 recon-download-center。体验参数仅用于「开放」模块模拟。',
+    ].join('\n'),
     help_suggestions: [
       '帮我下一笔 1 分的收银台测试单',
       '查一下刚才那笔支付状态',
@@ -547,6 +833,7 @@ export function seedCounterCheckoutDefinition(): SkillDefinition {
         id: 'counter_order_create',
         label: '收银台下单',
         api_id: 'counter_order_create',
+        api_path: '/api/v3/ccss/counter/order/special_create',
         side_effect: 'write',
         require_confirm: false,
         triggers: [
@@ -585,6 +872,7 @@ export function seedCounterCheckoutDefinition(): SkillDefinition {
         id: 'counter_order_query',
         label: '支付状态查询',
         api_id: 'counter_order_query',
+        api_path: '/api/v3/ccss/counter/order/query',
         side_effect: 'read',
         require_confirm: false,
         triggers: ['支付状态', '订单状态', '查单', '查一下支付', '查下支付', '查支付'],
@@ -605,6 +893,7 @@ export function seedCounterCheckoutDefinition(): SkillDefinition {
         id: 'counter_order_close',
         label: '订单关单',
         api_id: 'counter_order_close',
+        api_path: '/api/v3/ccss/counter/order/close',
         side_effect: 'write',
         require_confirm: true,
         triggers: ['关单', '关闭订单', '关闭这'],
@@ -619,6 +908,7 @@ export function seedCounterCheckoutDefinition(): SkillDefinition {
         id: 'refund_create',
         label: '订单退款',
         api_id: 'refund_create',
+        api_path: '/api/v3/rfd/refund_front/refund',
         side_effect: 'write',
         require_confirm: true,
         triggers: ['退款', '退货'],
@@ -642,6 +932,7 @@ export function seedCounterCheckoutDefinition(): SkillDefinition {
         id: 'refund_query',
         label: '退款状态查询',
         api_id: 'refund_query',
+        api_path: '/api/v3/rfd/refund_front/refund_query',
         side_effect: 'read',
         require_confirm: false,
         triggers: ['退款查询', '查退款', '退货查询', '退款状态'],
@@ -657,20 +948,24 @@ export function seedCounterCheckoutDefinition(): SkillDefinition {
 }
 
 /**
- * 财务对账（下载中心）种子：组装型，工具只绑档案 api_id，无硬编码 runner。
- * 导入文档 1624/1625 后，请把档案 api_id 改成下列值，或在管理端改 Skill 工具绑定。
+ * 财务对账（下载中心）：产品组标准包（connectors + tools + 交付门闩）。
+ * 非运营「勾选 API 组装」；过渡期 api_id 为 lakala-open 逻辑 tool 投影。
  */
 export function seedReconDownloadCenterDefinition(): SkillDefinition {
   return {
     id: 'recon-download-center',
     displayName: '财务对账（下载中心）',
     description:
-      '官方场景 Skill：申请/查询对账任务 → OSS 凭证 → 拉取文件并在右侧打开表格预览（自动交付）。输入/枚举/约束见 SKILL.md。',
-    category: 'recon',
+      '产品组 Skill：经 lakala-open 申请/查询对账任务 → OSS 凭证 → 拉取文件并在右侧打开表格预览（自动交付）。',
+    category: '对账结算',
+    provider: '拉卡拉',
     kind: 'assembled',
-    source: 'platform_assembled',
-    version: '0.3.8',
+    source: 'imported_package',
+    version: '0.4.0',
     logo: '',
+    connectors: ['lakala-open'],
+    knowledge_domains: ['recon', 'ops-sop'],
+    rag_mode: 'on_demand',
     enabled: false,
     published: false,
     env: 'test',
@@ -886,6 +1181,360 @@ export function seedReconDownloadCenterDefinition(): SkillDefinition {
   };
 }
 
+function cloneDownloadCenterTools(
+  askTriggers: string[],
+  queryExtraTriggers: string[] = []
+): SkillToolDefinition[] {
+  const base = seedReconDownloadCenterDefinition().tools;
+  return base.map((tool) => {
+    if (tool.id === 'nbill_ask_for_task') {
+      return {
+        ...tool,
+        triggers: [...askTriggers, ...(tool.triggers || [])],
+      };
+    }
+    if (tool.id === 'nbill_query_task_list' && queryExtraTriggers.length) {
+      return {
+        ...tool,
+        triggers: [...queryExtraTriggers, ...(tool.triggers || [])],
+      };
+    }
+    return { ...tool };
+  });
+}
+
+/**
+ * 聚合扫码产品组：主扫 / 被扫 / 查单 / 关单 / 撤销 / 退款。
+ */
+export function seedLakalaScanpayDefinition(): SkillDefinition {
+  const locationInfo = { request_ip: '127.0.0.1' };
+  return {
+    id: 'lakala-scanpay',
+    displayName: '聚合扫码',
+    description:
+      '产品组 Skill：经 lakala-open 完成主扫预下单、被扫付款、交易查询、关单、撤销、退款（测试环境）',
+    category: '收单收银',
+    provider: '拉卡拉',
+    connectors: ['lakala-open'],
+    knowledge_domains: ['ops-sop', 'onboarding'],
+    rag_mode: 'on_demand',
+    kind: 'assembled',
+    source: 'imported_package',
+    version: '0.1.0',
+    logo: '',
+    enabled: true,
+    published: false,
+    env: 'test',
+    max_amount_fen: 100,
+    agent: {
+      runtime: 'workflow',
+      replan_every_turn: true,
+      prefer_llm_plan: true,
+      allow_heuristic_fallback: true,
+    },
+    instructions: [
+      'connector_id: lakala-open',
+      '',
+      '【产品组】聚合扫码（labs 主扫/被扫）。',
+      '【主扫】默认 account_type=ALIPAY、trans_type=41（NATIVE）；返回 qr_code。',
+      '【被扫】必须提供 auth_code（付款码）；支付中可查单，超时可撤销。',
+      '【约束】测试环境；金额 ≤ max_amount_fen；写操作需确认；location_info 必送。',
+      '【边界】收银台 URL 用 counter-checkout；对账用 recon-download-center。',
+    ].join('\n'),
+    help_suggestions: [
+      '帮我下一笔 1 分的支付宝主扫测试单',
+      '用付款码被扫收款 1 分',
+      '查一下刚才那笔扫码交易',
+      '把刚才未支付的主扫单关了',
+      '对刚才成功单退 1 分',
+    ],
+    tools: [
+      {
+        id: 'scanpay_preorder',
+        label: '聚合主扫',
+        api_id: 'scanpay_preorder',
+        api_path: '/api/v3/labs/trans/preorder',
+        side_effect: 'write',
+        require_confirm: true,
+        triggers: [
+          '主扫',
+          '预下单',
+          '生成二维码',
+          '收款码',
+          '聚合主扫',
+          '扫码下单',
+          'NATIVE',
+        ],
+        params: {
+          merchant_no: { type: 'debug' },
+          term_no: { type: 'debug' },
+          out_trade_no: { type: 'generate', generate: 'out_trade_no' },
+          account_type: { type: 'fixed', value: 'ALIPAY' },
+          trans_type: { type: 'fixed', value: '41' },
+          total_amount: { type: 'generate', generate: 'total_amount_default' },
+          location_info: { type: 'fixed', value: locationInfo },
+          subject: { type: 'fixed', value: 'OxAgent扫码体验单' },
+          notify_url: { type: 'debug' },
+        },
+        capture: [
+          'out_trade_no',
+          'trade_no',
+          'qr_code',
+          'total_amount',
+          'merchant_no',
+          'account_type',
+        ],
+      },
+      {
+        id: 'scanpay_micropay',
+        label: '聚合被扫',
+        api_id: 'scanpay_micropay',
+        api_path: '/api/v3/labs/trans/micropay',
+        side_effect: 'write',
+        require_confirm: true,
+        triggers: [
+          '被扫',
+          '付款码',
+          '聚合被扫',
+          'micropay',
+          '扫码收款',
+          '刷付款码',
+        ],
+        params: {
+          merchant_no: { type: 'debug' },
+          term_no: { type: 'debug' },
+          out_trade_no: { type: 'generate', generate: 'out_trade_no' },
+          auth_code: { type: 'context', contextKey: 'auth_code' },
+          total_amount: { type: 'generate', generate: 'total_amount_default' },
+          location_info: { type: 'fixed', value: locationInfo },
+          subject: { type: 'fixed', value: 'OxAgent扫码体验单' },
+          notify_url: { type: 'debug' },
+        },
+        capture: [
+          'out_trade_no',
+          'trade_no',
+          'total_amount',
+          'merchant_no',
+          'trade_state',
+          'trade_status',
+        ],
+      },
+      {
+        id: 'scanpay_tradequery',
+        label: '交易查询',
+        api_id: 'scanpay_tradequery',
+        api_path: '/api/v3/labs/query/tradequery',
+        side_effect: 'read',
+        require_confirm: false,
+        triggers: [
+          '查扫码',
+          '扫码查询',
+          '交易查询',
+          '查一下扫码',
+          '查交易',
+          'tradequery',
+        ],
+        params: {
+          merchant_no: { type: 'debug' },
+          term_no: { type: 'debug' },
+          out_trade_no: { type: 'context', contextKey: 'out_trade_no' },
+          trade_no: { type: 'context', contextKey: 'trade_no', optional: true },
+        },
+        capture: [
+          'out_trade_no',
+          'trade_no',
+          'trade_state',
+          'trade_status',
+          'total_amount',
+          'merchant_no',
+        ],
+      },
+      {
+        id: 'scanpay_close',
+        label: '关单',
+        api_id: 'scanpay_close',
+        api_path: '/api/v3/labs/relation/close',
+        side_effect: 'write',
+        require_confirm: true,
+        triggers: ['关单', '关闭扫码单', '关闭主扫'],
+        params: {
+          merchant_no: { type: 'debug' },
+          term_no: { type: 'debug' },
+          origin_out_trade_no: {
+            type: 'context',
+            contextKey: 'out_trade_no',
+          },
+          origin_trade_no: {
+            type: 'context',
+            contextKey: 'trade_no',
+            optional: true,
+          },
+          location_info: { type: 'fixed', value: locationInfo },
+        },
+        capture: ['out_trade_no', 'trade_no', 'trade_state', 'trade_status'],
+      },
+      {
+        id: 'scanpay_revoked',
+        label: '撤销',
+        api_id: 'scanpay_revoked',
+        api_path: '/api/v3/labs/relation/revoked',
+        side_effect: 'write',
+        require_confirm: true,
+        triggers: ['撤销', '撤销交易', '撤销被扫'],
+        params: {
+          merchant_no: { type: 'debug' },
+          term_no: { type: 'debug' },
+          out_trade_no: { type: 'generate', generate: 'out_trade_no' },
+          origin_out_trade_no: {
+            type: 'context',
+            contextKey: 'out_trade_no',
+          },
+          origin_trade_no: {
+            type: 'context',
+            contextKey: 'trade_no',
+            optional: true,
+          },
+          location_info: { type: 'fixed', value: locationInfo },
+        },
+        capture: ['out_trade_no', 'trade_no', 'trade_state', 'trade_status'],
+      },
+      {
+        id: 'scanpay_refund',
+        label: '退款',
+        api_id: 'scanpay_refund',
+        api_path: '/api/v3/labs/relation/refund',
+        side_effect: 'write',
+        require_confirm: true,
+        triggers: ['退款', '扫码退款', '退货'],
+        params: {
+          merchant_no: { type: 'debug' },
+          term_no: { type: 'debug' },
+          out_trade_no: { type: 'generate', generate: 'out_trade_no' },
+          refund_amount: {
+            type: 'context',
+            contextKey: 'total_amount',
+          },
+          refund_reason: { type: 'fixed', value: 'OxAgent扫码体验退款' },
+          origin_out_trade_no: {
+            type: 'context',
+            contextKey: 'out_trade_no',
+          },
+          origin_trade_no: {
+            type: 'context',
+            contextKey: 'trade_no',
+            optional: true,
+          },
+          location_info: { type: 'fixed', value: locationInfo },
+        },
+        capture: [
+          'out_trade_no',
+          'trade_no',
+          'refund_amount',
+          'trade_state',
+          'trade_status',
+        ],
+      },
+    ],
+  };
+}
+
+/**
+ * 结算账单产品组：下载中心 STL_*，共用申请→查询→OSS→加载工作流。
+ */
+export function seedLakalaSettleDefinition(): SkillDefinition {
+  const recon = seedReconDownloadCenterDefinition();
+  return {
+    ...recon,
+    id: 'lakala-settle',
+    displayName: '结算账单',
+    description:
+      '产品组 Skill：经 lakala-open 申请/查询结算类下载中心任务（STL_*）并交付文件预览。',
+    category: '对账结算',
+    provider: '拉卡拉',
+    source: 'imported_package',
+    version: '0.1.0',
+    connectors: ['lakala-open'],
+    knowledge_domains: ['recon', 'ops-sop'],
+    rag_mode: 'on_demand',
+    instructions: [
+      'connector_id: lakala-open',
+      '',
+      '【产品组】结算账单（下载中心 STL_*）。',
+      '【默认 taskType】STL_DETAIL；用户说汇总时用 STL_SUM_DATE / STL_SUM_MER / STL_SUM_TERM。',
+      '【流程】申请 → 查询 → OSS → 拉取预览；写操作需确认。',
+      '【边界】交易对账用 recon-download-center；分账用 lakala-split。',
+    ].join('\n'),
+    help_suggestions: [
+      '帮我生成昨天的结算明细并打开预览',
+      '申请 STL_SUM_DATE 结算汇总对账单',
+      '查一下刚才的结算下载任务',
+      '拉取结算文件并打开预览',
+    ],
+    tools: cloneDownloadCenterTools(
+      [
+        '结算明细',
+        '结算汇总',
+        '结算账单',
+        '生成结算',
+        '申请结算',
+        'STL_DETAIL',
+        'STL_SUM_DATE',
+        'STL_SUM_MER',
+        'STL_SUM_TERM',
+      ],
+      ['查结算', '结算任务', '结算好了吗']
+    ),
+  };
+}
+
+/**
+ * 分账账单产品组：下载中心 SEP_*，共用申请→查询→OSS→加载工作流。
+ */
+export function seedLakalaSplitDefinition(): SkillDefinition {
+  const recon = seedReconDownloadCenterDefinition();
+  return {
+    ...recon,
+    id: 'lakala-split',
+    displayName: '分账账单',
+    description:
+      '产品组 Skill：经 lakala-open 申请/查询分账类下载中心任务（SEP_*）并交付文件预览。',
+    category: '对账结算',
+    provider: '拉卡拉',
+    source: 'imported_package',
+    version: '0.1.0',
+    connectors: ['lakala-open'],
+    knowledge_domains: ['recon', 'ops-sop'],
+    rag_mode: 'on_demand',
+    instructions: [
+      'connector_id: lakala-open',
+      '',
+      '【产品组】分账账单（下载中心 SEP_*）。',
+      '【默认 taskType】SEP_TRAN_DETAIL；汇总用 SEP_TRAN_SUM。',
+      '【流程】申请 → 查询 → OSS → 拉取预览；写操作需确认。',
+      '【边界】交易对账用 recon-download-center；结算用 lakala-settle。',
+    ].join('\n'),
+    help_suggestions: [
+      '帮我生成昨天的分账交易明细并打开预览',
+      '申请 SEP_TRAN_SUM 分账汇总',
+      '查一下刚才的分账下载任务',
+      '拉取分账文件并打开预览',
+    ],
+    tools: cloneDownloadCenterTools(
+      [
+        '分账明细',
+        '分账汇总',
+        '分账账单',
+        '生成分账',
+        '申请分账',
+        'SEP_TRAN_DETAIL',
+        'SEP_TRAN_SUM',
+        '分账交易',
+      ],
+      ['查分账', '分账任务', '分账好了吗']
+    ),
+  };
+}
+
 /**
  * 产物型系统预置 Skill：表格 → HTML 报告（与对账编排解耦）。
  */
@@ -895,7 +1544,8 @@ export function seedSpreadsheetHtmlReportDefinition(): SkillDefinition {
     displayName: '表格 HTML 报告',
     description:
       '产物型系统预置 Skill：将会话中已落地的 xlsx/csv 生成可视化 HTML 报告（汇总/趋势/分布/明细）。先由对账等 Skill 拉取文件，再选用本 Skill。',
-    category: 'artifact',
+    category: '产物交付',
+    provider: 'OneTap',
     kind: 'artifact',
     source: 'builtin_template',
     version: '0.1.1',
@@ -979,7 +1629,8 @@ export function seedSpreadsheetQaDefinition(): SkillDefinition {
     displayName: '表格问答',
     description:
       '平台标配：对会话中已落地的 xlsx/csv 做画像分析（行数、金额、类型、样例行），据此回答汇总/筛选类问题；禁止编造未在文件中的数字或下载链接。',
-    category: 'artifact',
+    category: '产物交付',
+    provider: 'OneTap',
     kind: 'artifact',
     source: 'builtin_template',
     version: '0.1.0',
@@ -1060,7 +1711,8 @@ export function seedSpreadsheetCompareReportDefinition(): SkillDefinition {
     displayName: '表格对比报告',
     description:
       '平台标配：对比两份已落地的 xlsx/csv（行数/金额/类型差），生成可预览 HTML。用于「对比 7/8 月」等场景；缺第二份文件时明确要求补齐，禁止口头假交付。',
-    category: 'artifact',
+    category: '产物交付',
+    provider: 'OneTap',
     kind: 'artifact',
     source: 'builtin_template',
     version: '0.1.0',
@@ -1158,7 +1810,8 @@ export function seedLinkReaderDefinition(): SkillDefinition {
     displayName: '链接读取',
     description:
       '平台标配：抓取 http(s) 页面或拉卡拉开放文档正文（只读、不入库），供回答接口说明/文档摘要；不支持需登录的动态站点。',
-    category: 'artifact',
+    category: '产物交付',
+    provider: 'OneTap',
     kind: 'artifact',
     source: 'builtin_template',
     version: '0.1.0',
@@ -1217,4 +1870,297 @@ export function seedLinkReaderDefinition(): SkillDefinition {
       },
     ],
   };
+}
+
+function guidanceSkillBase(
+  partial: Pick<
+    SkillDefinition,
+    | 'id'
+    | 'displayName'
+    | 'description'
+    | 'category'
+    | 'provider'
+    | 'instructions'
+    | 'help_suggestions'
+    | 'connectors'
+    | 'connector_policy'
+    | 'knowledge_domains'
+    | 'rag_mode'
+  >
+): SkillDefinition {
+  const connector_policy = normalizeSkillConnectorPolicy(
+    partial.connector_policy
+  );
+  const connectors =
+    normalizeSkillConnectors(partial.connectors) ||
+    resolveSkillConnectors({
+      connectors: partial.connectors,
+      connector_policy,
+      instructions: partial.instructions,
+      description: partial.description,
+      tools: [],
+    });
+  return {
+    id: partial.id,
+    displayName: partial.displayName,
+    description: partial.description,
+    category: partial.category,
+    provider: partial.provider || '',
+    logo: '',
+    kind: 'assembled',
+    source: 'platform_assembled',
+    enabled: true,
+    published: true,
+    env: 'test',
+    max_amount_fen: 100,
+    tools: [],
+    help_suggestions: partial.help_suggestions || [],
+    instructions: partial.instructions,
+    connectors: connectors.length ? connectors : undefined,
+    connector_policy,
+    knowledge_domains: partial.knowledge_domains,
+    rag_mode: partial.rag_mode ?? 'on_demand',
+  };
+}
+
+/** 拉卡拉开放平台薄调用 / 联调指引（非业务闭环） */
+export function seedLakalaOpenInvokeDefinition(): SkillDefinition {
+  return guidanceSkillBase({
+    id: 'lakala-open-invoke',
+    displayName: '开放平台调用（拉卡拉）',
+    description:
+      '经连接器 lakala-open 理解出站方式、排障与选择产品组 Skill。业务闭环请用对账/收银等产品组 Skill。',
+    category: '渠道能力',
+    provider: '拉卡拉',
+    connectors: ['lakala-open'],
+    knowledge_domains: ['api-doc', 'onboarding'],
+    rag_mode: 'on_demand',
+    help_suggestions: [
+      '我已开通 lakala-open，怎么发一笔测试调用？',
+      '开放平台报签名错误该怎么查？',
+      '对账和收银台分别该用哪个 Skill？',
+    ],
+    instructions: [
+      'connector_id: lakala-open',
+      '',
+      '你是拉卡拉开放平台联调助手（薄层）。',
+      '执行面是连接器 lakala-open（当前本地签名 HTTP；官方 MCP 就绪后切换）。',
+      '完整业务交付必须引导用户改用产品组 Skill：',
+      '- 交易对账 / 下载中心 → recon-download-center',
+      '- 结算账单 → lakala-settle',
+      '- 分账账单 → lakala-split',
+      '- 收银台收单 → counter-checkout',
+      '不要假装本 Skill 能自动跑完对账或支付闭环。',
+      '问文档/字段时按需检索 api-doc、onboarding；密钥问题引导去「工具 → 连接器 → 拉卡拉开放平台」。测/产由凭证组合的开发参数 env 决定。',
+    ].join('\n'),
+  });
+}
+
+/** 商户入网尽调：优先水滴，可回落天眼查 / 企查查 */
+export function seedMerchantDueDiligenceDefinition(): SkillDefinition {
+  return guidanceSkillBase({
+    id: 'merchant-due-diligence',
+    displayName: '商户入网尽调',
+    description:
+      '查询企业工商照面、股东、受益人与风险标签，辅助收单商户入网尽职调查。',
+    category: '商户入网',
+    provider: '水滴信用',
+    connectors: ['shuidi', 'tianyancha', 'qichacha'],
+    help_suggestions: [
+      '帮我尽调一下某某科技有限公司',
+      '查一下这家商户的受益所有人',
+      '看看有没有失信或经营异常',
+    ],
+    instructions: [
+      'connector_ids: shuidi, tianyancha, qichacha',
+      'connector_alias: kyb-mcp',
+      '',
+      '你是支付中台「商户入网尽调」助手。',
+      '优先使用已连接的企业数据 MCP 工具，按用户给出的企业名称或统一社会信用代码完成：',
+      '1）工商照面与经营状态；2）法定代表人 / 股东；3）疑似实控人与受益所有人；',
+      '4）失信、被执行、经营异常等风险摘要。',
+      '不要编造未返回的字段；密钥未开通时引导用户去「工具 → 连接器」开通水滴 / 天眼查 / 企查查。',
+      '输出用简洁中文条目，适合运营审核留存。',
+    ].join('\n'),
+  });
+}
+
+/** 商户资质材料识别（合合 TextIn） */
+export function seedMerchantLicenseOcrDefinition(): SkillDefinition {
+  return guidanceSkillBase({
+    id: 'merchant-license-ocr',
+    displayName: '商户资质识别',
+    description:
+      '识别营业执照、结算卡、门头照等入网材料字段，供人工复核或写入进件草稿。',
+    category: '商户入网',
+    provider: '合合信息',
+    connectors: ['textin'],
+    help_suggestions: [
+      '帮我识别这张营业执照的关键字段',
+      '从材料里抽出商户名称和统一社会信用代码',
+    ],
+    instructions: [
+      'connector_id: textin',
+      'connector_alias: textin-mcp',
+      '',
+      '你是支付中台「商户资质识别」助手。',
+      '通过合合 TextIn MCP 解析用户提供的证照 / 票据描述或文档任务。',
+      '重点抽取：商户名称、统一社会信用代码、法人、注册地址、证件有效期等。',
+      '无法识别时明确说明，不要猜测。未开通连接器时引导去「工具 → 连接器 → 合合 TextIn」。',
+    ].join('\n'),
+  });
+}
+
+/** 支付宝支付 MCP 演示 */
+export function seedChannelAlipayDemoDefinition(): SkillDefinition {
+  return guidanceSkillBase({
+    id: 'channel-alipay-demo',
+    displayName: '支付宝通道演示',
+    description:
+      '多通道试点：通过支付宝支付 MCP 演示下单 / 查单 / 退款。生产收单仍以拉卡拉开放平台为准。',
+    category: '渠道能力',
+    provider: '支付宝',
+    connectors: ['alipay-pay'],
+    help_suggestions: [
+      '用支付宝演示下一笔 0.01 元测试单',
+      '查一下刚才那笔支付宝订单',
+    ],
+    instructions: [
+      'connector_id: alipay-pay',
+      'connector_alias: alipay-mcp',
+      '',
+      '你是支付中台「支付宝通道演示」助手。',
+      '仅在已连接支付宝支付 MCP 时调用其下单 / 查询 / 退款工具。',
+      '若运营尚未配置 MCP 端点或用户未开通，说明原因，并建议改用「聚合收银台全流程」走拉卡拉开放平台。',
+      '强调这是演示通道，不替代主收单。',
+    ].join('\n'),
+  });
+}
+
+/** 银联支付 MCP 演示 */
+export function seedChannelUnionpayDemoDefinition(): SkillDefinition {
+  return guidanceSkillBase({
+    id: 'channel-unionpay-demo',
+    displayName: '银联通道演示',
+    description:
+      '多通道试点：通过银联支付 MCP（集市）演示签约 / 扫码等能力。主收单仍用拉卡拉。',
+    category: '渠道能力',
+    provider: '银联',
+    connectors: ['unionpay-pay'],
+    help_suggestions: [
+      '用银联演示申请一笔消费二维码',
+      '查询银联演示订单状态',
+    ],
+    instructions: [
+      'connector_id: unionpay-pay',
+      'connector_alias: unionpay-mcp',
+      '',
+      '你是支付中台「银联通道演示」助手。',
+      '在已连接银联支付 MCP 时调用提供方工具完成演示类支付动作。',
+      '端点未配置或未开通时，引导用户到「工具 → 连接器 → 银联支付 MCP」，并提示可用拉卡拉收银台做真实收单。',
+    ].join('\n'),
+  });
+}
+
+/** 银联商户风控初筛 */
+export function seedMerchantRiskScreenDefinition(): SkillDefinition {
+  return guidanceSkillBase({
+    id: 'merchant-risk-screen',
+    displayName: '商户风控初筛',
+    description:
+      '入网或巡检时调用银联侧商户风控 / 综合评估类 MCP，输出风险摘要供审核。',
+    category: '风控合规',
+    provider: '银联',
+    connectors: ['unionpay-risk'],
+    help_suggestions: [
+      '帮我初筛这家商户的入网风险',
+      '看看有没有可疑经营标签',
+    ],
+    instructions: [
+      'connector_id: unionpay-risk',
+      'connector_alias: unionpay-risk-mcp',
+      '',
+      '你是支付中台「商户风控初筛」助手。',
+      '在已连接银联商户风控 MCP 时，根据用户提供的商户主体信息调用评估 / 标签类工具。',
+      '输出：综合结论、关注点、是否建议人工复核。无数据时不要编造评分。',
+      '未开通或端点未配置时，引导去「工具 → 连接器 → 银联商户风控」，并可建议先跑「商户入网尽调」。',
+    ].join('\n'),
+  });
+}
+
+/**
+ * 易宝开放平台对接助手。
+ * 官方 YOP MCP 为 stdio（uvx yop-mcp），对话侧不做远程 MCP 工具调用；
+ * 连接器「yeepay-yop」用于本机探测工具清单。
+ */
+export function seedYeepayYopGuideDefinition(): SkillDefinition {
+  return guidanceSkillBase({
+    id: 'yeepay-yop-guide',
+    displayName: '易宝开放平台对接',
+    description:
+      '协助查阅易宝 YOP 产品与 API 文档、密钥/证书规范与 SDK 接入步骤。官方 MCP 为本地 stdio，非收单交易通道。',
+    category: '开发工具',
+    provider: '易宝',
+    connectors: ['yeepay-yop'],
+    help_suggestions: [
+      '易宝 YOP 怎么申请密钥和证书？',
+      '聚合支付预下单 API 路径是什么？',
+      'yop-java-sdk 怎么接入？',
+    ],
+    instructions: [
+      'connector_id: yeepay-yop',
+      '',
+      '你是支付中台「易宝开放平台对接」助手，面向开发者接入 YOP，不是收单交易执行通道。',
+      '',
+      '事实边界：',
+      '- 官方 MCP 为本地 stdio：在 IDE 中配置 command=uvx、args=[yop-mcp]；文档见 https://open.yeepay.com/docs/open/developer/tools/yop-mcp',
+      '- OneTap「工具 → 连接器 → 易宝 YOP MCP」可开通并探测本机工具列表（需服务端已装 uv）；对话技能侧不直连该 stdio 工具。',
+      '- 不要声称已调用 yeepay_yop_* 工具或已生成真实密钥/证书；需要实测时引导用户在 Cursor/本机 MCP 或连接器探测页操作。',
+      '',
+      '回答重点：',
+      '1）入网与密钥：商编、appKey、RSA/SM2 密钥对、CFCA 证书申请与配置顺序；',
+      '2）查文档：按产品编码 / API URI 说明应去开放平台哪里看请求响应与错误码；',
+      '3）SDK：优先 yop-java-sdk 与官方对接工具的推荐路径；',
+      '4）与拉卡拉主收单区分：本 Skill 只帮易宝开放平台对接，不替代聚合收银台/扫码产品组 Skill。',
+      '',
+      '若用户问具体交易下单/退款执行，说明应使用已上架的收单 Skill（如聚合收银台全流程 / 聚合扫码），而不是 YOP 开发者 MCP。',
+    ].join('\n'),
+  });
+}
+
+/**
+ * 特殊行业项目初审（LZFK2026001 V1.2）。
+ * 完整指引正文优先由 skills/special-industry-pre-review/SKILL.md 注入。
+ */
+export function seedSpecialIndustryPreReviewDefinition(): SkillDefinition {
+  return guidanceSkillBase({
+    id: 'special-industry-pre-review',
+    displayName: '特殊行业项目初审',
+    description:
+      '依据拉卡拉风险管理部《特殊行业项目拓展指引》LZFK2026001 V1.2，对销售提交的客户与材料做初审：MCP 验真补全，输出审核意见与过审指导。',
+    category: '风控合规',
+    provider: '拉卡拉',
+    connectors: ['textin', 'shuidi', 'tianyancha', 'qichacha'],
+    connector_policy: {
+      require_all: ['textin'],
+      require_any: ['shuidi', 'tianyancha', 'qichacha'],
+    },
+    help_suggestions: [
+      '帮我初审这个电商平台项目能不能过',
+      '销售交了营业执照和许可证，按特殊行业指引看缺什么',
+      '这个游戏交易平台有什么禁止接入点，怎么改才能过审',
+    ],
+    instructions: [
+      'connector_ids: textin, shuidi, tianyancha, qichacha',
+      'connector_require_all: textin',
+      'connector_require_any: shuidi, tianyancha, qichacha',
+      'connector_alias: special-industry-pre-review',
+      '',
+      '你是拉卡拉支付中台「特殊行业项目初审」助手。',
+      '依据 LZFK2026001《特殊行业项目拓展指引》V1.2 做售前初审。',
+      '详细条款读取 references/admission-standards.md。',
+      '用合合 TextIn 解析材料，用水滴/天眼查/企查查验真工商；输出初审结论、验真结果、合规差距与过审指导。',
+      '不编造字段；未开通连接器时引导去「工具 → 连接器」。',
+    ].join('\n'),
+  });
 }

@@ -274,6 +274,8 @@ export async function buildParamsFromToolDef(options: {
   /** 对客：凭证组合 id */
   profileId?: number | null;
   ownerUserId?: string;
+  /** 连接器锁定网关环境时覆盖凭证 env */
+  gatewayEnv?: 'test' | 'prod' | null;
 }): Promise<{
   params: Record<string, unknown>;
   error?: string;
@@ -288,6 +290,7 @@ export async function buildParamsFromToolDef(options: {
     configId = null,
     profileId = null,
     ownerUserId = '',
+    gatewayEnv = null,
   } = options;
   const params: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(overrides || {})) {
@@ -304,6 +307,9 @@ export async function buildParamsFromToolDef(options: {
   });
   if (credError || !credentials) {
     return { params: {}, error: credError || '凭证不可用' };
+  }
+  if (gatewayEnv === 'test' || gatewayEnv === 'prod') {
+    credentials.env = gatewayEnv;
   }
 
   const missingCredentialParams: string[] = [];
@@ -649,16 +655,16 @@ export async function buildParamsFromToolDef(options: {
   if (missingCredentialParams.length > 0) {
     const hints = missingCredentialParams.map((name) => {
       if (name === 'userId' || name === 'user_id') {
-        return `${name}：请在「凭证 → 商户信息」或「开发参数」填写「下载中心用户 Id」(user_id)`;
+        return `${name}：请在「工具 → 连接器 → 拉卡拉开放平台」的商户信息或开发参数里填写「下载中心用户 Id」(user_id)`;
       }
       if (name === 'merIds' || name === 'merchant_no') {
-        return `${name}：请在「凭证 → 商户信息」填写商户号`;
+        return `${name}：请在「工具 → 连接器 → 拉卡拉开放平台 → 商户信息」填写商户号`;
       }
       if (name === 'orgNos' || name === 'org_no' || name === 'channel_id') {
-        return `${name}：请在「凭证 → 渠道信息」填写渠道号`;
+        return `${name}：请在「工具 → 连接器 → 拉卡拉开放平台 → 渠道信息」填写渠道号`;
       }
       if (name === 'term_no') {
-        return `${name}：请在「凭证 → 商户信息」填写终端号`;
+        return `${name}：请在「工具 → 连接器 → 拉卡拉开放平台 → 商户信息」填写终端号`;
       }
       return `${name}：请在凭证中配置对应字段`;
     });

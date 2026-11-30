@@ -5,6 +5,7 @@ import {
   type ChatWorkspace,
 } from '@/lib/chat-workspace';
 import { apiPath } from '@/lib/app-base-path';
+import { hydrateAssistantDeliveryContent } from '@/lib/skills/skill-delivery-persist';
 
 const LOCAL_CACHE_KEYS: Record<ChatSessionChannel, string> = {
   'quick-start': 'lkl_quick_start_sessions',
@@ -19,7 +20,11 @@ function localCacheKey(channel: ChatSessionChannel): string {
 }
 
 async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(apiPath(url), { credentials: 'include', ...init });
+  const res = await fetch(apiPath(url), {
+    credentials: 'include',
+    cache: 'no-store',
+    ...init,
+  });
   const json = await res.json();
   if (!json.success) {
     throw new Error(json.message || '请求失败');
@@ -120,7 +125,7 @@ export async function createChatSessionApi(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       channel,
-      title: title || '新对话',
+      title: title || '新任务',
       ...(aiChannelCode ? { aiChannelCode } : {}),
       ...(sourceApiId ? { sourceApiId } : {}),
     }),
@@ -176,6 +181,30 @@ export async function updateChatSessionTitle(
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ title }),
+  });
+}
+
+export async function updateChatSessionPinned(
+  sessionId: string,
+  pinned: boolean,
+  workspace: ChatWorkspace = 'developer'
+): Promise<void> {
+  const base = chatSessionsApiBase(workspace);
+  await apiFetch<null>(`${base}/${sessionId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pinned }),
+  });
+}
+
+/** 本地列表：置顶优先，再按更新时间倒序 */
+export function sortChatSessionSummaries(
+  sessions: ChatSessionSummary[]
+): ChatSessionSummary[] {
+  return [...sessions].sort((a, b) => {
+    const pin = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+    if (pin !== 0) return pin;
+    return String(b.updatedAt).localeCompare(String(a.updatedAt));
   });
 }
 
@@ -262,7 +291,7 @@ export function sortChatMessages(records: ChatMessageRecord[]): ChatMessageRecor
 export function toUiMessages(records: ChatMessageRecord[]) {
   return sortChatMessages(records).map((m) => {
     const attachments = parsePersistedAttachments(m.images ?? null);
-    return {
+    const base = {
       id: m.id,
       role: m.role as 'user' | 'assistant',
       content: m.content,
@@ -270,12 +299,34 @@ export function toUiMessages(records: ChatMessageRecord[]) {
       /** @deprecated 仅兼容旧数据展示 */
       images: attachments.filter((a) => a.kind === 'image').map((a) => a.dataUrl),
     };
+    if (m.role !== 'assistant') return base;
+    const hydrated = hydrateAssistantDeliveryContent(m.content);
+    const nextSuggestions = Array.isArray(
+      (hydrated.deliveryContext as { nextSuggestions?: unknown } | null)
+        ?.nextSuggestions
+    )
+      ? (
+          hydrated.deliveryContext as { nextSuggestions: string[] }
+        ).nextSuggestions
+      : undefined;
+    return {
+      ...base,
+      content: hydrated.content,
+      ...(hydrated.deliveryContext
+        ? { deliveryContext: hydrated.deliveryContext }
+        : {}),
+      ...(nextSuggestions?.length ? { suggestions: nextSuggestions } : {}),
+    };
   });
+}
+
+export function isPlaceholderSessionTitle(title: string | null | undefined): boolean {
+  return !title || title === '新对话' || title === '新任务';
 }
 
 export function buildSessionTitle(text: string): string {
   const trimmed = text.trim().replace(/\s+/g, ' ');
-  if (!trimmed) return '新对话';
+  if (!trimmed) return '新任务';
   return trimmed.length > 30 ? `${trimmed.slice(0, 30)}…` : trimmed;
 }
 

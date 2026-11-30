@@ -256,6 +256,23 @@ export async function readStoredPackageBuffer(
   }
 }
 
+/** 包内 HTML 体验页路径（相对 zip 根） */
+export async function listStoredPackageHtmlPaths(skillId: string): Promise<string[]> {
+  const buf = await readStoredPackageBuffer(skillId);
+  if (!buf) return [];
+  const zip = await JSZip.loadAsync(buf);
+  const paths: string[] = [];
+  for (const name of Object.keys(zip.files)) {
+    if (zip.files[name]?.dir) continue;
+    const normalized = normalizePackageInnerPath(name);
+    if (!normalized) continue;
+    const ext = path.extname(normalized).toLowerCase();
+    if (!SKILL_PACKAGE_HTML_EXT.has(ext)) continue;
+    paths.push(normalized);
+  }
+  return paths.sort();
+}
+
 export async function listStoredPackageTree(
   skillId: string
 ): Promise<SkillPackageFileNode[] | null> {

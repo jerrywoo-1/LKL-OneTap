@@ -15,6 +15,46 @@ let aiChannelColumnUnavailable = false;
 let sourceApiIdColumnReady = false;
 let sourceApiIdColumnUnavailable = false;
 
+let pinnedColumnReady = false;
+let pinnedColumnUnavailable = false;
+
+async function ensureChatSessionPinnedColumn(): Promise<boolean> {
+  if (pinnedColumnReady) return true;
+  if (pinnedColumnUnavailable) return false;
+
+  const conn = await getMysqlConnection();
+  try {
+    const [rows] = await conn.execute<RowDataPacket[]>(
+      `SELECT COUNT(*) AS cnt FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'chat_sessions' AND COLUMN_NAME = 'is_pinned'`
+    );
+    if (Number(rows[0]?.cnt) > 0) {
+      pinnedColumnReady = true;
+      return true;
+    }
+    await conn.execute(
+      `ALTER TABLE chat_sessions ADD COLUMN is_pinned TINYINT(1) NOT NULL DEFAULT 0
+       COMMENT '用户置顶' AFTER external_session_id`
+    );
+    try {
+      await conn.execute(
+        `CREATE INDEX idx_chat_session_pinned
+         ON chat_sessions (owner_type, owner_id, is_pinned, updated_at)`
+      );
+    } catch {
+      // 索引已存在时忽略
+    }
+    pinnedColumnReady = true;
+    return true;
+  } catch (err) {
+    console.warn('[chat-session] is_pinned 迁移失败:', err);
+    pinnedColumnUnavailable = true;
+    return false;
+  } finally {
+    conn.release();
+  }
+}
+
 async function ensureChatSessionSourceApiIdColumn(): Promise<boolean> {
   if (sourceApiIdColumnReady) return true;
   if (sourceApiIdColumnUnavailable) return false;
@@ -156,6 +196,7 @@ interface SessionRow extends RowDataPacket {
   ai_channel_name?: string | null;
   ai_channel_tag_color?: string | null;
   external_session_id: string | null;
+  is_pinned?: number | boolean | null;
   message_count: number;
   created_at: string;
   updated_at: string;
@@ -180,6 +221,15 @@ function mapSession(row: SessionRow): ChatSessionSummary {
     aiChannelName: row.ai_channel_name ?? null,
     aiChannelTagColor: row.ai_channel_tag_color ?? null,
     externalSessionId: row.external_session_id,
+    pinned: (() => {
+      const value = row.is_pinned as unknown;
+      if (value === true || value === 1) return true;
+      if (typeof value === 'string') {
+        const normalized = value.trim().toLowerCase();
+        return normalized === '1' || normalized === 'true';
+      }
+      return Number(value) === 1;
+    })(),
     messageCount: Number(row.message_count) || 0,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -217,13 +267,15 @@ const SESSION_FROM_JOIN = `FROM chat_sessions s
 async function sessionSelectSql(): Promise<string> {
   const hasSourceApi = await ensureChatSessionSourceApiIdColumn();
   const sourceCol = hasSourceApi ? ', s.source_api_id' : ', NULL AS source_api_id';
+  const hasPinned = await ensureChatSessionPinnedColumn();
+  const pinnedCol = hasPinned ? ', s.is_pinned' : ', 0 AS is_pinned';
   const hasAi = await ensureChatSessionAiChannelColumn();
   if (!hasAi) {
-    return `${SESSION_SELECT_FIELDS}${sourceCol}, NULL AS ai_channel_code, NULL AS ai_channel_name, NULL AS ai_channel_tag_color`;
+    return `${SESSION_SELECT_FIELDS}${sourceCol}${pinnedCol}, NULL AS ai_channel_code, NULL AS ai_channel_name, NULL AS ai_channel_tag_color`;
   }
   const hasTagColor = await ensureAiChannelTagColorColumn();
   const tagCol = hasTagColor ? ', ac.tag_color AS ai_channel_tag_color' : ", NULL AS ai_channel_tag_color";
-  return `${SESSION_SELECT_FIELDS}${sourceCol}, s.ai_channel_code, ac.channel_name AS ai_channel_name${tagCol}`;
+  return `${SESSION_SELECT_FIELDS}${sourceCol}${pinnedCol}, s.ai_channel_code, ac.channel_name AS ai_channel_name${tagCol}`;
 }
 
 export async function listChatSessions(
@@ -241,18 +293,22 @@ export async function listChatSessions(
      LEFT JOIN chat_messages m ON m.session_id = s.id
      WHERE s.owner_type = ? AND s.owner_id = ?`;
 
+    const hasPinned = await ensureChatSessionPinnedColumn();
+    const orderBy = hasPinned
+      ? 'ORDER BY s.is_pinned DESC, s.updated_at DESC'
+      : 'ORDER BY s.updated_at DESC';
     const [rows] = channel
       ? await conn.execute<SessionRow[]>(
           `${baseSql} AND s.channel = ?
      GROUP BY s.id
-     ORDER BY s.updated_at DESC
+     ${orderBy}
      LIMIT 50`,
           [owner.ownerType, owner.ownerId, channel]
         )
       : await conn.execute<SessionRow[]>(
           `${baseSql}
      GROUP BY s.id
-     ORDER BY s.updated_at DESC
+     ${orderBy}
      LIMIT 50`,
           [owner.ownerType, owner.ownerId]
         );
@@ -303,7 +359,7 @@ export async function createChatSession(
   }
 ): Promise<ChatSessionSummary> {
   const id = randomUUID();
-  const title = (params.title || '新对话').slice(0, 200);
+  const title = (params.title || '新任务').slice(0, 200);
   const sourceApiId = params.sourceApiId?.trim().slice(0, 128) || null;
   const hasAiCol = await ensureChatSessionAiChannelColumn();
   const hasSourceApiCol = await ensureChatSessionSourceApiIdColumn();
@@ -536,31 +592,47 @@ export async function appendChatMessages(
 export async function updateChatSessionMeta(
   sessionId: string,
   owner: ChatOwner,
-  patch: { title?: string; externalSessionId?: string }
+  patch: {
+    title?: string;
+    externalSessionId?: string;
+    pinned?: boolean;
+  }
 ): Promise<boolean> {
-  if (patch.title === undefined && patch.externalSessionId === undefined) return true;
+  const hasPinned = typeof patch.pinned === 'boolean';
+  if (
+    patch.title === undefined &&
+    patch.externalSessionId === undefined &&
+    !hasPinned
+  ) {
+    return true;
+  }
 
+  if (hasPinned) await ensureChatSessionPinnedColumn();
   const conn = await getMysqlConnection();
   try {
-    const whereParams = [sessionId, owner.ownerType, owner.ownerId] as const;
-    const [result] =
-      patch.title !== undefined && patch.externalSessionId !== undefined
-        ? await conn.execute<ResultSetHeader>(
-            `UPDATE chat_sessions SET title = ?, external_session_id = ?, updated_at = CURRENT_TIMESTAMP
-     WHERE id = ? AND owner_type = ? AND owner_id = ?`,
-            [patch.title.slice(0, 200), patch.externalSessionId || null, ...whereParams]
-          )
-        : patch.title !== undefined
-          ? await conn.execute<ResultSetHeader>(
-              `UPDATE chat_sessions SET title = ?, updated_at = CURRENT_TIMESTAMP
-     WHERE id = ? AND owner_type = ? AND owner_id = ?`,
-              [patch.title.slice(0, 200), ...whereParams]
-            )
-          : await conn.execute<ResultSetHeader>(
-              `UPDATE chat_sessions SET external_session_id = ?, updated_at = CURRENT_TIMESTAMP
-     WHERE id = ? AND owner_type = ? AND owner_id = ?`,
-              [patch.externalSessionId || null, ...whereParams]
-            );
+    const sets: string[] = [];
+    const args: (string | number | null)[] = [];
+    if (patch.title !== undefined) {
+      sets.push('title = ?');
+      args.push(patch.title.slice(0, 200));
+    }
+    if (patch.externalSessionId !== undefined) {
+      sets.push('external_session_id = ?');
+      args.push(patch.externalSessionId || null);
+    }
+    if (hasPinned) {
+      sets.push('is_pinned = ?');
+      args.push(patch.pinned ? 1 : 0);
+    }
+    if (patch.externalSessionId !== undefined) {
+      sets.push('updated_at = CURRENT_TIMESTAMP');
+    }
+    args.push(sessionId, owner.ownerType, owner.ownerId);
+    const [result] = await conn.execute<ResultSetHeader>(
+      `UPDATE chat_sessions SET ${sets.join(', ')}
+       WHERE id = ? AND owner_type = ? AND owner_id = ?`,
+      args as (string | number | null)[]
+    );
     return result.affectedRows > 0;
   } finally {
     conn.release();

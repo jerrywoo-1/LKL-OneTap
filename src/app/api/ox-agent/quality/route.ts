@@ -21,6 +21,11 @@ const createSchema = z.object({
       reranked: z.boolean().optional(),
       followupResolved: z.boolean().optional(),
       answerMode: z.string().optional(),
+      routedSkillId: z.string().optional(),
+      connectors: z.array(z.string()).optional(),
+      toolsUsed: z.array(z.string()).optional(),
+      kind: z.enum(['rag', 'task']).optional(),
+      durationSec: z.number().optional(),
       citations: z
         .array(
           z.object({

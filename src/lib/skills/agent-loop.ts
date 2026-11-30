@@ -96,6 +96,7 @@ import { recordSkillInvocation } from '@/lib/skills/skill-invocation-log';
 import {
   buildCodedReconTools,
   canAutoResumeReconJob,
+  defaultTaskTypeForDownloadCenterSkill,
   isReconWorkflowSkill,
   reconPollSliceMs,
 } from '@/lib/skills/recon-workflow';
@@ -507,7 +508,8 @@ function explainGatewayFailure(code?: string, error?: string): string {
     return [
       '',
       '**说明**：`OP90001` 来自拉卡拉开放平台网关（常见：上游异常、签名/证书与环境不匹配、或必填参数不符合档案）。',
-      '请核对凭证组合「开发参数.env」与 AppID/证书是否同属同一环境；也可到「调试」用同一参数试跑。',
+      '若本 Skill 走「平台体验参数」：请到运营台「体验参数配置」核对 AppID、证书序列号、私钥是否为**同一套测试证书**，并与测试网关匹配。',
+      '若走用户凭证组合：请核对「开发参数.env」与 AppID/证书同属测试或生产；也可到「调试」用同一参数试跑。',
       '核对后再点「重新开始」。重复点「继续」不会绕过这次网关错误。',
     ].join('\n');
   }
@@ -799,12 +801,14 @@ export async function tryRunAgentLoop(params: {
       !(slots as Record<string, string>).taskType &&
       (turnIntent.kind === 'new_delivery' ||
         messageWantsNewDelivery(slotSource)) &&
-      (def.id === 'recon-download-center' ||
+      (isReconWorkflowSkill(def.id) ||
         def.category === 'recon' ||
-        /对账|账单|nbill/i.test(def.id + def.displayName))
+        def.category === '对账结算' ||
+        /对账|账单|结算|分账|nbill/i.test(def.id + def.displayName))
     ) {
-      slots.taskType = 'TRAN_DETAIL';
-      emit('缺省 taskType=TRAN_DETAIL（未指明明细/汇总）', '槽位');
+      const fallback = defaultTaskTypeForDownloadCenterSkill(def.id);
+      slots.taskType = fallback;
+      emit(`缺省 taskType=${fallback}（未指明明细/汇总）`, '槽位');
     }
     if (slots.taskType) {
       const nt = normalizeNbillTaskType(slots.taskType);
@@ -905,9 +909,9 @@ export async function tryRunAgentLoop(params: {
     };
   }
 
-  // T04：对账低置信澄清（禁止静默默认年月/类型）
+  // T04：下载中心产品组低置信澄清（禁止静默默认年月/类型）
   if (
-    def.id === 'recon-download-center' &&
+    isReconWorkflowSkill(def.id) &&
     (turnIntent.kind === 'new_delivery' || turnIntent.kind === 'execute_tools') &&
     !isSkillContinue(message) &&
     !isSkillConfirm(message) &&
@@ -952,9 +956,9 @@ export async function tryRunAgentLoop(params: {
     }
   }
 
-  // 澄清续答 / 对账 GENERATE 路由：确保进入 AgentLoop（勿被 other 挡回 RAG）
+  // 澄清续答 / 下载中心 GENERATE 路由：确保进入 AgentLoop（勿被 other 挡回 RAG）
   if (
-    def.id === 'recon-download-center' &&
+    isReconWorkflowSkill(def.id) &&
     (ctx.pendingClarify ||
       intentForReconciliation(intentMessage, ctx as Record<string, unknown>) ===
         'GENERATE')
@@ -1716,6 +1720,7 @@ export async function tryRunAgentLoop(params: {
         maxAmountFen: def.max_amount_fen,
         profileId: params.credentials?.profileId ?? null,
         ownerUserId: params.credentials?.ownerUserId,
+        gatewayEnv: params.credentials?.gatewayEnv ?? null,
       });
       if (built.error) {
         step.status = 'failed';

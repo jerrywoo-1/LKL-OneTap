@@ -499,6 +499,53 @@ async function assertAssetOwned(
   }
 }
 
+/** 仅清除同一网关环境下的默认标记（测/产可各有一个默认） */
+async function clearDefaultProfilesForGatewayEnv(
+  ownerUserId: string,
+  gatewayEnv: 'test' | 'prod',
+  exceptId?: number | null
+): Promise<void> {
+  const profiles = await listCredentialProfiles({ ownerUserId });
+  const ids = profiles
+    .filter(
+      (p) =>
+        p.gateway_env === gatewayEnv &&
+        p.is_default &&
+        (exceptId == null || p.id !== exceptId)
+    )
+    .map((p) => p.id);
+  if (!ids.length) return;
+  const conn = await getMysqlConnection();
+  try {
+    await conn.execute(
+      `UPDATE ox_credential_profiles
+       SET is_default = 0
+       WHERE owner_user_id = ? AND id IN (${ids.map(() => '?').join(',')})`,
+      [ownerUserId, ...ids]
+    );
+  } finally {
+    conn.release();
+  }
+}
+
+async function resolveProfileGatewayEnv(
+  ownerUserId: string,
+  developerAssetId?: number | null,
+  fallbackProfileId?: number | null
+): Promise<'test' | 'prod'> {
+  if (developerAssetId != null) {
+    const asset = await getCredentialAssetRaw(developerAssetId, ownerUserId);
+    if (asset?.category === 'developer') {
+      return normalizeCredentialGatewayEnv(asset.fields?.env);
+    }
+  }
+  if (fallbackProfileId != null) {
+    const cur = await getCredentialProfileById(fallbackProfileId, ownerUserId);
+    if (cur) return cur.gateway_env || 'test';
+  }
+  return 'test';
+}
+
 export async function createCredentialProfile(input: {
   ownerUserId: string;
   name: string;
@@ -514,14 +561,16 @@ export async function createCredentialProfile(input: {
   await assertAssetOwned(input.orgAssetId, input.ownerUserId, 'org');
   await assertAssetOwned(input.developerAssetId, input.ownerUserId, 'developer');
 
+  if (input.is_default) {
+    const env = await resolveProfileGatewayEnv(
+      input.ownerUserId,
+      input.developerAssetId
+    );
+    await clearDefaultProfilesForGatewayEnv(input.ownerUserId, env);
+  }
+
   const conn = await getMysqlConnection();
   try {
-    if (input.is_default) {
-      await conn.execute(
-        `UPDATE ox_credential_profiles SET is_default = 0 WHERE owner_user_id = ?`,
-        [input.ownerUserId]
-      );
-    }
     const [result] = await conn.execute<ResultSetHeader>(
       `INSERT INTO ox_credential_profiles
        (owner_user_id, name, merchant_asset_id, org_asset_id, developer_asset_id, is_default, is_enabled, remark)
@@ -561,14 +610,17 @@ export async function updateCredentialProfile(
   await assertAssetOwned(input.orgAssetId, ownerUserId, 'org');
   await assertAssetOwned(input.developerAssetId, ownerUserId, 'developer');
 
+  if (input.is_default) {
+    const env = await resolveProfileGatewayEnv(
+      ownerUserId,
+      input.developerAssetId,
+      id
+    );
+    await clearDefaultProfilesForGatewayEnv(ownerUserId, env, id);
+  }
+
   const conn = await getMysqlConnection();
   try {
-    if (input.is_default) {
-      await conn.execute(
-        `UPDATE ox_credential_profiles SET is_default = 0 WHERE owner_user_id = ?`,
-        [ownerUserId]
-      );
-    }
     await conn.execute(
       `UPDATE ox_credential_profiles
        SET name = ?, merchant_asset_id = ?, org_asset_id = ?, developer_asset_id = ?,
@@ -627,23 +679,38 @@ export async function getDefaultCredentialProfileId(
   }
 }
 
+/**
+ * 按网关环境选凭证组合：优先该环境下的默认组合，否则任一已启用且绑齐商户+开发参数的组合。
+ */
+export async function getCredentialProfileIdForGatewayEnv(
+  ownerUserId: string,
+  gatewayEnv: 'test' | 'prod'
+): Promise<number | null> {
+  const profiles = await listCredentialProfiles({
+    ownerUserId,
+    enabledOnly: true,
+  });
+  const matched = profiles.filter((p) => p.gateway_env === gatewayEnv);
+  const preferred =
+    matched.find(
+      (p) => p.is_default && p.merchant_asset_id && p.developer_asset_id
+    ) ||
+    matched.find((p) => p.merchant_asset_id && p.developer_asset_id);
+  return preferred?.id ?? null;
+}
+
 export async function setCredentialProfileDefault(
   id: number,
   ownerUserId: string
 ): Promise<void> {
   await ensureCredentialTables();
+  const profile = await getCredentialProfileById(id, ownerUserId);
+  if (!profile) throw new Error('组合不存在');
+  if (!profile.is_enabled) throw new Error('已禁用的组合不能设为默认');
+  const env = profile.gateway_env || 'test';
+  await clearDefaultProfilesForGatewayEnv(ownerUserId, env, id);
   const conn = await getMysqlConnection();
   try {
-    const [rows] = await conn.execute<RowDataPacket[]>(
-      `SELECT is_enabled FROM ox_credential_profiles WHERE id = ? AND owner_user_id = ?`,
-      [id, ownerUserId]
-    );
-    if (!rows[0]) throw new Error('组合不存在');
-    if (!rows[0].is_enabled) throw new Error('已禁用的组合不能设为默认');
-    await conn.execute(
-      `UPDATE ox_credential_profiles SET is_default = 0 WHERE owner_user_id = ?`,
-      [ownerUserId]
-    );
     await conn.execute(
       `UPDATE ox_credential_profiles SET is_default = 1 WHERE id = ? AND owner_user_id = ?`,
       [id, ownerUserId]

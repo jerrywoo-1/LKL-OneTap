@@ -376,13 +376,13 @@ export function PlatformAgentOpenPanel({
       });
       const data = await res.json();
       if (!data.success) {
-        toast.error(data.message || '开通失败');
+        toast.error(data.message || '授权失败');
         return;
       }
-      toast.success('已开通');
+      toast.success('已授权给应用');
       await loadEntitledForApp(catalogAppId);
     } catch {
-      toast.error('开通失败');
+      toast.error('授权失败');
     } finally {
       setEntitling(null);
     }
@@ -562,7 +562,7 @@ export function PlatformAgentOpenPanel({
       return;
     }
     if (!docsAgentId && docsEntitled.length === 0) {
-      toast.error('请先在 Agents 目录为该应用开通 OxAgent');
+      toast.error('请先在 Agents 目录为该应用授权 OxAgent');
       onSectionChange?.('catalog');
       return;
     }
@@ -666,9 +666,9 @@ export function PlatformAgentOpenPanel({
         <Card>
           <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 space-y-0">
             <div>
-              <CardTitle className="text-base">可开通 OxAgent</CardTitle>
+              <CardTitle className="text-base">可授权 OxAgent</CardTitle>
               <CardDescription>
-                选择应用后开通已上架的 OxAgent；开通后可在 Playground 试跑。
+                请先在「工具 → 专家」开通账号，再选择应用授权；授权后可在 Playground 试跑。
               </CardDescription>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -758,9 +758,9 @@ export function PlatformAgentOpenPanel({
                         {entitling === item.id ? (
                           <Loader2 className="h-4 w-4 animate-spin" />
                         ) : entitled ? (
-                          '已开通'
+                          '已授权'
                         ) : (
-                          '开通'
+                          '授权给应用'
                         )}
                       </Button>
                     </li>
@@ -778,8 +778,8 @@ export function PlatformAgentOpenPanel({
             <CardHeader>
               <CardTitle className="text-base">对接步骤</CardTitle>
               <CardDescription>
-                1）在「APP & Keys」创建应用并保存 oxak_ Key → 2）开通至少一个 OxAgent →
-                3）调用 Chat SSE（多轮带回 session_id）。MCP 请到侧栏「MCP Servers」。
+                1）在「工具 → 专家」开通账号 → 2）「APP & Keys」创建应用并保存 oxak_ Key →
+                3）授权至少一个 OxAgent → 4）调用 Chat SSE（多轮带回 session_id）。MCP 见侧栏。
               </CardDescription>
             </CardHeader>
           </Card>

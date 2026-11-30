@@ -39,7 +39,21 @@ export type RagProviderConfig = {
   history_isolation: RagHistoryIsolation;
   enable_guide_summarize: boolean;
   enable_scenario_locked: boolean;
+  /**
+   * 是否连接系统 RAG 知识库（场景专家 config_values.use_rag）。
+   * 缺省 true；false 时仅用人设 / Skill 指引对话，不跑检索。
+   */
+  use_rag: boolean;
 };
+
+/** 场景专家：是否连接系统知识库（缺省开启） */
+export function parseAgentUseRag(
+  raw: Record<string, string | number | boolean> | null | undefined
+): boolean {
+  const v = raw?.use_rag;
+  if (v === false || v === 0 || v === '0' || v === 'false') return false;
+  return true;
+}
 
 /** 知识条目来源：manual 手工；api_config API 档案；url 在线链接 */
 export type RagDocumentSourceType = 'manual' | 'api_config' | 'url';
@@ -104,6 +118,7 @@ export function parseRagChatConfig(
   | 'system_prompt_extra'
   | 'answer_style'
   | 'knowledge_domains'
+  | 'use_rag'
 > {
   const cfg = raw || {};
   const styleRaw = String(cfg.answer_style || 'balanced').trim();
@@ -117,6 +132,7 @@ export function parseRagChatConfig(
     system_prompt_extra: String(cfg.system_prompt_extra || '').trim().slice(0, 4000),
     answer_style,
     knowledge_domains: null,
+    use_rag: parseAgentUseRag(cfg),
   };
 }
 
@@ -149,6 +165,7 @@ export function parseRagProviderConfig(
     history_isolation: 'balanced',
     enable_guide_summarize: true,
     enable_scenario_locked: true,
+    use_rag: chat.use_rag,
   };
 }
 

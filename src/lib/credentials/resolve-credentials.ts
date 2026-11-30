@@ -139,7 +139,7 @@ export async function resolveSkillExecutionCredentials(options: {
       credentials: null,
       error:
         exp.error ||
-        '未配置凭证组合，且平台体验参数不可用。请在「凭证」中创建组合。',
+        '未配置凭证组合，且平台体验参数不可用。请在「工具 → 连接器 → 拉卡拉开放平台 → 凭证组合」创建组合。',
     };
   }
 
@@ -154,19 +154,25 @@ export async function resolveSkillExecutionCredentials(options: {
       serial_no: c.serial_no,
       private_key: c.private_key,
       sm4_key: c.sm4_key || '',
+      // 体验参数固定打测试网关
+      env: 'test',
     },
     developerSchema
   );
 
+  const credentials = buildExecutionCredentials(
+    merchantFields,
+    {},
+    developerFields,
+    merchantSchema,
+    orgSchema,
+    developerSchema
+  );
+  // 双保险：体验参数集不允许落到 prod
+  credentials.env = 'test';
+
   return {
     source: 'experience',
-    credentials: buildExecutionCredentials(
-      merchantFields,
-      {},
-      developerFields,
-      merchantSchema,
-      orgSchema,
-      developerSchema
-    ),
+    credentials,
   };
 }

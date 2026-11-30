@@ -1,3 +1,5 @@
+import { skillAllowedByAgentScope } from '@/lib/ai-agent-skill-scope';
+import { resolveAgentSkillScopeForChannel } from '@/lib/ai-agent-skill-scope-server';
 import {
   runCounterCheckoutTurn,
   skillToolDisplayName,
@@ -11,10 +13,13 @@ import {
   getSkillDefinition,
   isSkillEnabled,
 } from '@/lib/skills/skill-definition-store';
+import { isUserSkillEnabled } from '@/lib/skills/user-enable-store';
 import {
   isGuidanceSkill,
+  resolveSkillConnectors,
   type SkillDefinition,
 } from '@/lib/skills/skill-definition';
+import { assertSkillConnectorsReady } from '@/lib/skills/skill-connector-gate';
 import { AUTO_SKILL_ID, isAutoSkillId, SPREADSHEET_QA_SKILL_ID } from '@/lib/skills/constants';
 import { buildSheetAnalysisSummary } from '@/lib/skills/artifact/summarize-sheet-analysis';
 import {
@@ -31,7 +36,11 @@ import type {
 } from '@/lib/skills/types';
 import type { HistoryItem } from '@/lib/rag/resolve-followup';
 import type { RagProviderConfig } from '@/lib/rag/types';
-import { streamGuidanceOnlyAnswer, streamRagAnswer } from '@/lib/rag/stream-answer';
+import {
+  streamAgentOnlyAnswer,
+  streamGuidanceOnlyAnswer,
+  streamRagAnswer,
+} from '@/lib/rag/stream-answer';
 import {
   guidanceRagStepLabel,
   resolveGuidanceRagMode,
@@ -42,24 +51,47 @@ import {
   prependCredentialTip,
   resolveLabaoSkillCredentialBinding,
 } from '@/lib/skills/labao-credentials';
+import { listStoredPackageHtmlPaths } from '@/lib/skills/skill-package-storage';
+import {
+  parseRemoteMcpSkillBinding,
+  skillRequestsRemoteMcpConnector,
+  streamRemoteMcpGuidanceTurn,
+} from '@/lib/skills/guidance-remote-mcp-turn';
+import {
+  composeMessageWithAttachmentText,
+  materializeChatAttachments,
+} from '@/lib/chat-attachment-materialize';
+import {
+  packageHtmlDeliveryOverride,
+  rewriteWorkbuddyWorkbenchUrls,
+} from '@/lib/skills/package-html-link';
 
-function buildGuidanceSystemExtra(def: SkillDefinition): string {
-  const body = (def.instructions || def.description || '').trim().slice(0, 12000);
-  if (!body) return '';
+function buildGuidanceSystemExtra(
+  def: SkillDefinition,
+  htmlPaths: string[] = []
+): string {
+  const override = packageHtmlDeliveryOverride(htmlPaths);
+  const raw = (def.instructions || def.description || '').trim();
+  const body = raw.slice(0, Math.max(0, 11000 - override.length));
+  if (!body && !override) return '';
   return [
     `【当前 Skill：${def.displayName}】`,
     '请优先遵循以下 Skill 指引回答与协助用户；不要声称已调用未配置的支付/开放平台 API。',
     '若指引与平台知识库冲突，以指引中的业务流程为准，并以知识库核对接口细节。',
-    '',
+    '【排版】使用 Markdown；标题、列表、段落之间必须换行，禁止无换行整段输出。',
+    override,
     body,
-  ].join('\n');
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
 function withSkillGuidanceConfig(
   config: RagProviderConfig,
-  def: SkillDefinition
+  def: SkillDefinition,
+  htmlPaths: string[] = []
 ): RagProviderConfig {
-  const extra = buildGuidanceSystemExtra(def);
+  const extra = buildGuidanceSystemExtra(def, htmlPaths);
   if (!extra) return config;
   const merged = [config.system_prompt_extra, extra]
     .map((s) => String(s || '').trim())
@@ -147,7 +179,11 @@ async function executeSkill(
     return looped;
   }
 
-  if (def.kind === 'template' && (def.template === 'counter-checkout' || def.id === 'counter-checkout')) {
+  // 兼容旧 kind=template 数据；产品组已迁标准包（assembled），走通用 AgentLoop / assembled
+  if (
+    def.kind === 'template' &&
+    (def.template === 'counter-checkout' || def.id === 'counter-checkout')
+  ) {
     return runCounterCheckoutTurn({ message, context, credentials });
   }
 
@@ -173,7 +209,14 @@ function applyCredentialNotice(
   if (binding.tip) {
     out.credentialTip = binding.tip;
     out.content = prependCredentialTip(turn.content, binding.tip);
-    out.steps = [`凭证：回退体验参数`, ...(turn.steps || [])];
+    out.steps = [
+      binding.source === 'experience'
+        ? `凭证：平台体验参数（测试）`
+        : `凭证：回退体验参数`,
+      ...(turn.steps || []),
+    ];
+  } else if (binding.source === 'experience') {
+    out.steps = [`凭证：平台体验参数（测试）`, ...(turn.steps || [])];
   } else if (binding.source === 'profile' && binding.profileId != null) {
     out.steps = [
       `凭证：默认组合 #${binding.profileId}`,
@@ -185,14 +228,83 @@ function applyCredentialNotice(
 
 function pipeStream(
   source: ReadableStream,
-  controller: ReadableStreamDefaultController<Uint8Array>
+  controller: ReadableStreamDefaultController<Uint8Array>,
+  rewriteContent?: (text: string) => string
 ): Promise<void> {
   const reader = source.getReader();
+  if (!rewriteContent) {
+    return (async () => {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        controller.enqueue(value);
+      }
+    })();
+  }
+
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+  let pending = '';
+  let urlHold = '';
+  const rewriteHeld = (content: string, flush: boolean) => {
+    const combined = urlHold + content;
+    if (!flush) {
+      const idx = combined.search(/https?:\/\/\S*$/i);
+      if (idx >= 0 && !/workbuddy\.host/i.test(combined.slice(idx))) {
+        urlHold = combined.slice(idx);
+        return rewriteContent(combined.slice(0, idx));
+      }
+    }
+    urlHold = '';
+    return rewriteContent(combined);
+  };
+  const emitBlock = (block: string, flushUrl: boolean) => {
+    const trimmed = block.trim();
+    if (!trimmed) return;
+    if (!trimmed.startsWith('data:')) {
+      controller.enqueue(encoder.encode(`${block}\n\n`));
+      return;
+    }
+    const payload = trimmed.slice(5).trim();
+    if (payload === '[DONE]') {
+      if (urlHold) {
+        controller.enqueue(
+          encoder.encode(
+            `data: ${JSON.stringify({ content: rewriteContent(urlHold) })}\n\n`
+          )
+        );
+        urlHold = '';
+      }
+      controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+      return;
+    }
+    try {
+      const obj = JSON.parse(payload) as { content?: unknown };
+      if (typeof obj.content === 'string') {
+        obj.content = rewriteHeld(obj.content, flushUrl);
+      }
+      controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
+    } catch {
+      controller.enqueue(encoder.encode(`${block}\n\n`));
+    }
+  };
+
   return (async () => {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      controller.enqueue(value);
+      pending += decoder.decode(value, { stream: true });
+      const parts = pending.split('\n\n');
+      pending = parts.pop() ?? '';
+      for (const part of parts) emitBlock(part, false);
+    }
+    if (pending.trim()) emitBlock(pending, true);
+    else if (urlHold) {
+      controller.enqueue(
+        encoder.encode(
+          `data: ${JSON.stringify({ content: rewriteContent(urlHold) })}\n\n`
+        )
+      );
     }
   })();
 }
@@ -209,6 +321,9 @@ export async function runSkillAwareChat(params: {
   skillContext?: unknown;
   /** 登录用户 id；用于解析默认凭证组合 */
   ownerUserId?: string | null;
+  /** 当前专家 channel；用于 Skill 白名单 */
+  channelCode?: string | null;
+  attachments?: import('@/lib/chat-attachments').ChatAttachment[] | null;
 }): Promise<ReadableStream> {
   const rawSkillId = params.skillId?.trim() || '';
   if (!rawSkillId) {
@@ -216,11 +331,24 @@ export async function runSkillAwareChat(params: {
       message: params.message,
       history: params.history,
       config: params.config,
+      attachments: params.attachments,
     });
   }
 
   const context = parseSkillContext(params.skillContext);
   const encoder = new TextEncoder();
+  const chatAttachments = Array.isArray(params.attachments)
+    ? params.attachments
+    : [];
+  /** Skill / MCP 路径：把可抽正文注入 message，避免模型误判「无附件」 */
+  let skillMessage = params.message;
+  if (chatAttachments.length) {
+    const materialized = await materializeChatAttachments(chatAttachments);
+    skillMessage = composeMessageWithAttachmentText(
+      params.message,
+      materialized
+    );
+  }
 
   let skillId = rawSkillId;
   let route: SkillRouteResult | null = null;
@@ -231,6 +359,8 @@ export async function runSkillAwareChat(params: {
       context,
       config: params.config,
       history: params.history,
+      ownerUserId: params.ownerUserId,
+      channelCode: params.channelCode,
     });
     skillId = route.skillId || '';
 
@@ -257,6 +387,7 @@ export async function runSkillAwareChat(params: {
               message: params.message,
               history: params.history,
               config: params.config,
+              attachments: params.attachments,
             });
             await pipeStream(rag, controller);
             controller.close();
@@ -277,6 +408,7 @@ export async function runSkillAwareChat(params: {
       message: params.message,
       history: params.history,
       config: params.config,
+      attachments: params.attachments,
     });
   }
 
@@ -296,8 +428,104 @@ export async function runSkillAwareChat(params: {
     });
   }
 
-  // 指导类 Skill：无 API 工具，将 SKILL.md 指引注入对话后走知识库
+  if (
+    params.ownerUserId &&
+    !(await isUserSkillEnabled(params.ownerUserId, skillId))
+  ) {
+    return new ReadableStream({
+      start(controller) {
+        const enqueue = (obj: unknown) => {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
+        };
+        enqueue({
+          content:
+            '所选技能尚未为当前账号开通。请到「工具 → 技能」开通后再试，或将 Skill 切回「无」/「Auto」。',
+        });
+        controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+        controller.close();
+      },
+    });
+  }
+
+  {
+    const skillScope = await resolveAgentSkillScopeForChannel(params.channelCode);
+    if (!skillAllowedByAgentScope(skillId, skillScope)) {
+      return new ReadableStream({
+        start(controller) {
+          const enqueue = (obj: unknown) => {
+            controller.enqueue(
+              encoder.encode(`data: ${JSON.stringify(obj)}\n\n`)
+            );
+          };
+          enqueue({
+            content:
+              '所选技能不在当前专家的可用范围内。请切换 Skill，或由运营在专家配置中开放该技能。',
+          });
+          controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+          controller.close();
+        },
+      });
+    }
+  }
+
+  // 指导类 Skill：无 API 工具，将 SKILL.md 指引注入对话后走知识库。
+  // 声明 connectors / connector_id 时走已开通远程 MCP（与编排共用连接器门闩）。
   if (isGuidanceSkill(def)) {
+    const mcpBinding = parseRemoteMcpSkillBinding(def);
+    if (mcpBinding && skillRequestsRemoteMcpConnector(def)) {
+      const mcpGate = await assertSkillConnectorsReady({
+        def: {
+          ...def,
+          connectors: mcpBinding.connectorIds,
+        },
+        ownerUserId: params.ownerUserId,
+      });
+      if (!mcpGate.ok && mcpGate.message) {
+        return new ReadableStream({
+          start(controller) {
+            const enqueue = (obj: unknown) => {
+              controller.enqueue(
+                encoder.encode(`data: ${JSON.stringify(obj)}\n\n`)
+              );
+            };
+            enqueue({
+              meta: {
+                answerMode: 'skill_guidance',
+                kind: 'task',
+                skillId,
+                steps: ['连接器未就绪'],
+                connectors: mcpGate.connectorIds,
+                routedSkillId: skillId,
+              },
+            });
+            enqueue({ content: mcpGate.message });
+            controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+            controller.close();
+          },
+        });
+      }
+      return streamRemoteMcpGuidanceTurn({
+        message: skillMessage,
+        history: params.history,
+        config: params.config,
+        skillId,
+        displayName: def.displayName || skillId,
+        instructions: def.instructions || def.description || '',
+        ownerUserId: params.ownerUserId,
+        routeReason: route?.reason,
+        binding: mcpBinding,
+        attachments: chatAttachments,
+      });
+    }
+    // 未绑 MCP 时仍可能按 WorkBuddy 指引索要本机路径；有聊天附件时显式覆盖
+    if (chatAttachments.length) {
+      skillMessage = [
+        skillMessage,
+        '【聊天宿主说明】附件已由用户在网页上传，没有本机文件路径，也无法执行 xparse-cli。请基于上方附件摘录/说明作答；若必须 OCR/结构化解析，请提示用户开通「工具 → 连接器 → 合合 TextIn」。不要要求用户提供 ./xxx.pdf。',
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+    }
     const skillLabel = def.displayName || 'Skill';
     const routeMeta = route
       ? {
@@ -312,9 +540,16 @@ export async function runSkillAwareChat(params: {
           skillRouteMethod: 'manual' as const,
           skillRouteReason: '用户指定 Skill',
         };
-    const guidedConfig = withSkillGuidanceConfig(params.config, def);
+    const packageHtmlPaths = await listStoredPackageHtmlPaths(skillId);
+    const guidedConfig = withSkillGuidanceConfig(
+      params.config,
+      def,
+      packageHtmlPaths
+    );
     const ragMode = resolveGuidanceRagMode(def);
-    const useRag = shouldUseRagForGuidanceSkill(params.message, ragMode);
+    const agentUseRag = params.config.use_rag !== false;
+    const useRag =
+      agentUseRag && shouldUseRagForGuidanceSkill(params.message, ragMode);
     const ragConfig = withSkillKnowledgeDomains(guidedConfig, def);
     return new ReadableStream({
       async start(controller) {
@@ -347,13 +582,20 @@ export async function runSkillAwareChat(params: {
                 message: params.message,
                 history: params.history,
                 config: ragConfig,
+                attachments: chatAttachments,
               })
             : await streamGuidanceOnlyAnswer({
-                message: params.message,
+                message: skillMessage,
                 history: params.history,
                 config: guidedConfig,
               });
-          await pipeStream(stream, controller);
+          await pipeStream(
+            stream,
+            controller,
+            packageHtmlPaths.length
+              ? (text) => rewriteWorkbuddyWorkbenchUrls(text, packageHtmlPaths)
+              : undefined
+          );
           controller.close();
         } catch (error) {
           const msg = error instanceof Error ? error.message : '回答失败';
@@ -365,17 +607,25 @@ export async function runSkillAwareChat(params: {
     });
   }
 
-  // 讲解类问题走 RAG（模板与组装均可；注入 Skill 指引）
+  // 讲解类问题走 RAG（模板与组装均可；注入 Skill 指引）；专家关闭知识库时仅人设/指引
   if (
     /怎么用|如何对接|参数说明|什么意思|文档|字段含义|接口说明|怎么接入|对接流程/.test(
       params.message
     )
   ) {
     const guided = withSkillGuidanceConfig(params.config, def);
+    if (params.config.use_rag === false) {
+      return streamGuidanceOnlyAnswer({
+        message: skillMessage,
+        history: params.history,
+        config: guided,
+      });
+    }
     return streamRagAnswer({
       message: params.message,
       history: params.history,
       config: withSkillKnowledgeDomains(guided, def),
+      attachments: chatAttachments,
     });
   }
 
@@ -420,6 +670,42 @@ export async function runSkillAwareChat(params: {
         skillRouteReason: composeStep || '用户指定 Skill',
       };
 
+  const skillConnectors = resolveSkillConnectors(effectiveDef);
+
+  // 编排出站前：声明的连接器必须已开通（缺则引导，禁止裸调网关）
+  {
+    const gate = await assertSkillConnectorsReady({
+      def: effectiveDef,
+      ownerUserId: params.ownerUserId,
+    });
+    if (!gate.ok && gate.message) {
+      return new ReadableStream({
+        start(controller) {
+          const enqueue = (obj: unknown) => {
+            controller.enqueue(
+              encoder.encode(`data: ${JSON.stringify(obj)}\n\n`)
+            );
+          };
+          enqueue({
+            meta: {
+              answerMode: 'skill',
+              kind: 'task',
+              skillId: effectiveSkillId,
+              steps: ['连接器未就绪'],
+              connectors: gate.connectorIds.length
+                ? gate.connectorIds
+                : skillConnectors,
+              ...routeMeta,
+            },
+          });
+          enqueue({ content: gate.message });
+          controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+          controller.close();
+        },
+      });
+    }
+  }
+
   return new ReadableStream({
     async start(controller) {
       const enqueue = (obj: unknown) => {
@@ -435,6 +721,7 @@ export async function runSkillAwareChat(params: {
       };
 
       const liveSteps: string[] = [];
+      const toolsUsedAcc: string[] = [];
       const pushLiveStep = (
         step: string,
         toolName?: string,
@@ -457,6 +744,8 @@ export async function runSkillAwareChat(params: {
             kind: 'task',
             skillId: effectiveSkillId,
             steps: [...liveSteps],
+            connectors: skillConnectors,
+            toolsUsed: toolsUsedAcc.length ? [...toolsUsedAcc] : undefined,
             ...routeMeta,
           },
         });
@@ -481,7 +770,33 @@ export async function runSkillAwareChat(params: {
 
         const binding = await resolveLabaoSkillCredentialBinding({
           ownerUserId: params.ownerUserId,
+          credentialsSource: effectiveDef.credentials_source,
+          skillConnectors: resolveSkillConnectors(effectiveDef),
+          message: params.message,
         });
+        if (binding.source === 'experience') {
+          const envTag =
+            binding.gatewayEnv === 'prod' ? '生产' : '测试';
+          pushLiveStep(
+            `凭证：平台体验参数（${envTag}）`,
+            '体验参数',
+            'understanding'
+          );
+        } else if (binding.profileId != null) {
+          const envTag =
+            binding.gatewayEnv === 'prod'
+              ? '生产'
+              : binding.gatewayEnv === 'test'
+                ? '测试'
+                : null;
+          pushLiveStep(
+            envTag
+              ? `凭证：组合 #${binding.profileId}（${envTag} · ${binding.lakalaConnectorId || 'lakala-open'}）`
+              : `凭证：组合 #${binding.profileId}`,
+            '凭证组合',
+            'understanding'
+          );
+        }
         let turn = applyCredentialNotice(
           await executeSkill(
             effectiveSkillId,
@@ -490,6 +805,8 @@ export async function runSkillAwareChat(params: {
             {
               ownerUserId: binding.ownerUserId,
               profileId: binding.profileId,
+              gatewayEnv: binding.gatewayEnv,
+              lakalaConnectorId: binding.lakalaConnectorId,
             },
             params.config,
             (ev) => {
@@ -557,6 +874,8 @@ export async function runSkillAwareChat(params: {
               {
                 ownerUserId: binding.ownerUserId,
                 profileId: binding.profileId,
+                gatewayEnv: binding.gatewayEnv,
+                lakalaConnectorId: binding.lakalaConnectorId,
               },
               params.config,
               (ev) => pushLiveStep(ev.step, ev.toolName, ev.phase)
@@ -585,6 +904,7 @@ export async function runSkillAwareChat(params: {
         }
 
         if (!turn.handled) {
+          const agentUseRag = params.config.use_rag !== false;
           enqueue({
             meta: {
               ...routeMeta,
@@ -593,16 +913,25 @@ export async function runSkillAwareChat(params: {
                   ? [`Skill Auto：${route.reason} → ${effectiveSkillId}`]
                   : [`Skill：${skillId}`]),
                 ...(composeStep ? [composeStep] : []),
-                'Skill 未处理本轮 → 知识库',
+                agentUseRag
+                  ? 'Skill 未处理本轮 → 知识库'
+                  : 'Skill 未处理本轮 → 专家人设（未连接系统知识库）',
               ],
             },
           });
-          const rag = await streamRagAnswer({
-            message: params.message,
-            history: params.history,
-            config: params.config,
-          });
-          await pipeStream(rag, controller);
+          const fallback = agentUseRag
+            ? await streamRagAnswer({
+                message: params.message,
+                history: params.history,
+                config: params.config,
+                attachments: chatAttachments,
+              })
+            : await streamAgentOnlyAnswer({
+                message: params.message,
+                history: params.history,
+                config: params.config,
+              });
+          await pipeStream(fallback, controller);
           controller.close();
           return;
         }
@@ -615,6 +944,9 @@ export async function runSkillAwareChat(params: {
         }
         if (turn.tools?.length) {
           for (const t of turn.tools) {
+            if (t.tool && !toolsUsedAcc.includes(t.tool)) {
+              toolsUsedAcc.push(t.tool);
+            }
             const label =
               effectiveDef.tools.find((x) => x.id === t.tool)?.label ||
               skillToolDisplayName(t.tool);
@@ -659,6 +991,8 @@ export async function runSkillAwareChat(params: {
             skillContext: turn.context || {},
             skillTools: turn.tools || [],
             steps,
+            connectors: skillConnectors,
+            toolsUsed: toolsUsedAcc.length ? [...toolsUsedAcc] : undefined,
             suggestions: turn.suggestions || [],
             credentialSource: turn.credentialSource,
             credentialTip: turn.credentialTip,

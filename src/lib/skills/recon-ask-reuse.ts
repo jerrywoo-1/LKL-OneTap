@@ -147,6 +147,7 @@ export async function tryReuseNbillAskTask(options: {
     bodyParams: queryBody,
     profileId: credentials?.profileId ?? null,
     ownerUserId: credentials?.ownerUserId,
+    gatewayEnv: credentials?.gatewayEnv ?? null,
   });
   const biz = extractBizPayload(res.data);
   const ok = Boolean(

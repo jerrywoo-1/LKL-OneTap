@@ -1,14 +1,20 @@
 /**
  * Skill 包导入：解析 zip → SkillDefinition
- * - 编排类：skill.yaml + tools（api_id）
+ * - 编排类：skill.yaml + connectors + tools（过渡期 api_id = lakala-open 逻辑 tool）
  * - 指导类：仅 SKILL.md（agentskills.io）或空 tools
  * 规范见 docs/skill-package-spec-v0.1.md
  */
 import { createHash } from 'crypto';
 import JSZip from 'jszip';
+import { isLakalaOpenConnectorId } from '@/lib/connectors/lakala-open';
 import {
   emptyAssembledSkill,
+  isLakalaHttpToolProjection,
+  normalizeSkillConnectorPolicy,
+  normalizeSkillCredentialsSource,
+  parseSkillConnectorsManifest,
   parseSkillAgentPolicy,
+  resolveSkillConnectors,
   type SkillDefinition,
   type SkillParamSource,
   type SkillToolDefinition,
@@ -28,6 +34,10 @@ import {
   saveSkillPackage,
   type SkillPackageFileNode,
 } from '@/lib/skills/skill-package-storage';
+import {
+  skillCategoryForStorage,
+  skillProviderForStorage,
+} from '@/lib/skills/skill-category';
 
 const MAX_ZIP_BYTES = 2 * 1024 * 1024;
 const SPEC_VERSION = '0.1';
@@ -75,6 +85,46 @@ export function parseLooseYaml(text: string): unknown {
     return line;
   };
 
+  /** 解析极简 flow map：`{ type: debug }` / `{ type: fixed, value: ALIPAY }` */
+  const parseFlowMap = (raw: string): Record<string, unknown> | null => {
+    const s = raw.trim();
+    if (!s.startsWith('{') || !s.endsWith('}')) return null;
+    const inner = s.slice(1, -1).trim();
+    if (!inner) return {};
+    const out: Record<string, unknown> = {};
+    // 按顶层逗号切分（不处理嵌套 flow）
+    const parts: string[] = [];
+    let buf = '';
+    let depth = 0;
+    let inSingle = false;
+    let inDouble = false;
+    for (let c = 0; c < inner.length; c++) {
+      const ch = inner[c];
+      if (ch === "'" && !inDouble) inSingle = !inSingle;
+      else if (ch === '"' && !inSingle) inDouble = !inDouble;
+      else if (!inSingle && !inDouble) {
+        if (ch === '{' || ch === '[') depth++;
+        else if (ch === '}' || ch === ']') depth = Math.max(0, depth - 1);
+        else if (ch === ',' && depth === 0) {
+          parts.push(buf);
+          buf = '';
+          continue;
+        }
+      }
+      buf += ch;
+    }
+    if (buf.trim()) parts.push(buf);
+    for (const part of parts) {
+      const colon = part.indexOf(':');
+      if (colon < 0) continue;
+      const key = part.slice(0, colon).trim();
+      const val = part.slice(colon + 1).trim();
+      if (!key) continue;
+      out[key] = parseScalar(val);
+    }
+    return out;
+  };
+
   const parseScalar = (raw: string): unknown => {
     const s = raw.trim();
     if (!s || s === 'null' || s === '~') return null;
@@ -85,6 +135,10 @@ export function parseLooseYaml(text: string): unknown {
       (s.startsWith("'") && s.endsWith("'"))
     ) {
       return s.slice(1, -1);
+    }
+    if (s.startsWith('{') && s.endsWith('}')) {
+      const flow = parseFlowMap(s);
+      if (flow) return flow;
     }
     if (/^-?\d+$/.test(s)) return Number(s);
     if (/^-?\d+\.\d+$/.test(s)) return Number(s);
@@ -225,6 +279,7 @@ function mapParamSource(raw: unknown): SkillParamSource | null {
     contextKey: typeof o.contextKey === 'string' ? o.contextKey : undefined,
     generate,
     asArray: o.asArray === true || o.as_array === true ? true : undefined,
+    optional: o.optional === true ? true : undefined,
   };
 }
 
@@ -309,6 +364,14 @@ function mapTool(raw: unknown, issues: SkillPackageIssue[]): SkillToolDefinition
     ? o.omit_fields.map((x) => String(x))
     : undefined;
 
+  const executorRaw = String(o.executor || '').trim();
+  const executor =
+    executorRaw === 'platform_debug' ||
+    executorRaw === 'file_loader' ||
+    executorRaw === 'mcp'
+      ? (executorRaw as SkillToolDefinition['executor'])
+      : undefined;
+
   return {
     id,
     label: String(o.label || o.name || id).trim(),
@@ -319,6 +382,7 @@ function mapTool(raw: unknown, issues: SkillPackageIssue[]): SkillToolDefinition
         : typeof o.path === 'string' && o.path.trim()
           ? o.path.trim()
           : undefined,
+    executor,
     side_effect: o.side_effect === 'read' ? 'read' : 'write',
     require_confirm: Boolean(o.require_confirm),
     triggers: Array.isArray(o.triggers)
@@ -690,7 +754,7 @@ export function mapSkillMdOnlyToDefinition(
       id: id || 'invalid',
       displayName,
       description: description || displayName,
-      category: 'custom',
+      category: '',
     }),
     source: 'imported_package',
     version: version?.slice(0, 32),
@@ -765,15 +829,31 @@ export function mapManifestToDefinition(
   const executor = String(runtime.executor || 'platform_debug').trim();
   const toolsRaw = Array.isArray(root.tools) ? root.tools : [];
   const allowEmptyTools = isGuidanceProfile || toolsRaw.length === 0;
+  const connectorsParsed = parseSkillConnectorsManifest(root.connectors);
+  const connectorsFromManifest = connectorsParsed.connectors;
+  const connectorPolicyFromManifest =
+    normalizeSkillConnectorPolicy(root.connector_policy) ||
+    connectorsParsed.connector_policy;
 
-  if (!allowEmptyTools && executor !== 'platform_debug') {
+  if (
+    !allowEmptyTools &&
+    executor !== 'platform_debug' &&
+    executor !== 'mcp'
+  ) {
     issues.push({
       level: 'error',
       code: 'executor_unsupported',
-      message: '编排类仅允许 runtime.executor=platform_debug',
+      message:
+        '编排类允许 runtime.executor=platform_debug（lakala-open HTTP 过渡）或 mcp',
     });
   }
-  if (allowEmptyTools && executor && executor !== 'platform_debug' && executor !== 'none') {
+  if (
+    allowEmptyTools &&
+    executor &&
+    executor !== 'platform_debug' &&
+    executor !== 'mcp' &&
+    executor !== 'none'
+  ) {
     issues.push({
       level: 'warning',
       code: 'executor_ignored',
@@ -786,7 +866,7 @@ export function mapManifestToDefinition(
       level: 'warning',
       code: 'guidance_only',
       message:
-        '未配置 tools：将作为指导类 Skill 上架（对话注入指引，不调平台 API）',
+        '未配置 tools：将作为指导类 Skill（可声明 connectors 走 MCP；否则仅注入指引）',
     });
   }
 
@@ -865,29 +945,61 @@ export function mapManifestToDefinition(
     });
   }
 
-  const definition: SkillDefinition = {
+  const definitionDraft: SkillDefinition = {
     ...emptyAssembledSkill({
       id: id || 'invalid',
       displayName,
       description: description || displayName,
-      category: String(root.category || 'custom').trim() || 'custom',
+      category: skillCategoryForStorage(
+        typeof root.category === 'string' ? root.category : ''
+      ),
+      provider: skillProviderForStorage(
+        typeof root.provider === 'string'
+          ? root.provider
+          : typeof root.vendor === 'string'
+            ? root.vendor
+            : ''
+      ),
     }),
     source: 'imported_package',
     version: String(root.version || '').trim().slice(0, 32) || undefined,
     package_hash: options?.packageHash,
     instructions,
+    connectors: connectorsFromManifest,
+    connector_policy: connectorPolicyFromManifest,
     rag_mode:
       tools.length === 0 ? ragFields.rag_mode ?? 'on_demand' : ragFields.rag_mode,
     knowledge_domains: ragFields.knowledge_domains,
     agent: parseSkillAgentPolicy(root.agent),
     enabled: false,
     published: false,
+    credentials_source: normalizeSkillCredentialsSource(
+      runtime.credentials_source
+    ),
     max_amount_fen: clampAmount(runtime.max_amount_fen, 100),
     tools,
     help_suggestions: help,
   };
 
-  return { definition, issues };
+  const resolvedConnectors = resolveSkillConnectors(definitionDraft);
+  if (resolvedConnectors.length) {
+    definitionDraft.connectors = resolvedConnectors;
+  }
+
+  const hasApiTools = tools.some((t) => isLakalaHttpToolProjection(t));
+  const hasLakalaConnector = (connectorsFromManifest || []).some((id) =>
+    isLakalaOpenConnectorId(id)
+  );
+  if (hasApiTools && !hasLakalaConnector) {
+    issues.push({
+      level: 'warning',
+      code: 'connectors_recommended',
+      message:
+        '含开放平台 HTTP 工具依赖连接器 lakala-open（已自动补全）；测/产由对话意图 + 凭证组合 env 决定。',
+    });
+  }
+
+  return { definition: definitionDraft, issues };
 }
 
 async function readZipEntries(
@@ -1093,6 +1205,14 @@ export async function commitSkillPackage(
     published: existing?.published ?? false,
     published_at: existing?.published_at,
     logo: existing?.logo || preview.definition.logo || '',
+    // 运营手改过连接器绑定时，重传包不冲掉绑定
+    ...(existing?.connectors_override
+      ? {
+          connectors: existing.connectors,
+          connector_policy: existing.connector_policy,
+          connectors_override: true,
+        }
+      : { connectors_override: false }),
   };
   const saved = await saveSkillDefinition(toSave);
   try {

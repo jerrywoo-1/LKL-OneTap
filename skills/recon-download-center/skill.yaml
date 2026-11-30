@@ -1,15 +1,18 @@
-# 财务对账（下载中心）— 配置驱动组装 Skill
-# 工具只绑平台 api_id；执行走 platform_debug / file_loader。
-# 业务规则（100001 复用、创建日查询、merIds 字符串）在运行时对齐 WorkBuddy。
+# 财务对账（下载中心）— 产品组标准 Skill 包（依赖 lakala-open）
+# 非运营「勾选 API 组装」；过渡期 tools.api_id = 连接器逻辑 tool 投影。
+# 有官方 MCP 后优先改连接器映射，剧本与交付门闩尽量不动。
 spec_version: '0.1'
 id: recon-download-center
-version: 0.3.8
+version: 0.4.0
 display_name: 财务对账（下载中心）
 description: >-
-  官方场景 Skill：申请/查询对账 → OSS → 拉文件并预览。
+  产品组 Skill：经拉卡拉开放平台连接器 申请/查询对账 → OSS → 拉文件并预览。
   HTML 报告经 composes 引用 spreadsheet-html-report。完整契约见 SKILL.md。
-category: recon
+category: 对账结算
+provider: 拉卡拉
 profile: api_orchestration
+connectors:
+  - lakala-open
 agent:
   runtime: workflow
   replan_every_turn: true

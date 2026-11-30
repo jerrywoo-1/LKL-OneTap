@@ -7,12 +7,29 @@ import {
   emptyAssembledSkill,
   parseSkillAgentPolicy,
   resolveSkillAgentPolicy,
+  normalizeSkillConnectors,
+  normalizeSkillConnectorPolicy,
+  normalizeSkillCredentialsSource,
+  parseSkillConnectorsManifest,
+  resolveSkillConnectorPolicy,
+  resolveSkillConnectors,
   seedCounterCheckoutDefinition,
+  seedLakalaOpenInvokeDefinition,
+  seedLakalaScanpayDefinition,
+  seedLakalaSettleDefinition,
+  seedLakalaSplitDefinition,
   seedReconDownloadCenterDefinition,
   seedSpreadsheetHtmlReportDefinition,
   seedSpreadsheetQaDefinition,
   seedSpreadsheetCompareReportDefinition,
   seedLinkReaderDefinition,
+  seedMerchantDueDiligenceDefinition,
+  seedMerchantLicenseOcrDefinition,
+  seedChannelAlipayDemoDefinition,
+  seedChannelUnionpayDemoDefinition,
+  seedMerchantRiskScreenDefinition,
+  seedYeepayYopGuideDefinition,
+  seedSpecialIndustryPreReviewDefinition,
   deriveOpenInvokeFields,
   type SkillDefinition,
   type SkillToolDefinition,
@@ -24,17 +41,54 @@ import {
 } from '@/lib/skills/guidance-rag-policy';
 import type { SkillOption } from '@/lib/skills/types';
 import { normalizeSkillLogoForSave } from '@/lib/skill-logo';
-import { deleteSkillPackage } from '@/lib/skills/skill-package-storage';
+import {
+  deleteSkillPackage,
+  listStoredPackageHtmlPaths,
+  saveSkillPackage,
+} from '@/lib/skills/skill-package-storage';
 import { loadSkillMdInstructions } from '@/lib/skills/load-skill-md-instructions';
+import { loadSkillPackageFromRepo } from '@/lib/skills/load-skill-package-from-repo';
+import {
+  PRODUCT_SKILL_PACKAGE_IDS,
+  syncRepoSkillPackage,
+} from '@/lib/skills/sync-repo-skill-package';
 import { normalizeComposes } from '@/lib/skills/skill-compose';
+import {
+  normalizeSkillCategory,
+  skillCategoryForStorage,
+  skillProviderForStorage,
+} from '@/lib/skills/skill-category';
+import { readFile } from 'fs/promises';
+import path from 'path';
+import JSZip from 'jszip';
 
 const CONFIG_KEY = 'ox_skill_definitions';
 /** 兼容旧版运营开关 */
 const LEGACY_CONFIG_KEY = 'ox_skills';
 
-type StoredShape = { skills?: Record<string, unknown> };
+type StoredShape = {
+  skills?: Record<string, unknown>;
+  /** 运营已删除的 Skill id；ensureSeeded 不再把种子种回来 */
+  removed_ids?: string[];
+};
 
 let tableReady: Promise<void> | null = null;
+/** 与最近一次读写对齐的删除墓碑（writeRawMap 会一并落库） */
+let storeRemovedIds: string[] = [];
+
+function isSkillRemoved(skillId: string): boolean {
+  return storeRemovedIds.includes(skillId);
+}
+
+function markSkillRemoved(skillId: string): void {
+  if (!storeRemovedIds.includes(skillId)) {
+    storeRemovedIds = [...storeRemovedIds, skillId];
+  }
+}
+
+function clearSkillRemoved(skillId: string): void {
+  storeRemovedIds = storeRemovedIds.filter((id) => id !== skillId);
+}
 
 async function ensureSystemConfigTable(): Promise<void> {
   if (tableReady) {
@@ -216,7 +270,12 @@ function normalizeDefinition(raw: unknown, fallbackId?: string): SkillDefinition
     id,
     displayName: String(o.displayName || id).trim(),
     description: String(o.description || '').trim(),
-    category: String(o.category || 'custom').trim() || 'custom',
+    category: skillCategoryForStorage(
+      typeof o.category === 'string' ? o.category : ''
+    ),
+    provider: skillProviderForStorage(
+      typeof o.provider === 'string' ? o.provider : ''
+    ),
     logo: normalizeSkillLogoForSave(
       typeof o.logo === 'string' ? o.logo : ''
     ),
@@ -238,6 +297,19 @@ function normalizeDefinition(raw: unknown, fallbackId?: string): SkillDefinition
       typeof o.instructions === 'string' && o.instructions.trim()
         ? o.instructions.trim().slice(0, 20000)
         : undefined,
+    connectors: (() => {
+      const parsed = parseSkillConnectorsManifest(o.connectors);
+      return (
+        parsed.connectors ||
+        normalizeSkillConnectors(o.connectors) ||
+        undefined
+      );
+    })(),
+    connector_policy:
+      normalizeSkillConnectorPolicy(o.connector_policy) ||
+      parseSkillConnectorsManifest(o.connectors).connector_policy,
+    connectors_override:
+      o.connectors_override === true || o.connectors_override === 1,
     rag_mode:
       o.rag_mode != null && String(o.rag_mode).trim()
         ? normalizeSkillRagMode(o.rag_mode)
@@ -254,6 +326,7 @@ function normalizeDefinition(raw: unknown, fallbackId?: string): SkillDefinition
         ? o.published_at.trim()
         : undefined,
     env: 'test',
+    credentials_source: normalizeSkillCredentialsSource(o.credentials_source),
     max_amount_fen: clampAmount(o.max_amount_fen, 100),
     tools,
     help_suggestions: Array.isArray(o.help_suggestions)
@@ -273,12 +346,19 @@ async function readRawMap(): Promise<Record<string, unknown>> {
     if (rows[0]?.config_value) {
       try {
         const parsed = JSON.parse(String(rows[0].config_value)) as StoredShape;
+        storeRemovedIds = Array.isArray(parsed.removed_ids)
+          ? parsed.removed_ids
+              .map((id) => String(id || '').trim())
+              .filter(Boolean)
+          : [];
         if (parsed.skills && typeof parsed.skills === 'object') {
           return parsed.skills as Record<string, unknown>;
         }
       } catch {
-        /* ignore */
+        storeRemovedIds = [];
       }
+    } else {
+      storeRemovedIds = [];
     }
     return {};
   } finally {
@@ -294,7 +374,13 @@ async function writeRawMap(skills: Record<string, SkillDefinition>): Promise<voi
       `INSERT INTO system_config (config_key, config_value, config_type, description, is_encrypted)
        VALUES (?, ?, 'json', 'OxAgent Skill 结构化定义', FALSE)
        ON DUPLICATE KEY UPDATE config_value = VALUES(config_value), updated_at = NOW()`,
-      [CONFIG_KEY, JSON.stringify({ skills })]
+      [
+        CONFIG_KEY,
+        JSON.stringify({
+          skills,
+          removed_ids: storeRemovedIds,
+        }),
+      ]
     );
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
@@ -435,6 +521,37 @@ async function rebindToolsApiIdsByPath(
   return { def: changed ? { ...def, tools } : def, changed };
 }
 
+/** 包内 skill.yaml.tools 优先于 TS 种子（API 配置真相源） */
+async function seedWithPackageTools(
+  skillId: string,
+  seedFn: () => SkillDefinition
+): Promise<SkillDefinition> {
+  const seed = seedFn();
+  const fromPkg = await loadSkillPackageFromRepo(skillId);
+  if (!fromPkg?.tools?.length) return seed;
+  return {
+    ...seed,
+    tools: fromPkg.tools,
+    version: fromPkg.version || seed.version,
+    displayName: fromPkg.displayName || seed.displayName,
+    description: fromPkg.description || seed.description,
+    connectors: fromPkg.connectors?.length
+      ? fromPkg.connectors
+      : seed.connectors,
+    connector_policy:
+      fromPkg.connector_policy || seed.connector_policy,
+    credentials_source:
+      fromPkg.credentials_source || seed.credentials_source,
+    agent: fromPkg.agent || seed.agent,
+    help_suggestions: fromPkg.help_suggestions?.length
+      ? fromPkg.help_suggestions
+      : seed.help_suggestions,
+    max_amount_fen: fromPkg.max_amount_fen || seed.max_amount_fen,
+    env: fromPkg.env || seed.env,
+    source: 'imported_package',
+  };
+}
+
 async function ensureSeeded(): Promise<Record<string, SkillDefinition>> {
   const raw = await readRawMap();
   const map: Record<string, SkillDefinition> = {};
@@ -443,55 +560,241 @@ async function ensureSeeded(): Promise<Record<string, SkillDefinition>> {
     if (n) map[id] = n;
   }
 
-  if (!map['counter-checkout']) {
-    let seed = seedCounterCheckoutDefinition();
-    seed = await mergeLegacyFlags(seed);
-    map['counter-checkout'] = seed;
-    await writeRawMap(map);
-  } else {
-    // 补齐/收敛模板触发词：去掉易误触发的泛词，空则回落种子
-    const seed = seedCounterCheckoutDefinition();
-    const cur = map['counter-checkout'];
-    const deprecatedWeak = new Set([
-      '收银台',
-      '下单',
-      '查询',
-      '查一下',
-      '查下',
-    ]);
-    let changed = false;
-    const tools = cur.tools.map((t) => {
-      const seedTool = seed.tools.find((s) => s.id === t.id);
-      let triggers = Array.isArray(t.triggers) ? [...t.triggers] : [];
-      const before = triggers.join('\0');
-      triggers = triggers.filter((w) => w && !deprecatedWeak.has(w.trim()));
-      if (!triggers.length && seedTool?.triggers?.length) {
-        triggers = [...seedTool.triggers];
-      }
-      if (triggers.join('\0') !== before) {
-        changed = true;
-        return { ...t, triggers };
-      }
-      return t;
-    });
-    if (changed) {
-      map['counter-checkout'] = { ...cur, tools };
+  // 聚合收银台全流程：标准产品组包（从旧 template / 组装迁移）
+  {
+    const mdInstructions = await loadSkillMdInstructions('counter-checkout');
+    if (!map['counter-checkout'] && !isSkillRemoved('counter-checkout')) {
+      let seed = await seedWithPackageTools(
+        'counter-checkout',
+        seedCounterCheckoutDefinition
+      );
+      if (mdInstructions) seed.instructions = mdInstructions;
+      seed = await mergeLegacyFlags(seed);
+      map['counter-checkout'] = seed;
       await writeRawMap(map);
+    } else {
+      const seed = await seedWithPackageTools(
+        'counter-checkout',
+        seedCounterCheckoutDefinition
+      );
+      if (mdInstructions) seed.instructions = mdInstructions;
+      const cur = map['counter-checkout'];
+      const deprecatedWeak = new Set([
+        '收银台',
+        '下单',
+        '查询',
+        '查一下',
+        '查下',
+      ]);
+      let dirty = false;
+      let next = cur;
+      if (cur.kind !== 'assembled') {
+        next = { ...next, kind: 'assembled' };
+        dirty = true;
+      }
+      if (seed.source && cur.source !== seed.source) {
+        next = { ...next, source: seed.source };
+        dirty = true;
+      }
+      if (seed.version && cur.version !== seed.version) {
+        next = { ...next, version: seed.version };
+        dirty = true;
+      }
+      if (seed.displayName && cur.displayName !== seed.displayName) {
+        next = { ...next, displayName: seed.displayName };
+        dirty = true;
+      }
+      if (seed.description && cur.description !== seed.description) {
+        next = { ...next, description: seed.description };
+        dirty = true;
+      }
+      if (seed.agent && JSON.stringify(cur.agent || null) !== JSON.stringify(seed.agent)) {
+        next = { ...next, agent: seed.agent };
+        dirty = true;
+      }
+      if (seed.instructions && cur.instructions !== seed.instructions) {
+        next = { ...next, instructions: seed.instructions };
+        dirty = true;
+      }
+      // 包内 tools 为真相源：有包则整表对齐；否则仅收敛弱触发词
+      if (seed.tools.length) {
+        const same =
+          JSON.stringify(cur.tools || []) === JSON.stringify(seed.tools);
+        if (!same) {
+          next = { ...next, tools: seed.tools };
+          dirty = true;
+        }
+      } else if (cur.tools?.length) {
+        const tools = cur.tools.map((t) => {
+          let triggers = Array.isArray(t.triggers) ? [...t.triggers] : [];
+          const before = triggers.join('\0');
+          triggers = triggers.filter((w) => w && !deprecatedWeak.has(w.trim()));
+          if (triggers.join('\0') !== before) {
+            dirty = true;
+            return { ...t, triggers };
+          }
+          return t;
+        });
+        next = { ...next, tools };
+      }
+      if (seed.provider && !String(next.provider || '').trim()) {
+        next = { ...next, provider: seed.provider };
+        dirty = true;
+      }
+      if (
+        seed.credentials_source &&
+        cur.credentials_source !== seed.credentials_source
+      ) {
+        next = { ...next, credentials_source: seed.credentials_source };
+        dirty = true;
+      }
+      if (!next.connectors_override) {
+        const connectors = resolveSkillConnectors({
+          ...next,
+          connectors: seed.connectors,
+          tools: next.tools?.length ? next.tools : seed.tools,
+        });
+        if (
+          connectors.length &&
+          JSON.stringify(next.connectors || []) !== JSON.stringify(connectors)
+        ) {
+          next = { ...next, connectors };
+          dirty = true;
+        }
+      }
+      if (dirty) {
+        map['counter-checkout'] = next;
+        await writeRawMap(map);
+      }
     }
   }
 
-  // 对账 Skill：缺失则写入种子；已有则按 api_path 对齐真实档案 api_id
+  // 拉卡拉开放平台薄调用指引
+  {
+    const mdInstructions = await loadSkillMdInstructions('lakala-open-invoke');
+    if (!map['lakala-open-invoke'] && !isSkillRemoved('lakala-open-invoke')) {
+      const seed = seedLakalaOpenInvokeDefinition();
+      if (mdInstructions) seed.instructions = mdInstructions;
+      map['lakala-open-invoke'] = seed;
+      await writeRawMap(map);
+    } else {
+      const cur = map['lakala-open-invoke'];
+      if (!cur.connectors_override) {
+        const connectors = resolveSkillConnectors(cur);
+        if (
+          connectors.length &&
+          JSON.stringify(cur.connectors || []) !== JSON.stringify(connectors)
+        ) {
+          map['lakala-open-invoke'] = { ...cur, connectors };
+          await writeRawMap(map);
+        }
+      }
+    }
+  }
+
+  // 聚合扫码 / 结算 / 分账产品组（包内 tools 优先）
+  for (const item of [
+    {
+      id: 'lakala-scanpay' as const,
+      seedFn: seedLakalaScanpayDefinition,
+    },
+    {
+      id: 'lakala-settle' as const,
+      seedFn: seedLakalaSettleDefinition,
+    },
+    {
+      id: 'lakala-split' as const,
+      seedFn: seedLakalaSplitDefinition,
+    },
+  ]) {
+    const mdInstructions = await loadSkillMdInstructions(item.id);
+    if (!map[item.id]) {
+      if (isSkillRemoved(item.id)) continue;
+      const seed = await seedWithPackageTools(item.id, item.seedFn);
+      if (mdInstructions) seed.instructions = mdInstructions;
+      const rebound = await rebindToolsApiIdsByPath(seed);
+      map[item.id] = rebound.def;
+      await writeRawMap(map);
+    } else {
+      const cur = map[item.id]!;
+      const seed = await seedWithPackageTools(item.id, item.seedFn);
+      if (mdInstructions) seed.instructions = mdInstructions;
+      let next = cur;
+      let dirty = false;
+      if (seed.tools.length) {
+        const same =
+          JSON.stringify(cur.tools || []) === JSON.stringify(seed.tools);
+        if (!same) {
+          next = { ...next, tools: seed.tools };
+          dirty = true;
+        }
+      } else if (!(cur.tools?.length) && seed.tools.length) {
+        next = { ...next, tools: seed.tools };
+        dirty = true;
+      }
+      if (seed.source && cur.source !== seed.source) {
+        next = { ...next, source: seed.source };
+        dirty = true;
+      }
+      if (seed.version && cur.version !== seed.version) {
+        next = { ...next, version: seed.version };
+        dirty = true;
+      }
+      if (seed.displayName && cur.displayName !== seed.displayName) {
+        next = { ...next, displayName: seed.displayName };
+        dirty = true;
+      }
+      if (seed.description && cur.description !== seed.description) {
+        next = { ...next, description: seed.description };
+        dirty = true;
+      }
+      if (!next.connectors_override) {
+        const connectors = resolveSkillConnectors({
+          ...next,
+          connectors: seed.connectors,
+          tools: next.tools?.length ? next.tools : seed.tools,
+        });
+        if (
+          connectors.length &&
+          JSON.stringify(next.connectors || []) !== JSON.stringify(connectors)
+        ) {
+          next = { ...next, connectors };
+          dirty = true;
+        }
+      }
+      if (seed.instructions && seed.instructions !== cur.instructions) {
+        next = { ...next, instructions: seed.instructions };
+        dirty = true;
+      }
+      if (dirty) {
+        const rebound = await rebindToolsApiIdsByPath(next);
+        map[item.id] = rebound.def;
+        await writeRawMap(map);
+      }
+    }
+  }
+
+  // 对账 Skill：包内 tools 优先；再按 api_path 对齐真实档案 api_id
   {
     const mdInstructions = await loadSkillMdInstructions('recon-download-center');
-    if (!map['recon-download-center']) {
-      const seed = seedReconDownloadCenterDefinition();
+    if (
+      !map['recon-download-center'] &&
+      !isSkillRemoved('recon-download-center')
+    ) {
+      const seed = await seedWithPackageTools(
+        'recon-download-center',
+        seedReconDownloadCenterDefinition
+      );
       if (mdInstructions) seed.instructions = mdInstructions;
       const rebound = await rebindToolsApiIdsByPath(seed);
       map['recon-download-center'] = rebound.def;
       await writeRawMap(map);
     } else {
       const cur = map['recon-download-center'];
-      const seed = seedReconDownloadCenterDefinition();
+      const seed = await seedWithPackageTools(
+        'recon-download-center',
+        seedReconDownloadCenterDefinition
+      );
       if (mdInstructions) seed.instructions = mdInstructions;
       let next = cur;
       let dirty = false;
@@ -639,9 +942,27 @@ async function ensureSeeded(): Promise<Record<string, SkillDefinition>> {
       next = { ...next, version: seed.version };
       dirty = true;
     }
+    if (seed.source && seed.source !== cur.source) {
+      next = { ...next, source: seed.source };
+      dirty = true;
+    }
     if (seed.description && seed.description !== cur.description) {
       next = { ...next, description: seed.description };
       dirty = true;
+    }
+    if (seed.provider && !String(cur.provider || next.provider || '').trim()) {
+      next = { ...next, provider: seed.provider };
+      dirty = true;
+    }
+    if (!next.connectors_override) {
+      const connectors = resolveSkillConnectors(next);
+      if (
+        connectors.length &&
+        JSON.stringify(next.connectors || []) !== JSON.stringify(connectors)
+      ) {
+        next = { ...next, connectors };
+        dirty = true;
+      }
     }
     if (seed.instructions && seed.instructions !== cur.instructions) {
       next = { ...next, instructions: seed.instructions };
@@ -687,7 +1008,10 @@ async function ensureSeeded(): Promise<Record<string, SkillDefinition>> {
     const mdInstructions = await loadSkillMdInstructions(
       'spreadsheet-html-report'
     );
-    if (!map['spreadsheet-html-report']) {
+    if (
+      !map['spreadsheet-html-report'] &&
+      !isSkillRemoved('spreadsheet-html-report')
+    ) {
       const seed = seedSpreadsheetHtmlReportDefinition();
       if (mdInstructions) seed.instructions = mdInstructions;
       map['spreadsheet-html-report'] = seed;
@@ -810,7 +1134,241 @@ async function ensureSeeded(): Promise<Record<string, SkillDefinition>> {
   );
   await upsertBuiltinArtifactSeed(map, 'link-reader', seedLinkReaderDefinition);
 
+  // 支付中台场景：远程 MCP 指导 Skill（对话上架）
+  await upsertBuiltinGuidanceSeed(
+    map,
+    'merchant-due-diligence',
+    seedMerchantDueDiligenceDefinition
+  );
+  await upsertBuiltinGuidanceSeed(
+    map,
+    'merchant-license-ocr',
+    seedMerchantLicenseOcrDefinition
+  );
+  await upsertBuiltinGuidanceSeed(
+    map,
+    'channel-alipay-demo',
+    seedChannelAlipayDemoDefinition
+  );
+  await upsertBuiltinGuidanceSeed(
+    map,
+    'channel-unionpay-demo',
+    seedChannelUnionpayDemoDefinition
+  );
+  await upsertBuiltinGuidanceSeed(
+    map,
+    'merchant-risk-screen',
+    seedMerchantRiskScreenDefinition
+  );
+  await upsertBuiltinGuidanceSeed(
+    map,
+    'yeepay-yop-guide',
+    seedYeepayYopGuideDefinition
+  );
+  await upsertSpecialIndustryPreReviewSeed(map);
+
+  // 交易 / 下载中心产品组：确保对话可选且对客上架
+  for (const id of [
+    'counter-checkout',
+    'lakala-scanpay',
+    'recon-download-center',
+    'lakala-settle',
+    'lakala-split',
+  ] as const) {
+    const cur = map[id];
+    if (!cur) continue;
+    if (cur.enabled && cur.published) continue;
+    map[id] = {
+      ...cur,
+      enabled: true,
+      published: true,
+      published_at: cur.published_at || new Date().toISOString(),
+    };
+    await writeRawMap(map);
+  }
+
+  // 仓库 skills/{id} → uploads zip，运营台「包内容」可浏览
+  {
+    let pkgDirty = false;
+    for (const id of PRODUCT_SKILL_PACKAGE_IDS) {
+      const synced = await syncRepoSkillPackage(id, { force: true });
+      if (!synced.ok || !synced.package_hash) continue;
+      const cur = map[id];
+      if (!cur) continue;
+      if (
+        cur.source !== 'imported_package' ||
+        cur.package_hash !== synced.package_hash
+      ) {
+        map[id] = {
+          ...cur,
+          source: 'imported_package',
+          package_hash: synced.package_hash,
+        };
+        pkgDirty = true;
+      }
+    }
+    if (pkgDirty) await writeRawMap(map);
+  }
+
+  // 全量补全 connectors（正式字段 / api_id / instructions 回退）；运营覆盖不改
+  {
+    let any = false;
+    for (const [id, cur] of Object.entries(map)) {
+      if (cur.connectors_override) continue;
+      const connectors = resolveSkillConnectors(cur);
+      if (
+        !connectors.length ||
+        JSON.stringify(cur.connectors || []) === JSON.stringify(connectors)
+      ) {
+        continue;
+      }
+      map[id] = { ...cur, connectors };
+      any = true;
+    }
+    if (any) await writeRawMap(map);
+  }
+
   return map;
+}
+
+async function upsertBuiltinGuidanceSeed(
+  map: Record<string, SkillDefinition>,
+  skillId: string,
+  seedFn: () => SkillDefinition
+): Promise<void> {
+  if (isSkillRemoved(skillId)) return;
+  const seed = seedFn();
+  if (!map[skillId]) {
+    map[skillId] = seed;
+    await writeRawMap(map);
+    return;
+  }
+  const cur = map[skillId]!;
+  let next = cur;
+  let dirty = false;
+  if (!cur.enabled || !cur.published) {
+    next = {
+      ...next,
+      enabled: true,
+      published: true,
+      published_at: cur.published_at || new Date().toISOString(),
+    };
+    dirty = true;
+  }
+  if (
+    seed.instructions &&
+    (!cur.instructions || !/connector_id/i.test(cur.instructions))
+  ) {
+    next = { ...next, instructions: seed.instructions };
+    dirty = true;
+  }
+  if (cur.description !== seed.description) {
+    next = { ...next, description: seed.description };
+    dirty = true;
+  }
+  if (cur.displayName !== seed.displayName) {
+    next = { ...next, displayName: seed.displayName };
+    dirty = true;
+  }
+  if (seed.provider && !String(cur.provider || '').trim()) {
+    next = { ...next, provider: seed.provider };
+    dirty = true;
+  }
+  if (!next.connectors_override) {
+    const connectors = resolveSkillConnectors({
+      ...next,
+      connectors: seed.connectors?.length ? seed.connectors : next.connectors,
+      instructions: next.instructions || seed.instructions,
+    });
+    if (
+      connectors.length &&
+      JSON.stringify(next.connectors || []) !== JSON.stringify(connectors)
+    ) {
+      next = { ...next, connectors };
+      dirty = true;
+    }
+  }
+  if ((cur.tools?.length || 0) > 0) {
+    // 指导类应无 API tools；若被误改成有 tools 则收回
+    next = { ...next, tools: [] };
+    dirty = true;
+  }
+  if (dirty) {
+    map[skillId] = next;
+    await writeRawMap(map);
+  }
+}
+
+/** 特殊行业初审：注入仓库 SKILL.md，并落盘包内 references 供 read_skill_reference */
+async function upsertSpecialIndustryPreReviewSeed(
+  map: Record<string, SkillDefinition>
+): Promise<void> {
+  const skillId = 'special-industry-pre-review';
+  if (isSkillRemoved(skillId)) return;
+  const seed = seedSpecialIndustryPreReviewDefinition();
+  const md = await loadSkillMdInstructions(skillId, 20_000);
+  if (md) seed.instructions = md;
+
+  try {
+    const root = path.join(process.cwd(), 'skills', skillId);
+    const zip = new JSZip();
+    const skillMd = await readFile(path.join(root, 'SKILL.md'));
+    const standards = await readFile(
+      path.join(root, 'references', 'admission-standards.md')
+    );
+    zip.file('SKILL.md', skillMd);
+    zip.file('references/admission-standards.md', standards);
+    try {
+      const skillYaml = await readFile(path.join(root, 'skill.yaml'));
+      zip.file('skill.yaml', skillYaml);
+    } catch {
+      /* skill.yaml 可选 */
+    }
+    const buf = Buffer.from(await zip.generateAsync({ type: 'uint8array' }));
+    await saveSkillPackage(skillId, buf);
+    seed.package_hash = undefined;
+    seed.source = 'platform_assembled';
+  } catch (error) {
+    console.warn(
+      '[skills] special-industry-pre-review package sync skipped:',
+      error instanceof Error ? error.message : error
+    );
+  }
+
+  const cur = map[skillId];
+  if (!cur) {
+    map[skillId] = seed;
+    await writeRawMap(map);
+    return;
+  }
+  map[skillId] = {
+    ...cur,
+    displayName: seed.displayName,
+    description: seed.description,
+    category: seed.category,
+    provider: seed.provider || cur.provider || '',
+    instructions: seed.instructions,
+    help_suggestions: seed.help_suggestions,
+    ...(cur.connectors_override
+      ? {
+          connectors: cur.connectors,
+          connector_policy: cur.connector_policy,
+          connectors_override: true,
+        }
+      : {
+          connectors: seed.connectors,
+          connector_policy: seed.connector_policy,
+          connectors_override: false,
+        }),
+    tools: [],
+    kind: 'assembled',
+    source: seed.source || cur.source,
+    enabled: true,
+    published: true,
+    published_at: cur.published_at || new Date().toISOString(),
+    rag_mode: seed.rag_mode || cur.rag_mode || 'on_demand',
+  };
+  await writeRawMap(map);
 }
 
 async function upsertBuiltinArtifactSeed(
@@ -818,6 +1376,7 @@ async function upsertBuiltinArtifactSeed(
   skillId: string,
   seedFn: () => SkillDefinition
 ): Promise<void> {
+  if (isSkillRemoved(skillId)) return;
   const mdInstructions = await loadSkillMdInstructions(skillId);
   if (!map[skillId]) {
     const seed = seedFn();
@@ -849,6 +1408,10 @@ async function upsertBuiltinArtifactSeed(
   }
   if (seed.displayName && seed.displayName !== cur.displayName) {
     next = { ...next, displayName: seed.displayName };
+    dirty = true;
+  }
+  if (seed.provider && !String(cur.provider || '').trim()) {
+    next = { ...next, provider: seed.provider };
     dirty = true;
   }
   if (seed.instructions && seed.instructions !== cur.instructions) {
@@ -949,23 +1512,42 @@ export async function getSkillDefinition(
 
 export async function listEnabledSkillOptions(): Promise<SkillOption[]> {
   const all = await listSkillDefinitions();
-  return all
-    .filter((s) => s.enabled)
-    .map((s) => ({
-      id: s.id,
-      displayName: s.displayName,
-      description: s.description,
-      category: s.category,
-    }));
+  return Promise.all(
+    all
+      .filter((s) => s.enabled)
+      .map(async (s) => ({
+        id: s.id,
+        displayName: s.displayName,
+        description: s.description,
+        category: s.category,
+        provider: s.provider || '',
+        connectors: resolveSkillConnectors(s),
+        connector_policy: resolveSkillConnectorPolicy(s),
+        helpSuggestions: (s.help_suggestions || []).filter(Boolean).slice(0, 6),
+        packageHtml: await listStoredPackageHtmlPaths(s.id).catch(() => []),
+      }))
+  );
 }
 
 /** 前台「Skills」对客目录：仅已上架 */
+function deliveryHintForSkill(s: SkillDefinition): string | null {
+  const keys = resolveSkillAgentPolicy(s).required_artifact_keys || [];
+  if (keys.includes('reportPublicUrl')) return 'HTML 报告';
+  if (keys.includes('filePublicUrl')) return '文件交付';
+  if (s.kind === 'artifact') return '产物';
+  if (!s.tools?.length) return '指导 / MCP';
+  if (s.tools.some((t) => t.side_effect === 'write')) return '可写操作';
+  return '查询 / 编排';
+}
+
 export async function listPublishedSkillCatalog(): Promise<
   Array<
     SkillOption & {
       kind: SkillDefinition['kind'];
       logo?: string;
       toolCount: number;
+      /** 交付形态短标签（文件 / 报告 / 指导…） */
+      deliveryHint?: string | null;
       tools: Array<{
         id: string;
         label: string;
@@ -989,9 +1571,13 @@ export async function listPublishedSkillCatalog(): Promise<
       displayName: s.displayName,
       description: s.description,
       category: s.category,
+      provider: s.provider || '',
+      connectors: resolveSkillConnectors(s),
+      connector_policy: resolveSkillConnectorPolicy(s),
       logo: s.logo || '',
       kind: s.kind,
       toolCount: s.tools.length,
+      deliveryHint: deliveryHintForSkill(s),
       tools: s.tools.map((t) => ({
         id: t.id,
         label: t.label,
@@ -1022,6 +1608,8 @@ export async function saveSkillDefinition(
     normalized.template = normalized.id;
   }
   const map = await ensureSeeded();
+  // 重新导入/保存同 id 视为恢复，清掉删除墓碑
+  clearSkillRemoved(normalized.id);
   map[normalized.id] = normalized;
   await writeRawMap(map);
   return normalized;
@@ -1032,6 +1620,8 @@ export async function patchSkillDefinition(
   patch: Partial<SkillDefinition> & {
     require_confirm_close?: boolean;
     require_confirm_refund?: boolean;
+    /** null 表示清空策略 */
+    connector_policy?: SkillDefinition['connector_policy'] | null;
   }
 ): Promise<SkillDefinition | null> {
   const existing = await getSkillDefinition(skillId);
@@ -1049,8 +1639,12 @@ export async function patchSkillDefinition(
         : existing.description,
     category:
       patch.category !== undefined
-        ? String(patch.category).trim() || existing.category
+        ? skillCategoryForStorage(patch.category)
         : existing.category,
+    provider:
+      patch.provider !== undefined
+        ? skillProviderForStorage(patch.provider)
+        : existing.provider || '',
     logo:
       patch.logo !== undefined
         ? normalizeSkillLogoForSave(patch.logo)
@@ -1102,7 +1696,62 @@ export async function patchSkillDefinition(
       patch.knowledge_domains !== undefined
         ? parseSkillKnowledgeDomains(patch.knowledge_domains)
         : existing.knowledge_domains,
+    connectors: existing.connectors,
+    connector_policy: existing.connector_policy,
+    connectors_override: Boolean(existing.connectors_override),
   };
+
+  const connectorPatchTouched =
+    patch.connectors !== undefined ||
+    patch.connector_policy !== undefined ||
+    patch.connectors_override !== undefined;
+
+  if (connectorPatchTouched) {
+    if (patch.connectors_override === false) {
+      // 恢复包/指引声明：清运营覆盖，从 instructions 等回退解析
+      next.connectors_override = false;
+      next.connector_policy = resolveSkillConnectorPolicy({
+        connector_policy: undefined,
+        instructions: next.instructions,
+        description: next.description,
+      });
+      next.connectors = resolveSkillConnectors({
+        connectors: undefined,
+        connector_policy: next.connector_policy,
+        instructions: next.instructions,
+        description: next.description,
+        tools: next.tools,
+      });
+      if (!next.connectors.length) next.connectors = undefined;
+    } else {
+      if (patch.connectors !== undefined) {
+        next.connectors = normalizeSkillConnectors(patch.connectors);
+      }
+      if (patch.connector_policy !== undefined) {
+        next.connector_policy =
+          patch.connector_policy === null
+            ? undefined
+            : normalizeSkillConnectorPolicy(patch.connector_policy) ||
+              undefined;
+      }
+      // 手改绑定 → 标记覆盖，避免种子/包同步冲掉
+      next.connectors_override =
+        patch.connectors_override === true ||
+        patch.connectors !== undefined ||
+        patch.connector_policy !== undefined
+          ? true
+          : Boolean(existing.connectors_override);
+      // 保证扁平列表覆盖 policy 中的 id
+      const union = resolveSkillConnectors({
+        connectors: next.connectors,
+        connector_policy: next.connector_policy,
+        instructions: next.instructions,
+        description: next.description,
+        tools: next.tools,
+      });
+      next.connectors = union.length ? union : undefined;
+    }
+  }
 
   // 兼容旧 PATCH 字段
   if (patch.require_confirm_close !== undefined) {
@@ -1128,6 +1777,7 @@ export async function createAssembledSkill(input: {
   displayName: string;
   description?: string;
   category?: string;
+  provider?: string;
   tools?: SkillToolDefinition[];
   enabled?: boolean;
   max_amount_fen?: number;
@@ -1141,7 +1791,8 @@ export async function createAssembledSkill(input: {
     id,
     displayName: input.displayName.trim() || id,
     description: input.description,
-    category: input.category,
+    category: skillCategoryForStorage(input.category) || undefined,
+    provider: skillProviderForStorage(input.provider) || undefined,
   });
   if (input.tools) def.tools = input.tools;
   if (input.enabled !== undefined) def.enabled = Boolean(input.enabled);
@@ -1152,6 +1803,72 @@ export async function createAssembledSkill(input: {
   return saveSkillDefinition(def);
 }
 
+/** 删除工具页分类：匹配该分类的 Skill 置空（仅出现在「全部」） */
+export async function clearSkillCategory(
+  category: string
+): Promise<{ cleared: number }> {
+  const label = normalizeSkillCategory(category);
+  if (!label) return { cleared: 0 };
+  const map = await ensureSeeded();
+  let cleared = 0;
+  for (const id of Object.keys(map)) {
+    const cur = map[id];
+    if (!cur) continue;
+    if (normalizeSkillCategory(cur.category) !== label) continue;
+    map[id] = { ...cur, category: '' };
+    cleared += 1;
+  }
+  if (cleared > 0) await writeRawMap(map);
+  return { cleared };
+}
+
+/** 重命名工具页分类 */
+export async function renameSkillCategory(
+  fromRaw: string,
+  toRaw: string
+): Promise<{ renamed: number }> {
+  const from = normalizeSkillCategory(fromRaw);
+  const to = normalizeSkillCategory(toRaw);
+  if (!from || !to) throw new Error('分类名称无效');
+  if (from === to) return { renamed: 0 };
+  const map = await ensureSeeded();
+  for (const id of Object.keys(map)) {
+    const cur = map[id];
+    if (!cur) continue;
+    if (normalizeSkillCategory(cur.category) === to) {
+      throw new Error(`分类「${to}」已有技能占用，请先合并或换名`);
+    }
+  }
+  let renamed = 0;
+  for (const id of Object.keys(map)) {
+    const cur = map[id];
+    if (!cur) continue;
+    if (normalizeSkillCategory(cur.category) !== from) continue;
+    map[id] = { ...cur, category: to };
+    renamed += 1;
+  }
+  if (renamed > 0) await writeRawMap(map);
+  return { renamed };
+}
+
+/** 当前已挂载的分类名 */
+export async function listUsedSkillCategories(): Promise<string[]> {
+  const counts = await countUsedSkillCategories();
+  return [...counts.keys()].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+}
+
+/** 各分类挂载数量 */
+export async function countUsedSkillCategories(): Promise<Map<string, number>> {
+  const map = await ensureSeeded();
+  const counts = new Map<string, number>();
+  for (const def of Object.values(map)) {
+    const label = normalizeSkillCategory(def?.category);
+    if (!label) continue;
+    counts.set(label, (counts.get(label) || 0) + 1);
+  }
+  return counts;
+}
+
 export async function deleteSkillDefinition(skillId: string): Promise<boolean> {
   const map = await ensureSeeded();
   const def = map[skillId];
@@ -1159,6 +1876,8 @@ export async function deleteSkillDefinition(skillId: string): Promise<boolean> {
   if (def.kind === 'template' || def.kind === 'artifact') {
     throw new Error('系统预置 Skill 不可删除，可停用');
   }
+  // 写入墓碑，避免 ensureSeeded 再次把内置/仓库种子种回来
+  markSkillRemoved(skillId);
   delete map[skillId];
   await writeRawMap(map);
   await deleteSkillPackage(skillId);

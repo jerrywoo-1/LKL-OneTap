@@ -45,18 +45,58 @@ export function formatCozeToolDisplayName(rawName: string): string {
   return segment;
 }
 
+/** 长等待可读计时：5s→秒；≥60s→分秒；≥10min→时分 */
+export function formatElapsedWaitHint(elapsedSec: number): string {
+  if (elapsedSec < 5) return '';
+  if (elapsedSec < 60) return `已等待 ${elapsedSec} 秒`;
+  const hours = Math.floor(elapsedSec / 3600);
+  const mins = Math.floor((elapsedSec % 3600) / 60);
+  const secs = elapsedSec % 60;
+  if (hours > 0) {
+    return secs > 0 || mins > 0
+      ? `已等待 ${hours} 小时${mins > 0 ? ` ${mins} 分` : ''}${secs > 0 ? ` ${secs} 秒` : ''}`
+      : `已等待 ${hours} 小时`;
+  }
+  return secs > 0 ? `已等待 ${mins} 分 ${secs} 秒` : `已等待 ${mins} 分`;
+}
+
+/**
+ * 超长静默时的阶段提示（秒表仍在走、步骤未必更新时降低「卡住」感）。
+ */
+export function formatLongWaitStageHint(elapsedSec: number): string | null {
+  if (elapsedSec >= 180) return '耗时较长，后台仍在处理，可展开过程查看细节';
+  if (elapsedSec >= 90) return '仍在处理中，复杂任务可能需要一两分钟';
+  if (elapsedSec >= 45) return '仍在处理，请稍候…';
+  return null;
+}
+
+/** 状态条上的工具/步骤名：过长时截断，避免整行被 trace 吞掉 */
+export function shortenStreamStatusDetail(
+  raw: string | null | undefined,
+  maxLen = 36
+): string | null {
+  const text = String(raw || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!text) return null;
+  if (text.length <= maxLen) return text;
+  return `${text.slice(0, maxLen - 1)}…`;
+}
+
 export function formatStreamStatusText(
   status: CozeStreamStatus,
   elapsedSec: number
 ): string {
-  const waitHint = elapsedSec >= 5 ? `（已等待 ${elapsedSec} 秒）` : '';
+  const wait = formatElapsedWaitHint(elapsedSec);
+  const waitHint = wait ? `（${wait}）` : '';
+  const tool = shortenStreamStatusDetail(status.toolName, 28);
 
   switch (status.phase) {
     case 'understanding':
       return `正在理解问题…${waitHint}`;
     case 'tool':
-      return status.toolName
-        ? `正在调用 ${status.toolName}…${waitHint}`
+      return tool
+        ? `正在执行：${tool}${waitHint}`
         : `正在检索相关资料…${waitHint}`;
     case 'reasoning':
       return `正在推理分析…${waitHint}`;
@@ -95,7 +135,15 @@ export type RagTrace = {
   reranked?: boolean;
   followupResolved?: boolean;
   answerMode?: string;
+  /** Auto 路由或用户指定后实际生效的 Skill，供包内 HTML 预览 */
+  routedSkillId?: string;
   citations?: RagTraceCitation[];
+  /** 本轮从发起到完成的耗时（秒），流式结束时由前端写入 */
+  durationSec?: number;
+  /** 本轮依赖的连接器 id（MCP-first） */
+  connectors?: string[];
+  /** 本轮实际执行的工具 id（非开放平台档案全量） */
+  toolsUsed?: string[];
 };
 
 function parseRagTraceFromMeta(meta: Record<string, unknown>): RagTrace | undefined {
@@ -106,8 +154,11 @@ function parseRagTraceFromMeta(meta: Record<string, unknown>): RagTrace | undefi
     typeof meta.queryRewritten === 'boolean' ||
     typeof meta.reranked === 'boolean' ||
     Array.isArray(meta.steps) ||
+    Array.isArray(meta.connectors) ||
+    Array.isArray(meta.toolsUsed) ||
     meta.kind === 'task' ||
-    meta.kind === 'rag';
+    meta.kind === 'rag' ||
+    typeof meta.routedSkillId === 'string';
 
   if (!hasSignal) return undefined;
 
@@ -137,6 +188,13 @@ function parseRagTraceFromMeta(meta: Record<string, unknown>): RagTrace | undefi
     ? meta.steps.map((s) => String(s)).filter(Boolean)
     : undefined;
 
+  const connectors = Array.isArray(meta.connectors)
+    ? meta.connectors.map((s) => String(s).trim()).filter(Boolean)
+    : undefined;
+  const toolsUsed = Array.isArray(meta.toolsUsed)
+    ? meta.toolsUsed.map((s) => String(s).trim()).filter(Boolean)
+    : undefined;
+
   return {
     kind:
       meta.kind === 'task' || meta.answerMode === 'skill'
@@ -153,7 +211,13 @@ function parseRagTraceFromMeta(meta: Record<string, unknown>): RagTrace | undefi
     followupResolved:
       typeof meta.followupResolved === 'boolean' ? meta.followupResolved : undefined,
     answerMode: typeof meta.answerMode === 'string' ? meta.answerMode : undefined,
+    routedSkillId:
+      typeof meta.routedSkillId === 'string' && meta.routedSkillId.trim()
+        ? meta.routedSkillId.trim()
+        : undefined,
     citations: citations.length ? citations : undefined,
+    connectors: connectors?.length ? connectors : undefined,
+    toolsUsed: toolsUsed?.length ? toolsUsed : undefined,
   };
 }
 

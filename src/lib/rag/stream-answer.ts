@@ -1,6 +1,15 @@
+import type { ChatAttachment } from '@/lib/chat-attachments';
+import {
+  composeMessageWithAttachmentText,
+  materializeChatAttachments,
+} from '@/lib/chat-attachment-materialize';
 import {
   chatCompletionResult,
   streamChatCompletion,
+  pickUserVisibleCompletion,
+  stripThinkingWrappers,
+  type ChatCompletionMessage,
+  type ChatContentPart,
 } from '@/lib/rag/openai-compatible';
 import {
   buildScenarioLockedAppendix,
@@ -208,7 +217,7 @@ async function streamPolishedLockedAnswer(params: {
         },
       ],
     });
-    leadIn = sanitizeLeadIn(result.content);
+    leadIn = sanitizeLeadIn(pickUserVisibleCompletion(result));
     if (result.usage) enqueue({ usage: result.usage });
   } catch (err) {
     console.warn('[rag] polish lead-in failed, fallback raw answer:', err);
@@ -311,7 +320,7 @@ async function streamGuideSummarizedAnswer(params: {
       messages,
     });
     if (result.usage) enqueue({ usage: result.usage });
-    let text = result.content;
+    let text = pickUserVisibleCompletion(result);
 
     // 过短则加强制指令再生成一次
     if (text.trim().length < 280) {
@@ -330,12 +339,12 @@ async function streamGuideSummarizedAnswer(params: {
           {
             role: 'user',
             content:
-              '上一答过短。请重新紧扣用户问题完整作答，总字数不少于 280 字；不要写与问题无关的 SDK 安装步骤。',
+              '上一答过短。请重新紧扣用户问题完整作答，总字数不少于 280 字；不要写与问题无关的 SDK 安装步骤。只输出最终正文，不要思考过程。',
           },
         ],
       });
       if (result.usage) enqueue({ usage: result.usage });
-      text = result.content;
+      text = pickUserVisibleCompletion(result);
     }
 
     const withRef = appendGuideCitations(text, guides);
@@ -401,13 +410,18 @@ async function pipeOpenAiSseToEnqueue(
       if (!payload || payload === '[DONE]') continue;
       try {
         const parsed = JSON.parse(payload) as {
-          choices?: Array<{ delta?: { content?: string } }>;
+          choices?: Array<{
+            delta?: { content?: string; reasoning_content?: string };
+          }>;
           usage?: unknown;
         };
         const delta = parsed.choices?.[0]?.delta?.content;
+        // 忽略 reasoning_content，避免推理模型把思考流进气泡
         if (typeof delta === 'string' && delta) {
+          const visible = stripThinkingWrappers(delta);
+          if (!visible) continue;
           // OpenAI 兼容流是真增量；必须 append，否则前端 extractStreamDelta 可能误判替换导致乱码
-          enqueue({ content: delta, append: true });
+          enqueue({ content: visible, append: true });
         }
         const usage = parseLlmTokenUsage(parsed.usage);
         if (usage) {
@@ -449,6 +463,7 @@ async function streamScenarioWithLockedAppendix(params: {
         '2. 需要引用接口时，只用中文名称（如「收银台订单创建」「订单查询」「支付结果通知」），并写「详见文末关键接口速览」。',
         '3. 不要编造知识库没有的产品能力；不确定就写「需以开放平台文档为准」。',
         '4. 不要输出参数列表或「根据知识库」；摘要由系统自动附在后面。',
+        '5. 只输出最终给用户看的正文；禁止思考过程、自我提醒、草稿或复述本系统提示。',
         ...agentPromptLayers(config).filter((l) => !l.startsWith('【人设】')),
       ]
         .filter(Boolean)
@@ -482,7 +497,7 @@ async function streamScenarioWithLockedAppendix(params: {
       maxTokens: config.answer_style === 'tutorial' ? 700 : 520,
     });
     if (result.usage) enqueue({ usage: result.usage });
-    const cleaned = result.content.trim();
+    const cleaned = pickUserVisibleCompletion(result, narrative).trim();
     if (cleaned) narrative = cleaned;
   } catch (err) {
     console.warn('[rag] scenario narrative failed:', err);
@@ -504,13 +519,23 @@ function buildGuidanceOnlySystemPrompt(config: RagProviderConfig): string {
   ].join('\n');
 }
 
-/**
- * 指导类 Skill：仅包内 instructions 对话，不跑知识库检索。
- */
-export async function streamGuidanceOnlyAnswer(params: {
+function buildAgentOnlySystemPrompt(config: RagProviderConfig): string {
+  const layers = agentPromptLayers(config);
+  return [
+    config.persona || '你是拉卡拉开放平台开发者助手。',
+    '当前专家未连接系统知识库：请仅依据人设与补充要求回答，不要假装已检索知识库或编造接口字段、路径与 URL。',
+    '资料不足时如实说明，并建议用户查阅开放平台文档或改用已连接知识库的专家。',
+    ...layers.filter((l) => !l.startsWith('【人设】')),
+  ].join('\n');
+}
+
+async function streamNoRetrievalAnswer(params: {
   message: string;
   history?: HistoryItem[];
   config: RagProviderConfig;
+  systemPrompt: string;
+  answerMode: string;
+  stepLabel: string;
 }): Promise<ReadableStream> {
   const { message, history = [], config } = params;
 
@@ -538,15 +563,15 @@ export async function streamGuidanceOnlyAnswer(params: {
         enqueue({ status: { phase: 'answering' } });
         enqueue({
           meta: {
-            answerMode: 'skill_guidance',
-            steps: ['回答模式：Skill 包内指引（未检索知识库）'],
+            answerMode: params.answerMode,
+            steps: [params.stepLabel],
           },
         });
 
         const messages: Array<{
           role: 'system' | 'user' | 'assistant';
           content: string;
-        }> = [{ role: 'system', content: buildGuidanceOnlySystemPrompt(config) }];
+        }> = [{ role: 'system', content: params.systemPrompt }];
 
         const historyLimit = Math.max(0, config.history_turns ?? HISTORY_TURNS_DEFAULT);
         for (const item of history.slice(-historyLimit)) {
@@ -571,7 +596,7 @@ export async function streamGuidanceOnlyAnswer(params: {
         await pipeOpenAiSseToEnqueue(upstream, enqueue);
         close();
       } catch (error) {
-        const msg = error instanceof Error ? error.message : 'Skill 指引对话失败';
+        const msg = error instanceof Error ? error.message : '对话失败';
         enqueue({ content: `\n\n[错误] ${msg}` });
         close();
       }
@@ -580,17 +605,75 @@ export async function streamGuidanceOnlyAnswer(params: {
 }
 
 /**
+ * 指导类 Skill：仅包内 instructions 对话，不跑知识库检索。
+ */
+export async function streamGuidanceOnlyAnswer(params: {
+  message: string;
+  history?: HistoryItem[];
+  config: RagProviderConfig;
+}): Promise<ReadableStream> {
+  return streamNoRetrievalAnswer({
+    ...params,
+    systemPrompt: buildGuidanceOnlySystemPrompt(params.config),
+    answerMode: 'skill_guidance',
+    stepLabel: '回答模式：Skill 包内指引（未检索知识库）',
+  });
+}
+
+/**
+ * 场景专家关闭系统知识库：仅人设 / 补充要求对话。
+ */
+export async function streamAgentOnlyAnswer(params: {
+  message: string;
+  history?: HistoryItem[];
+  config: RagProviderConfig;
+}): Promise<ReadableStream> {
+  return streamNoRetrievalAnswer({
+    ...params,
+    systemPrompt: buildAgentOnlySystemPrompt(params.config),
+    answerMode: 'agent_only',
+    stepLabel: '回答模式：专家人设（未连接系统知识库）',
+  });
+}
+
+function buildUserContentWithImages(
+  text: string,
+  imageDataUrls: string[]
+): string | ChatContentPart[] {
+  if (!imageDataUrls.length) return text;
+  const parts: ChatContentPart[] = [{ type: 'text', text }];
+  for (const url of imageDataUrls.slice(0, 5)) {
+    parts.push({ type: 'image_url', image_url: { url } });
+  }
+  return parts;
+}
+
+/**
  * OxAgent 问答：
  * - 事实题：模型短引导 + 锁定正文
  * - 方案/对接题：模型写叙事 + 锁定接口附录
  * - 其它：对话模型（带检索资料）
+ * - 有附件时：文档抽正文注入；图片走多模态
  */
 export async function streamRagAnswer(params: {
   message: string;
   history?: HistoryItem[];
   config: RagProviderConfig;
+  attachments?: ChatAttachment[] | null;
 }): Promise<ReadableStream> {
-  const { message, history = [], config } = params;
+  const { history = [], config } = params;
+  if (config.use_rag === false) {
+    // 专家关闭知识库：有附件时仍走下方多模态路径（不检索）；无附件则仅人设对话
+    const hasAtt =
+      Array.isArray(params.attachments) && params.attachments.length > 0;
+    if (!hasAtt) {
+      return streamAgentOnlyAnswer({
+        message: params.message,
+        history,
+        config,
+      });
+    }
+  }
   const encoder = new TextEncoder();
 
   return new ReadableStream({
@@ -612,17 +695,42 @@ export async function streamRagAnswer(params: {
       };
 
       try {
-        const retrieval = await runRagRetrieval({
-          message,
-          history,
-          config,
-          onProgress: (event) => {
-            if (event.status) enqueue({ status: event.status });
-            if (event.meta) enqueue({ meta: event.meta });
-          },
-        });
+        const materialized = await materializeChatAttachments(params.attachments);
+        const hasAttachments =
+          materialized.imageDataUrls.length > 0 ||
+          materialized.textBlocks.length > 0 ||
+          materialized.notes.length > 0;
+        const message = hasAttachments
+          ? composeMessageWithAttachmentText(params.message, materialized)
+          : params.message;
 
-        if (retrieval.empty) {
+        const skipKb = config.use_rag === false;
+        const retrieval = skipKb
+          ? {
+              empty: true as const,
+              emptyMessage: '',
+              turnHistory: history,
+              answerQuery: message,
+              retrievalQuery: message,
+              queryRewritten: false,
+              followupResolved: false,
+              preferred: null,
+              hits: [] as RagHit[],
+              reranked: false,
+              steps: ['检索：已跳过（专家未连接系统知识库）'],
+            }
+          : await runRagRetrieval({
+              message,
+              history,
+              config,
+              onProgress: (event) => {
+                if (event.status) enqueue({ status: event.status });
+                if (event.meta) enqueue({ meta: event.meta });
+              },
+            });
+
+        // 有附件时：即便知识库为空也允许走模型（看图 / 读文档）
+        if (retrieval.empty && !hasAttachments && !skipKb) {
           enqueue({
             content:
               retrieval.emptyMessage ||
@@ -642,12 +750,25 @@ export async function streamRagAnswer(params: {
           hits,
           reranked,
           steps: retrievalSteps,
-        } = retrieval;
+        } = retrieval.empty
+          ? {
+              turnHistory: history,
+              answerQuery: message,
+              retrievalQuery: message,
+              queryRewritten: false,
+              followupResolved: false,
+              preferred: null,
+              hits: [] as RagHit[],
+              reranked: false,
+              steps: skipKb
+                ? ['检索：已跳过（专家未连接系统知识库）']
+                : ['检索：已跳过（知识库为空，附件直答）'],
+            }
+          : retrieval;
         const steps = [...retrievalSteps];
         const preferredForAnswer = preferred || undefined;
 
         const emitAnswerMode = (mode: string, label: string) => {
-          // runRagRetrieval 已写入预判模式；生成路径再发一次保证与实际分支一致
           const last = steps[steps.length - 1] || '';
           if (!last.startsWith('回答模式：')) {
             steps.push(`回答模式：${label}`);
@@ -675,63 +796,43 @@ export async function streamRagAnswer(params: {
 
         enqueue({ status: { phase: 'answering' } });
 
-        const composed = tryComposeStructuredAnswer(
-          answerQuery,
-          hits,
-          preferredForAnswer
-        );
-
-        // API 事实题：参数/路径等仍锁定原文，仅短引导润色
-        if (composed) {
-          const topic =
-            preferredForAnswer?.title ||
-            preferredForAnswer?.apiId ||
-            hits[0]?.title ||
-            '接口资料';
-          emitAnswerMode('locked_polish', '事实锁定');
-          await streamPolishedLockedAnswer({
-            question: message,
-            lockedBody: composed,
-            topicLabel: topic,
-            config,
-            enqueue,
-          });
-          close();
-          return;
-        }
-
-        // SDK / 手册：仅当问题本身像手册/SDK 问法时才提炼，避免业务题误绑 PHP SDK
-        const wantsGuideSummarize =
-          isGuideDocQuery(message) || isGuideDocQuery(answerQuery);
-        if (
-          config.enable_guide_summarize !== false &&
-          wantsGuideSummarize &&
-          pickGuideHitsForSummarize(hits, 1).length > 0
-        ) {
-          emitAnswerMode('guide_summarize', '手册提炼');
-          await streamGuideSummarizedAnswer({
-            question: message,
+        // 有用户附件时优先走模型综合（避免被 API 事实锁定抢走）
+        if (!hasAttachments) {
+          const composed = tryComposeStructuredAnswer(
+            answerQuery,
             hits,
-            history: turnHistory,
-            config,
-            enqueue,
-          });
-          close();
-          return;
-        }
+            preferredForAnswer
+          );
 
-        // 方案/对接/业务怎么做：叙事走模型，接口细节锁定附录
-        if (
-          config.enable_scenario_locked !== false &&
-          (isScenarioOrIntegrationQuery(message) ||
-            isScenarioOrIntegrationQuery(answerQuery))
-        ) {
-          const appendix = buildScenarioLockedAppendix(hits, preferredForAnswer);
-          if (appendix) {
-            emitAnswerMode('scenario_locked', '方案附录');
-            await streamScenarioWithLockedAppendix({
+          if (composed) {
+            const topic =
+              preferredForAnswer?.title ||
+              preferredForAnswer?.apiId ||
+              hits[0]?.title ||
+              '接口资料';
+            emitAnswerMode('locked_polish', '事实锁定');
+            await streamPolishedLockedAnswer({
               question: message,
-              lockedAppendix: appendix,
+              lockedBody: composed,
+              topicLabel: topic,
+              config,
+              enqueue,
+            });
+            close();
+            return;
+          }
+
+          const wantsGuideSummarize =
+            isGuideDocQuery(message) || isGuideDocQuery(answerQuery);
+          if (
+            config.enable_guide_summarize !== false &&
+            wantsGuideSummarize &&
+            pickGuideHitsForSummarize(hits, 1).length > 0
+          ) {
+            emitAnswerMode('guide_summarize', '手册提炼');
+            await streamGuideSummarizedAnswer({
+              question: message,
+              hits,
               history: turnHistory,
               config,
               enqueue,
@@ -739,10 +840,32 @@ export async function streamRagAnswer(params: {
             close();
             return;
           }
+
+          if (
+            config.enable_scenario_locked !== false &&
+            (isScenarioOrIntegrationQuery(message) ||
+              isScenarioOrIntegrationQuery(answerQuery))
+          ) {
+            const appendix = buildScenarioLockedAppendix(hits, preferredForAnswer);
+            if (appendix) {
+              emitAnswerMode('scenario_locked', '方案附录');
+              await streamScenarioWithLockedAppendix({
+                question: message,
+                lockedAppendix: appendix,
+                history: turnHistory,
+                config,
+                enqueue,
+              });
+              close();
+              return;
+            }
+          }
         }
 
-        // 其余问题尽可能走模型
-        emitAnswerMode('llm', '模型综合');
+        emitAnswerMode(
+          hasAttachments ? 'llm_with_attachments' : 'llm',
+          hasAttachments ? '附件综合' : '模型综合'
+        );
         const focusHint = preferredForAnswer
           ? [
               preferredForAnswer.title,
@@ -752,19 +875,21 @@ export async function streamRagAnswer(params: {
               .join(' ')
           : '';
 
-        const messages: Array<{
-          role: 'system' | 'user' | 'assistant';
-          content: string;
-        }> = [
-          {
-            role: 'system',
-            content: buildSystemPrompt(
+        const systemContent = hits.length
+          ? buildSystemPrompt(
               hits,
               answerQuery,
               focusHint || undefined,
               config
-            ),
-          },
+            )
+          : [
+              config.persona || '你是拉卡拉开放平台开发者助手。',
+              '用户上传了附件。请结合附件内容回答；无法识别时说明原因并给出下一步建议。',
+              '不要编造附件里不存在的字段或印章信息。',
+            ].join('\n');
+
+        const messages: ChatCompletionMessage[] = [
+          { role: 'system', content: systemContent },
         ];
 
         const historyLimit = Math.max(0, config.history_turns ?? HISTORY_TURNS_DEFAULT);
@@ -778,7 +903,13 @@ export async function streamRagAnswer(params: {
               : content.slice(0, 3000);
           messages.push({ role, content: clipped });
         }
-        messages.push({ role: 'user', content: message });
+        messages.push({
+          role: 'user',
+          content: buildUserContentWithImages(
+            message,
+            materialized.imageDataUrls
+          ),
+        });
 
         const upstream = await streamChatCompletion({
           baseUrl: config.base_url,

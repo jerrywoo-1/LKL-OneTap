@@ -3,7 +3,7 @@
 主推远程 **OxAgent** 知识问答能力（SSE），与站内 `smart-chat` / `runRagChat` 语义一致。  
 Skill 交易型能力仍走 `/api/v1/skills/…`（`oxsk_`）。
 
-前台：侧栏「能力市场」分 Skills / OxAgents；「开放接入」为 APP & Keys / Playground / MCP Servers / 日志。协议仍分域（本能力域为 `oxak_` / `/api/v1/agents/…`），HTTP 与 MCP 共用 APP & Keys。
+前台：「工具 → 专家」为登录用户开通；「开放」里 APP & Keys / Playground / MCP 把已开通专家**授权给应用**。协议仍分域（本能力域为 `oxak_` / `/api/v1/agents/…`），HTTP 与 MCP 共用 APP & Keys。
 
 请求日志记录调用方式（HTTP / MCP / 控制台）与回答阶段 token 用量（依赖模型网关是否返回 usage；拿不到则为空）。
 

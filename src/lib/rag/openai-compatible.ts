@@ -3,6 +3,17 @@
  * 适用于 DeepSeek、豆包、阿里云百炼 compatible-mode、OpenAI 等 /v1 风格接口
  */
 
+export type ChatContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } };
+
+export type ChatMessageContent = string | ChatContentPart[];
+
+export type ChatCompletionMessage = {
+  role: 'system' | 'user' | 'assistant';
+  content: ChatMessageContent;
+};
+
 /**
  * 规范化 OpenAI 兼容 API 根地址。
  * 常见粘贴错误 `https:/host`（少一条斜杠）会被 Node 当成相对路径，
@@ -118,7 +129,7 @@ export async function streamChatCompletion(params: {
   baseUrl: string;
   apiKey: string;
   model: string;
-  messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
+  messages: ChatCompletionMessage[];
   temperature?: number;
   maxTokens?: number;
   signal?: AbortSignal;
@@ -163,8 +174,14 @@ export async function streamChatCompletion(params: {
 }
 
 export type ChatCompletionResult = {
+  /**
+   * 供解析/编排用的文本：可见 content 优先；空时可能回退 reasoning（Skill JSON 等）。
+   * 对用户展示请用 visibleContent，勿直接把本字段当气泡正文。
+   */
   content: string;
-  /** 推理模型单独字段；可能含思考过程 */
+  /** 模型 message.content 原文（不含 reasoning 回退），用户可见回答应优先用它 */
+  visibleContent: string;
+  /** 推理模型单独字段；可能含思考过程，不得直接当作用户回复 */
   reasoningContent?: string;
   usage: {
     prompt_tokens: number;
@@ -172,6 +189,27 @@ export type ChatCompletionResult = {
     total_tokens: number;
   } | null;
 };
+
+/** 去掉常见思考标签，避免泄漏进气泡 */
+export function stripThinkingWrappers(text: string): string {
+  let t = String(text || '');
+  t = t.replace(/<think>[\s\S]*?<\/think>/gi, '');
+  t = t.replace(/```(?:thinking|reasoning|thought)[\s\S]*?```/gi, '');
+  return t.trim();
+}
+
+/**
+ * 识别「把系统提示复述成草稿」的泄漏：只适合方案/手册类自然语言回答。
+ */
+export function looksLikeLeakedModelScratchpad(text: string): boolean {
+  const t = String(text || '');
+  if (t.length < 80) return false;
+  let hits = 0;
+  if (/我们需要回答|需要按照指令|自我提醒|草稿|步骤大概/.test(t)) hits += 1;
+  if (/控制篇幅|400\s*[~～-]\s*700|不要写出具体字段名/.test(t)) hits += 1;
+  if (/可能.{0,12}是拉卡拉|需谨慎|最终答案[：:]/.test(t)) hits += 1;
+  return hits >= 2;
+}
 
 function readUsageFromResponse(data: unknown): ChatCompletionResult['usage'] {
   if (!data || typeof data !== 'object') return null;
@@ -196,7 +234,7 @@ export async function chatCompletionResult(params: {
   baseUrl: string;
   apiKey: string;
   model: string;
-  messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
+  messages: ChatCompletionMessage[];
   temperature?: number;
   maxTokens?: number;
   signal?: AbortSignal;
@@ -258,8 +296,10 @@ export async function chatCompletionResult(params: {
       ? msg.reasoning_content.trim()
       : undefined;
 
+  const visibleContent = stripThinkingWrappers(content).trim();
+
   // 可见 content 为空时回退 reasoning；JSON 在 reasoning 而 content 是废话时合并供解析
-  let parseText = content.trim();
+  let parseText = visibleContent;
   if (!parseText && reasoningContent) {
     parseText = reasoningContent;
   } else if (
@@ -275,9 +315,23 @@ export async function chatCompletionResult(params: {
   }
   return {
     content: parseText,
+    visibleContent,
     reasoningContent,
     usage: readUsageFromResponse(data),
   };
+}
+
+/** 用户可见回答：只用 message.content；拒绝 reasoning 与明显草稿泄漏 */
+export function pickUserVisibleCompletion(
+  result: ChatCompletionResult,
+  fallback = ''
+): string {
+  const visible = stripThinkingWrappers(result.visibleContent || '').trim();
+  if (visible && !looksLikeLeakedModelScratchpad(visible)) {
+    return visible;
+  }
+  // 不把 reasoningContent 当作用户正文
+  return fallback;
 }
 
 /** 非流式短补全（润色引导语等） */
@@ -285,13 +339,123 @@ export async function chatCompletion(params: {
   baseUrl: string;
   apiKey: string;
   model: string;
-  messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
+  messages: ChatCompletionMessage[];
   temperature?: number;
   maxTokens?: number;
   signal?: AbortSignal;
 }): Promise<string> {
   const result = await chatCompletionResult(params);
   return result.content;
+}
+
+export type ChatToolDefinition = {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+};
+
+export type ChatToolCall = {
+  id: string;
+  name: string;
+  arguments: string;
+};
+
+export type ChatToolMessage =
+  | { role: 'system' | 'user'; content: string }
+  | {
+      role: 'assistant';
+      content: string;
+      tool_calls?: Array<{
+        id: string;
+        type: 'function';
+        function: { name: string; arguments: string };
+      }>;
+    }
+  | { role: 'tool'; tool_call_id: string; content: string };
+
+/** 带函数工具的非流式补全。tools 为空时不声明工具，用于收束最终回答。 */
+export async function chatCompletionWithTools(params: {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  messages: ChatToolMessage[];
+  tools?: ChatToolDefinition[];
+  temperature?: number;
+  maxTokens?: number;
+  signal?: AbortSignal;
+}): Promise<{ content: string; toolCalls: ChatToolCall[] }> {
+  const {
+    baseUrl,
+    apiKey,
+    model,
+    messages,
+    tools = [],
+    temperature = 0.2,
+    maxTokens = 4096,
+    signal,
+  } = params;
+  if (!apiKey) throw new Error('未配置 API Key，无法调用对话模型');
+
+  const body: Record<string, unknown> = {
+    model,
+    messages,
+    stream: false,
+    temperature,
+    max_tokens: maxTokens,
+  };
+  if (tools.length > 0) {
+    body.tools = tools.map((tool) => ({
+      type: 'function',
+      function: {
+        name: tool.name,
+        description: tool.description,
+        parameters: tool.parameters,
+      },
+    }));
+  }
+
+  const res = await fetch(joinUrl(baseUrl, '/v1/chat/completions'), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify(body),
+    signal,
+  });
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Chat 调用失败: ${res.status} ${text.slice(0, 240)}`);
+  }
+
+  const data = (await res.json()) as {
+    choices?: Array<{
+      message?: {
+        content?: string | Array<{ type?: string; text?: string }>;
+        tool_calls?: Array<{
+          id?: string;
+          function?: { name?: string; arguments?: string };
+        }>;
+      };
+    }>;
+  };
+  const message = data.choices?.[0]?.message;
+  let content = '';
+  if (typeof message?.content === 'string') content = message.content;
+  else if (Array.isArray(message?.content)) {
+    content = message.content
+      .map((part) => (typeof part?.text === 'string' ? part.text : ''))
+      .join('');
+  }
+  const toolCalls = (message?.tool_calls || [])
+    .map((call, index) => ({
+      id: String(call.id || `call_${index + 1}`),
+      name: String(call.function?.name || '').trim(),
+      arguments: String(call.function?.arguments || '{}'),
+    }))
+    .filter((call) => call.name);
+  return { content: content.trim(), toolCalls };
 }
 
 /** 连通性：优先 /v1/models；失败则可选测 embedding 或极短 chat */

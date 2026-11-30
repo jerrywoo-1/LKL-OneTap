@@ -51,6 +51,7 @@ export async function listSkillsForAdmin(): Promise<SkillAdminItem[]> {
     displayName: def.displayName,
     description: def.description,
     category: def.category,
+    provider: def.provider || '',
     config: toRuntimeConfig(def),
     tools: def.tools.map((t) => ({
       name: t.label,

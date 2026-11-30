@@ -2,7 +2,11 @@
  * OxAgent / 知识库助手对内门面：工作台 / 管理调试 / 未来 Public API 共用入口。
  * 不改变检索与回答语义，仅收敛调用边界。
  */
-import { streamRagAnswer } from '@/lib/rag/stream-answer';
+import type { ChatAttachment } from '@/lib/chat-attachments';
+import {
+  streamAgentOnlyAnswer,
+  streamRagAnswer,
+} from '@/lib/rag/stream-answer';
 import { resolveRagProviderConfig } from '@/lib/rag/resolve-config';
 import {
   runRagRetrieval,
@@ -41,6 +45,8 @@ export async function runRagChat(params: {
   modelProviderId?: string | null;
   /** 登录用户 id；拉宝 Skill 解析默认凭证组合 */
   ownerUserId?: string | null;
+  /** 图片 / 常见文档附件 */
+  attachments?: ChatAttachment[] | null;
 }): Promise<ReadableStream> {
   const config =
     params.config ||
@@ -54,12 +60,26 @@ export async function runRagChat(params: {
       skillId: params.skillId,
       skillContext: params.skillContext,
       ownerUserId: params.ownerUserId,
+      channelCode: params.channelCode,
+      attachments: params.attachments,
     });
+  }
+  if (config.use_rag === false) {
+    const hasAtt =
+      Array.isArray(params.attachments) && params.attachments.length > 0;
+    if (!hasAtt) {
+      return streamAgentOnlyAnswer({
+        message: params.message,
+        history: params.history,
+        config,
+      });
+    }
   }
   return streamRagAnswer({
     message: params.message,
     history: params.history,
     config,
+    attachments: params.attachments,
   });
 }
 

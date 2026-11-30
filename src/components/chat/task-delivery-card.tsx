@@ -56,21 +56,37 @@ function openPreview(type: 'spreadsheet' | 'link', title: string, url: string) {
 }
 
 const actionClass =
-  'inline-flex items-center gap-0.5 rounded-md border border-border px-2 py-1 text-[11px] text-foreground/80 transition-colors hover:bg-muted/60';
+  'inline-flex items-center gap-0.5 rounded-md border border-border px-2 py-1 text-sm text-foreground/80 transition-colors hover:bg-muted/60';
+
+const GATE_SUGGESTIONS = new Set(['确认', '取消', '确认执行']);
+const HTML_REPORT_SEND = '根据刚才的文件生成 HTML 报告';
+
+function normalizeNextStep(raw: string): string {
+  return String(raw || '')
+    .trim()
+    .replace(/^[-*•]\s*/, '')
+    .slice(0, 40);
+}
+
+function isHtmlReportSuggestion(text: string): boolean {
+  return /生成.*HTML|HTML.*报告|html\s*报告/i.test(text);
+}
 
 /**
- * 任务型 Skill 的交付卡片：只呈现产物与用户动作。
- * 配色保持中性（黑白灰），工具明细/路由/凭证留在「执行详情」里。
+ * 任务型 Skill 的交付卡片：产物 + 可点的下一步；排障细节放「原始输出」。
  */
 export function TaskDeliveryCard({
   context,
   onSend,
   rawContent,
+  suggestions,
 }: {
   context: SkillContext;
   onSend?: (message: string) => void;
   /** 折叠的原始输出，便于排障 */
   rawContent?: string;
+  /** 本轮 Skill 建议的下一步（门禁词会过滤） */
+  suggestions?: string[] | null;
 }) {
   const fileUrl =
     typeof context.filePublicUrl === 'string' ? context.filePublicUrl.trim() : '';
@@ -79,6 +95,23 @@ export function TaskDeliveryCard({
       ? context.reportPublicUrl.trim()
       : '';
   if (!fileUrl && !reportUrl) return null;
+
+  const showHtmlReportCta = Boolean(!reportUrl && fileUrl && onSend);
+  const fromContext = Array.isArray(
+    (context as { nextSuggestions?: unknown }).nextSuggestions
+  )
+    ? ((context as { nextSuggestions: string[] }).nextSuggestions || [])
+    : [];
+  const nextSteps: string[] = [];
+  const seen = new Set<string>();
+  for (const item of [...(suggestions || []), ...fromContext]) {
+    const s = normalizeNextStep(item);
+    if (!s || GATE_SUGGESTIONS.has(s) || seen.has(s)) continue;
+    if (showHtmlReportCta && isHtmlReportSuggestion(s)) continue;
+    seen.add(s);
+    nextSteps.push(s);
+    if (nextSteps.length >= 3) break;
+  }
 
   const fileName =
     (typeof context.fileName === 'string' && context.fileName.trim()) ||
@@ -103,26 +136,22 @@ export function TaskDeliveryCard({
     .join(' · ');
 
   return (
-    <div className="mt-1 w-full max-w-xl overflow-hidden rounded-xl border border-border bg-transparent">
-      <div className="flex items-center gap-1.5 border-b border-border px-3 py-2">
-        <CheckCircle2 className="h-4 w-4 text-foreground/70" />
-        <span className="text-sm font-medium text-foreground">交付完成</span>
+    <div className="mt-1 w-full max-w-xl overflow-hidden rounded-xl border border-border/80 bg-card text-sm dark:bg-background">
+      <div className="flex items-center gap-1.5 border-b border-border/70 bg-muted/40 px-3 py-2">
+        <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+        <span className="font-medium text-foreground">交付完成</span>
         {meta ? (
-          <span className="ml-auto truncate text-[11px] text-muted-foreground">
-            {meta}
-          </span>
+          <span className="ml-auto truncate text-muted-foreground">{meta}</span>
         ) : null}
       </div>
 
-      <div className="space-y-2 px-3 py-2.5">
+      <div className="space-y-2 bg-card px-3 py-2.5 dark:bg-background">
         {fileUrl ? (
-          <div className="flex items-center gap-2 rounded-lg border border-border/70 px-2.5 py-2">
+          <div className="flex items-center gap-2 rounded-lg border border-border bg-background px-2.5 py-2 dark:bg-muted/30">
             <FileSpreadsheet className="h-4 w-4 shrink-0 text-muted-foreground" />
             <div className="min-w-0 flex-1">
-              <p className="truncate text-xs font-medium text-foreground">
-                {fileName}
-              </p>
-              <p className="text-[10px] text-muted-foreground">
+              <p className="truncate font-medium text-foreground">{fileName}</p>
+              <p className="text-muted-foreground">
                 {[period, typeLabel, fmtSize(context.fileSize)]
                   .filter(Boolean)
                   .join(' · ') || 'Excel 对账文件'}
@@ -137,7 +166,7 @@ export function TaskDeliveryCard({
                 预览
               </button>
               <a href={fileUrl} download={fileName} className={actionClass}>
-                <Download className="h-3 w-3" />
+                <Download className="h-3.5 w-3.5" />
                 下载
               </a>
             </div>
@@ -145,13 +174,13 @@ export function TaskDeliveryCard({
         ) : null}
 
         {reportUrl ? (
-          <div className="flex items-center gap-2 rounded-lg border border-border/70 px-2.5 py-2">
+          <div className="flex items-center gap-2 rounded-lg border border-border bg-background px-2.5 py-2 dark:bg-muted/30">
             <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
             <div className="min-w-0 flex-1">
-              <p className="truncate text-xs font-medium text-foreground">
+              <p className="truncate font-medium text-foreground">
                 {reportTitle}
               </p>
-              <p className="text-[10px] text-muted-foreground">
+              <p className="text-muted-foreground">
                 HTML 报告
                 {typeof context.reportRowCount === 'number' &&
                 context.reportRowCount > 0
@@ -165,7 +194,7 @@ export function TaskDeliveryCard({
                 className={actionClass}
                 onClick={() => openPreview('link', reportTitle, reportUrl)}
               >
-                <ExternalLink className="h-3 w-3" />
+                <ExternalLink className="h-3.5 w-3.5" />
                 打开报告
               </button>
               <a href={reportUrl} download={reportTitle} className={actionClass}>
@@ -175,23 +204,41 @@ export function TaskDeliveryCard({
           </div>
         ) : null}
 
-        {!reportUrl && fileUrl && onSend ? (
-          <button
-            type="button"
-            className={actionClass}
-            onClick={() => onSend('根据刚才的文件生成 HTML 报告')}
-          >
-            <Sparkles className="h-3 w-3" />
-            生成 HTML 报告
-          </button>
+        {showHtmlReportCta || nextSteps.length > 0 ? (
+          <div className="space-y-1.5 pt-0.5">
+            <p className="text-muted-foreground">下一步</p>
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="下一步建议">
+              {showHtmlReportCta ? (
+                <button
+                  type="button"
+                  className={actionClass}
+                  onClick={() => onSend?.(HTML_REPORT_SEND)}
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  生成 HTML 报告
+                </button>
+              ) : null}
+              {nextSteps.map((step) => (
+                <button
+                  key={step}
+                  type="button"
+                  className={actionClass}
+                  disabled={!onSend}
+                  onClick={() => onSend?.(step)}
+                >
+                  {step}
+                </button>
+              ))}
+            </div>
+          </div>
         ) : null}
 
         {rawContent ? (
-          <details className="pt-0.5 text-[11px] text-muted-foreground">
-            <summary className="cursor-pointer select-none hover:underline">
+          <details className="pt-0.5 text-muted-foreground">
+            <summary className="cursor-pointer select-none hover:text-foreground/80">
               查看原始输出
             </summary>
-            <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded bg-muted/30 p-2 text-[10px] leading-snug">
+            <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded bg-muted/30 p-2 leading-relaxed text-muted-foreground">
               {rawContent}
             </pre>
           </details>

@@ -23,8 +23,8 @@ type ChatModelPickerProps = {
   onChange?: (modelId: string) => void;
   disabled?: boolean;
   className?: string;
-  /** inline：工具栏横排；form：弹层内表单行（标签左对齐） */
-  layout?: 'inline' | 'form';
+  /** inline：工具栏横排；chip：发送按钮旁紧凑芯片；form：弹层内表单行 */
+  layout?: 'inline' | 'chip' | 'form';
 };
 
 export function ChatModelPicker({
@@ -40,6 +40,50 @@ export function ChatModelPicker({
   const selected = options.find((o) => o.id === value) || options[0];
   const selectValue = selected?.id || options[0].id;
   const isForm = layout === 'form';
+  const isChip = layout === 'chip';
+  const selectDisabled = disabled || !onChange || options.length <= 1;
+
+  if (isChip) {
+    return (
+      <div className={cn('shrink-0', className)}>
+        <Select
+          value={selectValue}
+          disabled={selectDisabled}
+          onValueChange={(v) => onChange?.(v)}
+        >
+          <SelectTrigger
+            size="sm"
+            className={cn(
+              'h-8 max-w-[min(36vw,9.5rem)] gap-1 rounded-full border border-border/70 bg-background px-2.5 text-xs shadow-none',
+              'hover:bg-muted/60 focus:ring-0 [&_svg:not([class*=\'size-\'])]:!size-3'
+            )}
+            title={
+              selected ? `${selected.name}（${selected.chat_model}）` : '选择模型'
+            }
+          >
+            <Cpu className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            <SelectValue placeholder="模型">
+              <span className="min-w-0 truncate">{selected ? selected.name : '模型'}</span>
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent
+            position="popper"
+            align="end"
+            className="min-w-[12rem] text-xs"
+          >
+            {options.map((opt) => (
+              <SelectItem key={opt.id} value={opt.id} className="text-xs">
+                {opt.name}
+                <span className="ml-1 font-mono text-muted-foreground">
+                  {opt.chat_model}
+                </span>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -60,7 +104,7 @@ export function ChatModelPicker({
       </Label>
       <Select
         value={selectValue}
-        disabled={disabled || !onChange || options.length <= 1}
+        disabled={selectDisabled}
         onValueChange={(v) => onChange?.(v)}
       >
         <SelectTrigger

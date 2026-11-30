@@ -2,6 +2,7 @@
  * 对账场景低置信澄清（T04）：禁止对关键槽位静默默认。
  * 仅拦截明显歧义话术；明确「昨天+明细/汇总」等直接放行。
  */
+import { isReconWorkflowSkill } from '@/lib/skills/recon-workflow';
 
 export type ReconClarifyReason =
   | 'DATE_AMBIGUOUS'
@@ -61,7 +62,7 @@ export function detectReconClarifyNeed(
     context?: Record<string, unknown> | null;
   }
 ): { reason: ReconClarifyReason; prompt: string } | null {
-  if (opts?.skillId && opts.skillId !== 'recon-download-center') return null;
+  if (opts?.skillId && !isReconWorkflowSkill(opts.skillId)) return null;
   const t = String(message || '').trim();
   if (!t) return null;
   if (!/对账|账单|TRAN_|明细|汇总/.test(t)) return null;

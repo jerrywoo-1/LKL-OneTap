@@ -161,7 +161,7 @@ export const AI_AGENT_PROVIDER_SCHEMAS: Record<
         required: true,
         placeholder: 'oxak_…',
         description:
-          '在 OneTap「开放 → OxAgents → APP & Keys」创建应用后复制；须以 oxak_ 开头',
+          '在 OneTap「开放 → APP & Keys」切到 OxAgent 后创建应用并复制；须以 oxak_ 开头',
       },
       {
         key: 'base_url',

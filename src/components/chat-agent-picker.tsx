@@ -78,14 +78,14 @@ export function ChatAgentPicker({
         {isForm ? (
           <span className={labelClass}>
             <Bot className="h-3.5 w-3.5 shrink-0" />
-            Agent
+            专家
           </span>
         ) : null}
         <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden text-xs text-muted-foreground">
           {!isForm ? (
             <>
               <Bot className="h-3.5 w-3.5 shrink-0" />
-              <span className="shrink-0">Agent</span>
+              <span className="shrink-0">专家</span>
             </>
           ) : null}
           <AgentAvatar avatarUrl={selected?.avatar_url} size="xs" alt="" />
@@ -112,9 +112,9 @@ export function ChatAgentPicker({
       >
         <Label className={labelClass}>
           <Bot className="h-3.5 w-3.5 shrink-0" />
-          Agent
+          专家
         </Label>
-        <span className="text-xs text-muted-foreground">当前账号暂无可用 Agent</span>
+        <span className="text-xs text-muted-foreground">当前账号暂无可用专家</span>
       </div>
     );
   }
@@ -129,7 +129,7 @@ export function ChatAgentPicker({
     >
       <Label className={labelClass}>
         <Bot className="h-3.5 w-3.5 shrink-0" />
-        Agent
+        专家
       </Label>
       <Select value={value || undefined} onValueChange={onChange}>
         <SelectTrigger
@@ -141,7 +141,7 @@ export function ChatAgentPicker({
               : 'w-fit max-w-[min(100%,14rem)] shrink-0'
           )}
         >
-          <SelectValue placeholder="选择 Agent">
+          <SelectValue placeholder="选择专家">
             {selected ? (
               <span className="inline-flex items-center gap-1.5">
                 <AgentAvatar avatarUrl={selected.avatar_url} size="xs" alt="" />

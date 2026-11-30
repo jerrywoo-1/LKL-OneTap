@@ -188,6 +188,8 @@ export async function executeViaPlatformDebug(params: {
   /** 对客：凭证组合 id */
   profileId?: number | null;
   ownerUserId?: string;
+  /** 连接器锁定网关环境时覆盖凭证 env */
+  gatewayEnv?: 'test' | 'prod' | null;
 }): Promise<DebugResponse> {
   const { apiId } = params;
   const apiDoc = await resolveApiContext(apiId, params.apiPath);
@@ -226,6 +228,9 @@ export async function executeViaPlatformDebug(params: {
   });
   if (credError || !credentials) {
     return emptyDebugError(credError || '凭证不可用');
+  }
+  if (params.gatewayEnv === 'test' || params.gatewayEnv === 'prod') {
+    credentials.env = params.gatewayEnv;
   }
 
   if (

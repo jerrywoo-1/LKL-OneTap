@@ -670,6 +670,7 @@ export async function runAssembledSkillTurn(params: {
       maxAmountFen: def.max_amount_fen,
       profileId: credentials?.profileId ?? null,
       ownerUserId: credentials?.ownerUserId,
+      gatewayEnv: credentials?.gatewayEnv ?? null,
     });
     if (built.error) {
       return {

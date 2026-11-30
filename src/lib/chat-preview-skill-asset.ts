@@ -2,6 +2,7 @@
  * Skill 包内 HTML 等资源 → 会话右侧预览
  */
 import type { ChatPreviewItem } from '@/lib/chat-preview-types';
+import { withAppBasePath } from '@/lib/app-base-path';
 import { normalizePackageInnerPath } from '@/lib/skills/skill-package-path';
 
 const HTML_EXT = /\.(html?)$/i;
@@ -36,7 +37,9 @@ export function buildSkillPackageAssetUrl(
       if (v) params.set(k, v);
     }
   }
-  return `/api/skills/${encodeURIComponent(skillId)}/package/asset?${params.toString()}`;
+  return withAppBasePath(
+    `/api/skills/${encodeURIComponent(skillId)}/package/asset?${params.toString()}`
+  );
 }
 
 export function parseSkillPackageHref(href: string): {

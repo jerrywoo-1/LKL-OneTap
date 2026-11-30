@@ -51,6 +51,8 @@ interface AIChannelConfig {
   remark: string;
 }
 
+export const maxDuration = 300;
+
 function toLegacyChannel(row: AiChannelRow): AIChannelConfig {
   return {
     id: row.id,
@@ -603,18 +605,11 @@ export async function POST(request: NextRequest) {
 
       console.log(`使用 Agent: ${channel.channel_name} (${channel.channel_code})`);
 
-      if (
-        (provider === 'lakala' ||
-          provider === 'openai_rag' ||
-          provider === 'ox_open') &&
-        requestAttachments.length > 0
-      ) {
+      if (provider === 'lakala' && requestAttachments.length > 0) {
         return new Response(
           JSON.stringify({
             error:
-              provider === 'openai_rag' || provider === 'ox_open'
-                ? 'OxAgent 暂不支持图片，请移除图片或切换到扣子智能体'
-                : '当前 Agent（拉卡拉）不支持图片识别，请切换到扣子智能体或移除图片',
+              '当前 Agent（拉卡拉）不支持附件，请移除文件或切换到 OxAgent / 扣子智能体',
           }),
           { status: 400, headers: { 'Content-Type': 'application/json' } }
         );
@@ -658,10 +653,30 @@ export async function POST(request: NextRequest) {
           return new Response(
             JSON.stringify({
               error:
-                '须通过「OneTap Ox（Open API）」渠道（oxak_）调用，不能继续使用本地 OxAgent 会话。请点击「新对话」，选择已配置 Key 的 OneTap 渠道后再提问。',
+                '须通过「OneTap Ox（Open API）」渠道（oxak_）调用，不能继续使用本地 OxAgent 会话。请点击「新建任务」，选择已配置 Key 的 OneTap 渠道后再提问。',
             }),
             { status: 400, headers: { 'Content-Type': 'application/json' } }
           );
+        }
+        const ownerUserIdForEnable =
+          owner?.ownerType === 'user' ? owner.ownerId : authUser?.userId ?? null;
+        if (ownerUserIdForEnable) {
+          const { isUserExpertEnabled } = await import(
+            '@/lib/agents/user-enable-store'
+          );
+          const expertEnabled = await isUserExpertEnabled(
+            ownerUserIdForEnable,
+            channel.channel_code
+          );
+          if (!expertEnabled) {
+            return new Response(
+              JSON.stringify({
+                error:
+                  '该专家尚未为当前账号开通。请到「工具 → 专家」开通后再试。',
+              }),
+              { status: 403, headers: { 'Content-Type': 'application/json' } }
+            );
+          }
         }
         const skillId =
           typeof body.skillId === 'string' && body.skillId.trim()
@@ -700,6 +715,7 @@ export async function POST(request: NextRequest) {
           modelProviderId,
           ownerUserId:
             owner?.ownerType === 'user' ? owner.ownerId : authUser?.userId ?? null,
+          attachments: requestAttachments,
         });
         return new Response(stream, {
           headers: {

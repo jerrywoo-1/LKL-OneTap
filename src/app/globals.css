@@ -52,6 +52,16 @@
   --font-serif:
     'Noto Serif SC', 'Songti SC', 'SimSun', ui-serif, Georgia, Cambria,
     'Times New Roman', Times, serif;
+  /* 品牌词 OneTap；实际字体由 next/font 注入 --font-syne */
+  --font-brand:
+    var(--font-syne), 'Syne', 'PingFang SC', 'Hiragino Sans GB',
+    'Microsoft YaHei', ui-sans-serif, system-ui, sans-serif;
+}
+
+@utility font-brand {
+  font-family: var(--font-brand);
+  font-feature-settings: 'ss01' on, 'kern' on;
+  letter-spacing: -0.02em;
 }
 
 :root {
@@ -239,6 +249,65 @@ html {
 /* 过渡动画 */
 .transition-smooth {
   transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* 工具列表状态点呼吸（已连接 / 已启用） */
+@keyframes status-dot-breathe {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.72);
+  }
+}
+
+.status-dot-breathe {
+  animation: status-dot-breathe 2.4s ease-in-out infinite;
+}
+
+/* 「Tap一下」悬停：干净主色轻抬 + 图标轻点（单色，避免脏灰混色） */
+@keyframes tap-once-icon-pop {
+  0%,
+  100% {
+    transform: translate(0, 0) scale(1);
+  }
+  45% {
+    transform: translate(0.5px, -1px) scale(1.08);
+  }
+}
+
+.tap-once-btn {
+  transition:
+    color 0.2s ease,
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    box-shadow 0.25s ease,
+    transform 0.2s ease;
+}
+
+.tap-once-btn:hover:not(:disabled) {
+  border-color: color-mix(in oklab, var(--primary) 45%, var(--border));
+  background-color: color-mix(in oklab, var(--primary) 10%, transparent);
+  color: var(--primary);
+  box-shadow: 0 4px 14px -6px color-mix(in oklab, var(--primary) 35%, transparent);
+  transform: translateY(-1px);
+}
+
+.tap-once-btn:hover:not(:disabled) .tap-once-btn-icon {
+  animation: tap-once-icon-pop 0.45s ease;
+  color: var(--primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tap-once-btn:hover:not(:disabled) {
+    transform: none;
+  }
+  .tap-once-btn:hover:not(:disabled) .tap-once-btn-icon {
+    animation: none;
+  }
 }
 
 /* 移动端底部安全区（配合固定底栏） */

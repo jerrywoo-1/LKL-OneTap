@@ -1,6 +1,11 @@
-/** Skill Logo：空则用首字色块；否则为 /uploads/skills/… 或 http(s) URL */
+/** Skill Logo：空则用首字色块；否则为 /uploads/skills/…、ISV 复用路径或 http(s) URL */
 
 import { withAppBasePath } from '@/lib/app-base-path';
+import {
+  ISV_LOGO_API_FILE_PREFIX,
+  ISV_LOGO_UPLOADS_PREFIX,
+  isvLogoImageSrc,
+} from '@/lib/isv/logo';
 
 const UPLOADS_PREFIX = '/uploads/skills/';
 const API_FILE_PREFIX = '/api/skills/logo-file/';
@@ -14,12 +19,20 @@ const FALLBACK_PALETTE = [
   'bg-cyan-500/15 text-cyan-700',
 ] as const;
 
+function isIsvLogoPath(value: string): boolean {
+  return (
+    value.startsWith(ISV_LOGO_UPLOADS_PREFIX) ||
+    value.startsWith(ISV_LOGO_API_FILE_PREFIX)
+  );
+}
+
 export function isSkillLogoImage(logo: string | undefined | null): boolean {
   if (!logo?.trim()) return false;
   const v = logo.trim().split('?')[0];
   return (
     v.startsWith(UPLOADS_PREFIX) ||
     v.startsWith(API_FILE_PREFIX) ||
+    isIsvLogoPath(v) ||
     v.startsWith('http://') ||
     v.startsWith('https://') ||
     v.startsWith('data:image/')
@@ -37,6 +50,9 @@ export function skillLogoImageSrc(logo: string): string {
   }
   const qIndex = trimmed.indexOf('?');
   const base = qIndex >= 0 ? trimmed.slice(0, qIndex) : trimmed;
+  if (isIsvLogoPath(base)) {
+    return isvLogoImageSrc(trimmed);
+  }
   const query = qIndex >= 0 ? trimmed.slice(qIndex) : '';
   if (base.startsWith(UPLOADS_PREFIX)) {
     const filename = base.slice(UPLOADS_PREFIX.length);
@@ -51,7 +67,7 @@ export function skillLogoImageSrc(logo: string): string {
   return withAppBasePath(`/${base.replace(/^\//, '')}${query}`);
 }
 
-/** 入库：上传路径统一到 /uploads/skills/…，可带 ?v= 刷新缓存 */
+/** 入库：上传路径统一到 /uploads/skills/…，可带 ?v=；也可引用 ISV Logo */
 export function normalizeSkillLogoForSave(
   logo: string | undefined | null
 ): string {
@@ -65,6 +81,12 @@ export function normalizeSkillLogoForSave(
     return trimmed;
   }
   const bare = trimmed.split('?')[0];
+  if (isIsvLogoPath(bare)) {
+    const pathOnly = bare.startsWith(ISV_LOGO_API_FILE_PREFIX)
+      ? `${ISV_LOGO_UPLOADS_PREFIX}${bare.slice(ISV_LOGO_API_FILE_PREFIX.length)}`
+      : bare;
+    return `${pathOnly}?v=${Date.now()}`;
+  }
   if (bare.startsWith(API_FILE_PREFIX)) {
     const filename = bare.slice(API_FILE_PREFIX.length);
     if (filename && !filename.includes('/')) {

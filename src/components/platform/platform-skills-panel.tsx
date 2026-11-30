@@ -802,7 +802,7 @@ export function PlatformSkillsPanel({
                 </SelectContent>
               </Select>
               <p className="text-[11px] text-muted-foreground">
-                请在「凭证」中维护商户信息与开发参数后创建组合。
+                请在「工具 → 连接器 → 拉卡拉开放平台」维护商户信息与开发参数后创建组合。
               </p>
             </div>
           </div>
