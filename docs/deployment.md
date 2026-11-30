@@ -37,7 +37,7 @@
 |------|----------|------|----------|
 | Node.js | **≥ 20.9**（推荐 20 LTS；已用 20.20.2 验证） | 构建与运行。Next.js 16 不支持 Node 18 及以下 | 必需 |
 | pnpm | **9.x**（已用 9.15.9 验证） | 安装依赖 | 构建机必需 |
-| Python | ≥ 3.8，并安装 `cryptography` 包 | 拉卡拉开放平台请求签名 | 运行机必需（否则 Skill 调拉卡拉接口会失败） |
+| Python | ≥ 3.8，并安装 `scripts/requirements.txt`（`cryptography`、`gmssl`） | 拉卡拉开放平台请求签名与 SM4 全报文加密 | 运行机必需（否则 Skill 调拉卡拉接口会失败） |
 | uv / uvx | 最新版 | 仅当启用 MOSS、易宝 YOP 等 stdio 类连接器时需要 | 可选 |
 | 操作系统 | Linux x86_64 / arm64（macOS 可用于本地） | — | — |
 | 内存 | 运行 ≥ 1 GB；**构建 ≥ 2 GB** | — | — |
@@ -190,8 +190,8 @@ package.json  pnpm-lock.yaml  next.config.ts
 ```bash
 cd /path/to/LKL-OneTap
 python3 -m venv .venv
-.venv/bin/pip install cryptography
-.venv/bin/python3 -c "import cryptography; print('ok')"
+.venv/bin/pip install -r scripts/requirements.txt
+.venv/bin/python3 -c "import cryptography, gmssl; print('ok')"
 ```
 
 ### 6.2 启动
@@ -333,7 +333,7 @@ curl -s $BASE/api/db-status
 
 ```bash
 # 4) Python 签名环境
-cd /path/to/LKL-OneTap && .venv/bin/python3 -c "import cryptography; print('ok')"
+cd /path/to/LKL-OneTap && .venv/bin/python3 -c "import cryptography, gmssl; print('ok')"
 ```
 
 ### 7.3 功能验收（浏览器）
@@ -403,7 +403,7 @@ pm2 restart lkl-onetap          # 或 systemctl restart lkl-onetap
 | 两个平台登录不互通 | 两边 `JWT_SECRET` 不一致 |
 | `/api/db-status` 显示 `connected:false` | 看 `error` 字段；检查 `DB_*`、网络、账号权限 |
 | 报 `Table ... doesn't exist` 或建表失败 | 账号缺 `CREATE` / `ALTER` 权限，手工执行 `scripts/migrations/*.sql` |
-| 调拉卡拉接口报签名失败 / `No module named cryptography` | 按 §6.1 准备 `.venv` |
+| 调拉卡拉接口报签名失败 / `No module named cryptography` / `缺少 gmssl 依赖` | 按 §6.1 准备 `.venv` |
 | 对话回复不是逐字出现而是一次性出来 | Nginx 没关 `proxy_buffering` |
 | 上传后图片 / 报告 404 | `public/uploads/` 不可写，或 Nginx 未按 §6.5 配置 `/uploads/` |
 | 接口返回 429 | 触发限流（全局 300 次 / 分钟 / IP）；检查 Nginx 是否正确传了 `X-Real-IP`，否则所有用户会被算作同一个 IP |
@@ -413,6 +413,5 @@ pm2 restart lkl-onetap          # 或 systemctl restart lkl-onetap
 
 ## 9. 已知问题（交接时请知悉）
 
-1. **缺少 `scripts/sm4_util.py`**：`sign_request.py` 在调用「全报文 SM4 加密」类拉卡拉接口时会导入该文件，但本仓没有（开发者平台仓 `LKL-developer/scripts/sm4_util.py` 有）。在补齐之前，这类接口会失败；普通签名接口不受影响。
-2. **ESLint 存量问题**：`pnpm lint` 当前约 90 个 error，不影响构建和运行，后续逐步清理。
-3. **构建告警**：构建时 Turbopack 会对 `src/app/api/isvs/logo-file`、`connectors/logo-file` 中的动态文件路径给出「pattern 过宽」告警，不影响结果。
+1. **ESLint 存量问题**：`pnpm lint` 当前约 90 个 error，不影响构建和运行，后续逐步清理。
+2. **构建告警**：构建时 Turbopack 会对 `src/app/api/isvs/logo-file`、`connectors/logo-file` 中的动态文件路径给出「pattern 过宽」告警，不影响结果。
