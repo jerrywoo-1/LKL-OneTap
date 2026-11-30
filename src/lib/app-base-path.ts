@@ -1,9 +1,12 @@
 /**
- * 应用挂载前缀。默认挂在域名根路径（独立域名部署，如 https://onetap.lakala.com）。
- * 如需挂在子路径，可通过 NEXT_PUBLIC_BASE_PATH 设置（必须以 / 开头），修改后须重新构建。
+ * 应用挂载前缀。默认 /onetap，与同域名下的其他项目（开发者平台 /developer、八爪鱼
+ * /connector）按路径分开。若要改成别的前缀或挂在根路径，设置 NEXT_PUBLIC_BASE_PATH
+ * （必须以 / 开头，根路径设为 /）后重新构建。
  */
 function resolveAppBasePath(): string {
-  return (process.env.NEXT_PUBLIC_BASE_PATH ?? '').trim().replace(/\/+$/, '');
+  const raw = (process.env.NEXT_PUBLIC_BASE_PATH ?? '').trim().replace(/\/+$/, '');
+  if (raw === '/') return '';
+  return raw || '/onetap';
 }
 
 export const APP_BASE_PATH = resolveAppBasePath();
@@ -27,11 +30,13 @@ export function apiPath(path: string): string {
 export function stripAppBasePath(pathname: string): string {
   if (!pathname) return '/';
   if (!APP_BASE_PATH) return pathname;
-  if (pathname === APP_BASE_PATH) return '/';
-  if (pathname.startsWith(`${APP_BASE_PATH}/`)) {
-    return pathname.slice(APP_BASE_PATH.length) || '/';
+  let path = pathname;
+  // 兼容误写的双重前缀（/onetap/onetap/…）
+  while (path === APP_BASE_PATH || path.startsWith(`${APP_BASE_PATH}/`)) {
+    if (path === APP_BASE_PATH) return '/';
+    path = path.slice(APP_BASE_PATH.length) || '/';
   }
-  return pathname;
+  return path;
 }
 
 /** Cookie Path：限定在本系统前缀下，避免同域名其他项目带上登录态。 */

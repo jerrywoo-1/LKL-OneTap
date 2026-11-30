@@ -12,7 +12,7 @@
 | 语言 | TypeScript（构建后运行），另有一个 Python 签名脚本 `scripts/sign_request.py` 由 Node 子进程调用 |
 | 包管理 | pnpm（`preinstall` 强制只能用 pnpm） |
 | 默认端口 | `5002`（环境变量 `PORT` 可改） |
-| 入口 | `/` 重定向到 `/ai/onetap`（OneTap 作业台），管理台在 `/ai/admin/*`，API 在 `/api/*` |
+| 入口 | 默认挂在 `/onetap` 下（`/onetap` 重定向到 `/onetap/ai/onetap` 作业台），管理台在 `/onetap/ai/admin/*`，API 在 `/onetap/api/*` |
 | 数据库 | MySQL **独立库**（建议库名 `lkl_onetap`），与开发者平台的库分开，账号也独立 |
 | 本地磁盘 | 运行时会写上传文件（见 §6.4），必须持久化 |
 
@@ -91,7 +91,7 @@ pnpm install --frozen-lockfile     # 严格按 pnpm-lock.yaml 安装，不要用
 
 | 变量 | 说明 |
 |------|------|
-| `NEXT_PUBLIC_BASE_PATH` | 应用挂载的子路径。**独立域名部署时不要设置**（挂在根路径 `/`）；如果要挂在同域名的子路径下，例如 `/onetap`，则构建前设置，必须以 `/` 开头。修改后必须重新构建 |
+| `NEXT_PUBLIC_BASE_PATH` | 应用挂载的子路径，**不设置时默认 `/onetap`**（与开发者平台 `/developer`、八爪鱼 `/connector` 共用同一域名，按路径分开）。改成别的前缀时填写且必须以 `/` 开头；确实要挂在域名根路径时设为 `/`。修改后必须重新构建 |
 
 其他变量都是运行时读取，构建阶段不需要（构建不连数据库）。
 
@@ -322,7 +322,7 @@ server {
 }
 ```
 
-如果设置了 `NEXT_PUBLIC_BASE_PATH`（例如 `/onetap`），上面的 `location` 都要加上该前缀。
+上面是挂在域名根路径时的写法。默认部署在 `/onetap` 下（与同域名的其他项目按路径分开），三个 `location` 都要加上该前缀：`location /onetap/uploads/reports/`、`location /onetap/uploads/`、`location /onetap/`，`proxy_pass` 保持 `http://127.0.0.1:5002` 不变（末尾不要加斜杠，前缀由应用自己处理）。前缀改成别的值时，`location` 跟着改。
 
 ---
 
@@ -339,12 +339,12 @@ server {
 
 ### 7.2 部署后冒烟检查
 
-把 `BASE` 换成实际地址（带上 `NEXT_PUBLIC_BASE_PATH`，如有）：
+`BASE` 为实际地址加挂载前缀，默认是 `/onetap`（直连进程端口时同样要带前缀）：
 
 ```bash
-BASE=http://127.0.0.1:5002
+BASE=http://127.0.0.1:5002/onetap
 
-# 1) 进程存活：根路径应 307 重定向到 /ai/onetap
+# 1) 进程存活：应 307 重定向到 /onetap/ai/onetap
 curl -s -o /dev/null -w "%{http_code} %{redirect_url}\n" $BASE/
 
 # 2) 页面可用：应返回 200
@@ -369,7 +369,7 @@ curl -s $BASE/api/db-status
 
 ### 7.3 功能验收（浏览器）
 
-1. 打开 `/ai/onetap`，用 §5 创建的管理员邮箱和密码登录；
+1. 打开 `/onetap/ai/onetap`，用 §5 创建的管理员邮箱和密码登录；
 2. 新建对话，发送一句话，确认有流式回复（经过 Nginx 时也要逐字出现，否则检查 `proxy_buffering off`）；
 3. 管理员进入 `/ai/admin/skill`，确认 Skill 列表能加载；
 4. 在「工具 → 连接器」开通 `lakala-open` 并填测试环境凭证，运行一个拉卡拉相关 Skill，确认能拿到接口返回（验证签名脚本和出站网络）；

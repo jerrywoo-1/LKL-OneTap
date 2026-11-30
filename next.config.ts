@@ -1,11 +1,11 @@
 import type { NextConfig } from 'next';
 
-/** 与 src/lib/app-base-path.ts 一致。未配置时挂在域名根路径。 */
-const rawBasePath = (process.env.NEXT_PUBLIC_BASE_PATH ?? '').trim();
+/** 与 src/lib/app-base-path.ts 一致。未配置时默认 /onetap，根路径部署设为 /。 */
+const rawBasePath = (process.env.NEXT_PUBLIC_BASE_PATH ?? '').trim().replace(/\/+$/, '');
 if (rawBasePath && !rawBasePath.startsWith('/')) {
   throw new Error('NEXT_PUBLIC_BASE_PATH 必须以 / 开头，例如 /onetap');
 }
-const appBasePath = rawBasePath.replace(/\/+$/, '');
+const appBasePath = rawBasePath === '/' ? '' : rawBasePath || '/onetap';
 
 const cspHeader = [
   "default-src 'self'",
@@ -65,6 +65,7 @@ const nextConfig: NextConfig = {
   productionBrowserSourceMaps: false,
   allowedDevOrigins: ['*.dev.coze.site'],
   async redirects() {
+    const barePaths = ['/ai', '/ai/:path*', '/api/:path*', '/uploads/:path*'];
     return [
       {
         source: '/ai/admin',
@@ -85,6 +86,13 @@ const nextConfig: NextConfig = {
               permanent: false,
               basePath: false as const,
             },
+            /** 不带前缀的旧地址（根路径部署时期的书签）补上前缀 */
+            ...barePaths.map((source) => ({
+              source,
+              destination: `${appBasePath}${source}`,
+              permanent: false,
+              basePath: false as const,
+            })),
           ]
         : []),
     ];
