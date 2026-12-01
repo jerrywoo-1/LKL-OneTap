@@ -1550,20 +1550,22 @@ export function seedSpreadsheetHtmlReportDefinition(): SkillDefinition {
     source: 'builtin_template',
     version: '0.1.1',
     logo: '',
-    enabled: false,
+    enabled: true,
     published: false,
     env: 'test',
     max_amount_fen: 100,
     agent: {
       replan_every_turn: true,
-      prefer_llm_plan: true,
+      // 产物工具路径固定，勿让模型空口编造 /uploads/recon/*_report.html
+      prefer_llm_plan: false,
       allow_heuristic_fallback: true,
       required_artifact_keys: ['reportPublicUrl'],
     },
     instructions: [
       '【类型】产物型 artifact：不调开放平台 API，基于会话 filePublicUrl/fileLocalPath 生成 HTML。',
       '【输入】filePublicUrl 或 fileLocalPath（通常来自对账 Skill）；可选 fileName、taskType。',
-      '【工具】render_html_report → reportPublicUrl（/uploads/reports/）。',
+      '【工具】必须调用 render_html_report；成功后 reportPublicUrl 仅形如 /uploads/reports/{ts}_*.html。',
+      '【禁止】不得把 xlsx 路径改写成 /uploads/recon/*_report.html；不得声称已生成却无工具结果。',
       '【边界】申请/查询对账仍用 recon-download-center；本 Skill 只做表格可视化报告。',
     ].join('\n'),
     help_suggestions: [

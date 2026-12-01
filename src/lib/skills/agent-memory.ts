@@ -12,6 +12,15 @@ import {
   readSessionArtifacts,
   writeSessionArtifacts,
 } from '@/lib/skills/session-artifacts';
+import {
+  isReconSpreadsheetUrl,
+  recoverReconFileName,
+  recoverReconSpreadsheetUrl,
+} from '@/lib/skills/recon-file-url';
+import {
+  isValidReportPublicUrl,
+  normalizeUploadPath,
+} from '@/lib/skills/report-public-url';
 
 const MAX_RECENT_TOOLS = 12;
 
@@ -114,7 +123,30 @@ export function hydrateContextFromMemory(
     if (cur !== undefined && cur !== null && cur !== '') continue;
     const slot = mem.slots[key];
     if (slot == null || slot === '') continue;
+    if (key === 'filePublicUrl') {
+      const recovered = recoverReconSpreadsheetUrl(slot);
+      if (recovered && isReconSpreadsheetUrl(recovered)) bag[key] = recovered;
+      continue;
+    }
+    if (key === 'fileName') {
+      bag[key] = recoverReconFileName(slot) || slot;
+      continue;
+    }
+    if (key === 'reportPublicUrl') {
+      if (isValidReportPublicUrl(slot)) bag[key] = normalizeUploadPath(slot);
+      continue;
+    }
     bag[key] = slot;
+  }
+  // 顶层已有假 html 也纠偏
+  if (typeof bag.filePublicUrl === 'string') {
+    const recovered = recoverReconSpreadsheetUrl(bag.filePublicUrl);
+    if (recovered && isReconSpreadsheetUrl(recovered)) {
+      bag.filePublicUrl = recovered;
+    }
+  }
+  if (typeof bag.fileName === 'string') {
+    bag.fileName = recoverReconFileName(bag.fileName) || bag.fileName;
   }
   return next;
 }
@@ -142,12 +174,30 @@ export function mergeSlotsIntoContext(
   if (!Object.keys(slots).length) return ctx;
   let next: SkillContext = { ...ctx };
   const bag = next as Record<string, unknown>;
+  const cleaned: Record<string, string> = {};
   for (const [k, v] of Object.entries(slots)) {
     if (!k || v === '') continue;
-    bag[k] = v;
+    let nextVal = v;
+    if (k === 'filePublicUrl') {
+      const recovered = recoverReconSpreadsheetUrl(v);
+      if (
+        !recovered ||
+        (v.includes('/uploads/recon/') && !isReconSpreadsheetUrl(recovered))
+      ) {
+        continue; // 拒绝模型把 xlsx 改写成假 html
+      }
+      nextVal = recovered;
+    } else if (k === 'fileName') {
+      nextVal = recoverReconFileName(v) || v;
+    } else if (k === 'reportPublicUrl') {
+      if (!isValidReportPublicUrl(v)) continue;
+      nextVal = normalizeUploadPath(v);
+    }
+    bag[k] = nextVal;
+    cleaned[k] = nextVal;
   }
   const mem = readAgentMemory(next);
-  Object.assign(mem.slots, slots);
+  Object.assign(mem.slots, cleaned);
   return writeAgentMemory(next, mem);
 }
 
@@ -458,11 +508,13 @@ export function tryServeArtifactFromMemory(options: {
   }
 
   // 2) 回退：当前工作槽位 / memory 最近一份（无指定区间，或指定区间且登记为空）
-  const urlRaw =
+  const urlRaw = recoverReconSpreadsheetUrl(
     (typeof bag.filePublicUrl === 'string' && bag.filePublicUrl.trim()) ||
-    (typeof mem.slots.filePublicUrl === 'string' && mem.slots.filePublicUrl.trim()) ||
-    '';
-  if (!urlRaw) {
+      (typeof mem.slots.filePublicUrl === 'string' &&
+        mem.slots.filePublicUrl.trim()) ||
+      ''
+  );
+  if (!urlRaw || !isReconSpreadsheetUrl(urlRaw)) {
     // 登记里有但未指定区间 → 回放最近一份
     const latest = findSessionArtifact({ ctx, kind: 'spreadsheet' });
     if (latest) {
@@ -513,9 +565,11 @@ export function tryServeArtifactFromMemory(options: {
   if (wanted.startDate && !haveStart) return null;
 
   const title =
-    (typeof bag.fileName === 'string' && bag.fileName.trim()) ||
-    (typeof mem.slots.fileName === 'string' && mem.slots.fileName.trim()) ||
-    '对账文件';
+    recoverReconFileName(
+      (typeof bag.fileName === 'string' && bag.fileName.trim()) ||
+        (typeof mem.slots.fileName === 'string' && mem.slots.fileName.trim()) ||
+        ''
+    ) || '对账文件';
   const size =
     bag.fileSize != null
       ? String(bag.fileSize)
@@ -523,6 +577,10 @@ export function tryServeArtifactFromMemory(options: {
         ? String(mem.slots.fileSize)
         : '';
   const catalog = formatArtifactsCatalog(ctx);
+
+  // 写回纠偏后的路径，避免后续预览再踩假 html
+  bag.filePublicUrl = urlRaw;
+  if (title && title !== '对账文件') bag.fileName = title;
 
   return {
     content: [

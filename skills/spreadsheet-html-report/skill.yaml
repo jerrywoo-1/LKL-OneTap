@@ -10,7 +10,7 @@ profile: artifact
 kind: artifact
 agent:
   replan_every_turn: true
-  prefer_llm_plan: true
+  prefer_llm_plan: false
   allow_heuristic_fallback: true
   required_artifact_keys:
     - reportPublicUrl

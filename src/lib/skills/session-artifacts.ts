@@ -2,6 +2,7 @@
  * 会话交付产物登记：按账单区间保留多份文件，避免只记「最近一份」。
  * 不是完整文件管理器；仅 Skill 会话级档案。
  */
+import { isValidReportPublicUrl } from '@/lib/skills/report-public-url';
 import type { SkillContext } from '@/lib/skills/types';
 
 const MAX_ARTIFACTS = 40;
@@ -86,7 +87,7 @@ export function readSessionArtifacts(
           : undefined,
       reportPublicUrl:
         typeof o.reportPublicUrl === 'string' &&
-        o.reportPublicUrl.startsWith('/uploads/')
+        isValidReportPublicUrl(o.reportPublicUrl)
           ? o.reportPublicUrl.trim()
           : undefined,
       reportTitle:
@@ -289,7 +290,7 @@ export function registerArtifactFromContext(
     taskId: typeof bag.taskId === 'string' ? bag.taskId.trim() : undefined,
     reportPublicUrl:
       typeof bag.reportPublicUrl === 'string' &&
-      bag.reportPublicUrl.startsWith('/uploads/')
+      isValidReportPublicUrl(bag.reportPublicUrl)
         ? bag.reportPublicUrl.trim()
         : undefined,
     reportTitle:

@@ -3,6 +3,15 @@
  * 交付卡片快照可嵌入助手正文（HTML 注释），切会话后仍能还原卡片。
  */
 import type { ChatPreviewItem } from '@/lib/chat-preview-types';
+import {
+  isValidReportPublicUrl,
+  normalizeUploadPath,
+} from '@/lib/skills/report-public-url';
+import {
+  isReconSpreadsheetUrl,
+  recoverReconFileName,
+  recoverReconSpreadsheetUrl,
+} from '@/lib/skills/recon-file-url';
 import type { SkillContext } from '@/lib/skills/types';
 
 const SECRET_KEY_RE =
@@ -111,13 +120,19 @@ export function getDeliveryFilePublicUrl(
   if (!ctx || typeof ctx !== 'object') return null;
   const bag = ctx as Record<string, unknown>;
   const top = typeof bag.filePublicUrl === 'string' ? bag.filePublicUrl.trim() : '';
-  if (top.startsWith('/uploads/')) return top;
+  if (top.startsWith('/uploads/')) {
+    const recovered = recoverReconSpreadsheetUrl(top);
+    return recovered || null;
+  }
   const mem = bag.agentMemory as { slots?: Record<string, string> } | undefined;
   const fromMem =
     typeof mem?.slots?.filePublicUrl === 'string'
       ? mem.slots.filePublicUrl.trim()
       : '';
-  if (fromMem.startsWith('/uploads/')) return fromMem;
+  if (fromMem.startsWith('/uploads/')) {
+    const recovered = recoverReconSpreadsheetUrl(fromMem);
+    return recovered || null;
+  }
   return null;
 }
 
@@ -203,10 +218,37 @@ export function buildDeliverySnapshot(
     if (typeof v === 'string') out[key] = v.slice(0, 4000);
     else if (typeof v === 'number' || typeof v === 'boolean') out[key] = v;
   }
-  const fileUrl =
+  let fileUrl =
     typeof out.filePublicUrl === 'string' ? out.filePublicUrl.trim() : '';
-  const reportUrl =
+  // 纠偏 recon/*_report.html → .xlsx；仍非表格则丢弃
+  if (fileUrl) {
+    const recovered = recoverReconSpreadsheetUrl(fileUrl);
+    if (recovered && isReconSpreadsheetUrl(recovered)) {
+      fileUrl = recovered;
+      out.filePublicUrl = recovered;
+      if (typeof out.fileName === 'string') {
+        out.fileName = recoverReconFileName(out.fileName) || out.fileName;
+      }
+    } else if (/\.html?$/i.test(fileUrl) || fileUrl.includes('/uploads/recon/')) {
+      // 伪造 html 或不合法 recon 路径，勿当作交付表格
+      delete out.filePublicUrl;
+      delete out.fileName;
+      delete out.fileSize;
+      fileUrl = '';
+    }
+  }
+  let reportUrl =
     typeof out.reportPublicUrl === 'string' ? out.reportPublicUrl.trim() : '';
+  // 丢弃模型编造的假报告路径（须 /uploads/reports/{timestamp}_*.html）
+  if (reportUrl && !isValidReportPublicUrl(reportUrl)) {
+    delete out.reportPublicUrl;
+    delete out.reportFileName;
+    delete out.reportTitle;
+    delete out.reportRowCount;
+    reportUrl = '';
+  } else if (reportUrl) {
+    out.reportPublicUrl = normalizeUploadPath(reportUrl);
+  }
   if (!isUploadOrHttpUrl(fileUrl) && !isUploadOrHttpUrl(reportUrl)) {
     return null;
   }
@@ -268,14 +310,24 @@ export function parseDeliveryContextFromMarkdown(
     const label = (m[1] || '').trim();
     const url = (m[2] || '').trim();
     if (!url) continue;
-    if (/\/uploads\/reports\//i.test(url) || /\.html?(?:\?|$)/i.test(url)) {
+    if (isValidReportPublicUrl(url)) {
       if (!reportPublicUrl) {
-        reportPublicUrl = url;
+        reportPublicUrl = normalizeUploadPath(url);
         reportTitle = label || 'HTML 报告';
       }
       continue;
     }
-    if (!filePublicUrl) {
+    // 伪造的 /uploads/recon/*_report.html：纠偏为 xlsx；其它 .html 忽略
+    const recovered = recoverReconSpreadsheetUrl(url);
+    if (recovered && isReconSpreadsheetUrl(recovered)) {
+      if (!filePublicUrl) {
+        filePublicUrl = recovered;
+        fileName = recoverReconFileName(label) || label || '交付文件';
+      }
+      continue;
+    }
+    if (/\.html?$/i.test(url)) continue;
+    if (!filePublicUrl && url.startsWith('/uploads/')) {
       filePublicUrl = url;
       fileName = label || '交付文件';
     }

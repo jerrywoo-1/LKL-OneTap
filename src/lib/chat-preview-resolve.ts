@@ -2,8 +2,9 @@
  * 解析聊天内链接是否可在右侧预览（同源 + md/pdf + 拉卡拉开放平台文档）
  */
 import { extractOpenContentId } from '@/lib/lakala-open-doc-fetch';
-import { withAppBasePath } from '@/lib/app-base-path';
+import { stripAppBasePath, withAppBasePath } from '@/lib/app-base-path';
 import type { ChatPreviewItem } from '@/lib/chat-preview-types';
+import { isValidReportPublicUrl } from '@/lib/skills/report-public-url';
 
 function stripTrailingPunct(url: string): string {
   let u = url;
@@ -94,33 +95,42 @@ export function resolveChatPreview(
     };
   }
 
-  // 站内页面：/ai、/api-docs 等
+  // pathname 可能带 basePath（/ai-open-platform/uploads/...）
+  let rawPathname = url.pathname;
+  try {
+    rawPathname = decodeURIComponent(url.pathname);
+  } catch {
+    rawPathname = url.pathname;
+  }
+  const pathname = stripAppBasePath(rawPathname) || rawPathname;
+  const pathExt = extOf(pathname) || ext;
+
+  // 站内页面：/ai、/api-docs 等（排除 uploads）
   if (
-    url.pathname.startsWith('/ai') ||
-    url.pathname.startsWith('/api-docs') ||
-    url.pathname.startsWith('/docs')
+    !pathname.startsWith('/uploads/') &&
+    (pathname.startsWith('/ai') ||
+      pathname.startsWith('/api-docs') ||
+      pathname.startsWith('/docs'))
   ) {
     return {
       id,
       type: 'link',
-      title: url.pathname.split('/').filter(Boolean).pop() || '页面预览',
+      title: pathname.split('/').filter(Boolean).pop() || '页面预览',
       url: url.toString(),
     };
   }
 
   // public 静态资源（无扩展名则不走预览）
-  if (url.pathname.startsWith('/uploads/') && ext) {
-    // pathname 可能是 percent-encoded；预览/落盘用解码后的相对路径
-    let pathname = url.pathname;
-    try {
-      pathname = decodeURIComponent(url.pathname);
-    } catch {
-      pathname = url.pathname;
-    }
+  if (pathname.startsWith('/uploads/') && pathExt) {
     const fileTitle = decodeURIComponent(
-      pathname.split('/').pop() || (ext === 'xlsx' || ext === 'csv' || ext === 'tsv' ? '表格' : '文件')
+      pathname.split('/').pop() ||
+        (pathExt === 'xlsx' || pathExt === 'csv' || pathExt === 'tsv'
+          ? '表格'
+          : '文件')
     );
-    if (ext === 'html' || ext === 'htm') {
+    if (pathExt === 'html' || pathExt === 'htm') {
+      // 仅真实报告目录可预览；伪造的 recon/*_report.html 直接拒绝
+      if (!isValidReportPublicUrl(pathname)) return null;
       return {
         id: pathname + url.search,
         type: 'link',
@@ -129,7 +139,7 @@ export function resolveChatPreview(
         url: withAppBasePath(pathname) + url.search,
       };
     }
-    if (ext === 'xlsx' || ext === 'csv' || ext === 'tsv') {
+    if (pathExt === 'xlsx' || pathExt === 'csv' || pathExt === 'tsv') {
       return {
         id: pathname + url.search,
         type: 'spreadsheet',
@@ -137,7 +147,7 @@ export function resolveChatPreview(
         url: pathname + url.search,
       };
     }
-    if (ext === 'docx' || ext === 'doc' || ext === 'xls') {
+    if (pathExt === 'docx' || pathExt === 'doc' || pathExt === 'xls') {
       return {
         id: pathname + url.search,
         type: 'unsupported',

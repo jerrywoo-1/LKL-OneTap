@@ -204,6 +204,82 @@ function SkillPackageHtmlPreview({ url, title }: { url: string; title: string })
   );
 }
 
+/** 先探测可达性，避免 404 在 iframe 里显示成空白页 */
+function HtmlLinkPreview({ url, title }: { url: string; title: string }) {
+  const [ready, setReady] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setReady(false);
+    setError(null);
+    fetch(url, { method: 'HEAD', credentials: 'include' })
+      .then((res) => {
+        if (cancelled) return;
+        if (!res.ok) {
+          setError(
+            res.status === 404
+              ? '报告文件不存在或尚未真正生成，请重新点击「生成 HTML 报告」'
+              : `加载失败 (${res.status})`
+          );
+          return;
+        }
+        setReady(true);
+      })
+      .catch(() => {
+        // 部分环境不支持 HEAD，退回 GET 只看状态码
+        if (cancelled) return;
+        fetch(url, { method: 'GET', credentials: 'include' })
+          .then((res) => {
+            if (cancelled) return;
+            if (!res.ok) {
+              setError(
+                res.status === 404
+                  ? '报告文件不存在或尚未真正生成，请重新点击「生成 HTML 报告」'
+                  : `加载失败 (${res.status})`
+              );
+              return;
+            }
+            setReady(true);
+          })
+          .catch(() => {
+            if (!cancelled) setError('无法加载报告，请检查网络后重试');
+          });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [url]);
+
+  if (error) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
+        <p className="text-sm text-destructive">{error}</p>
+        <p className="max-w-sm text-xs text-muted-foreground">
+          真实报告路径形如 /uploads/reports/时间戳_文件名.html；模型编造的链接无法打开。
+        </p>
+      </div>
+    );
+  }
+  if (!ready) {
+    return (
+      <div className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
+        <Loader2 className="h-4 w-4 animate-spin" />
+        加载报告…
+      </div>
+    );
+  }
+
+  return (
+    <iframe
+      title={title}
+      src={url}
+      className="h-full w-full flex-1 border-0 bg-background"
+      sandbox="allow-same-origin allow-scripts allow-forms allow-popups"
+    />
+  );
+}
+
 function SpreadsheetPreview({ url, title }: { url: string; title: string }) {
   const [rows, setRows] = useState<string[][]>([]);
   const [sheetName, setSheetName] = useState('');
@@ -390,14 +466,7 @@ function PreviewBody({
   }
 
   if (item.type === 'link') {
-    return (
-      <iframe
-        title={item.title}
-        src={item.url}
-        className="h-full w-full flex-1 border-0 bg-background"
-        sandbox="allow-same-origin allow-scripts allow-forms allow-popups"
-      />
-    );
+    return <HtmlLinkPreview url={item.url} title={item.title} />;
   }
 
   if (item.type === 'pdf') {
@@ -410,14 +479,7 @@ function PreviewBody({
     );
   }
 
-  return (
-    <iframe
-      title={item.title}
-      src={item.url}
-      className="h-full w-full flex-1 border-0 bg-background"
-      sandbox="allow-same-origin allow-scripts allow-forms allow-popups"
-    />
-  );
+  return <HtmlLinkPreview url={item.url} title={item.title} />;
 }
 
 export function ChatPreviewPane({ item, onClose, className }: ChatPreviewPaneProps) {

@@ -4,6 +4,11 @@
  */
 import type { SkillContext } from '@/lib/skills/types';
 import { registerArtifactFromContext } from '@/lib/skills/session-artifacts';
+import {
+  isReconSpreadsheetUrl,
+  recoverReconFileName,
+  recoverReconSpreadsheetUrl,
+} from '@/lib/skills/recon-file-url';
 
 export type ChatMessageQuote = {
   messageId: string;
@@ -114,16 +119,37 @@ export function extractUploadFileFromText(
   const re =
     /(?:\[[^\]]*\]\()?(\/uploads\/(?:recon|reports)\/[^\s)\]"'<>]+)/gi;
   let match: RegExpExecArray | null;
+  let fallback: QuotedUploadFile | null = null;
   while ((match = re.exec(raw)) !== null) {
     const url = decodeUploadPath(match[1] || match[0]);
     if (!url.startsWith('/uploads/')) continue;
     if (url.includes('..')) continue;
+    // recon 下假 html：纠偏为 xlsx；合法 reports html 不当作表格引用
+    if (url.startsWith('/uploads/recon/')) {
+      const recovered = recoverReconSpreadsheetUrl(url);
+      if (recovered && isReconSpreadsheetUrl(recovered)) {
+        return {
+          filePublicUrl: recovered,
+          fileName: recoverReconFileName(fileNameFromUploadUrl(recovered)),
+        };
+      }
+      continue;
+    }
+    if (url.startsWith('/uploads/reports/') && /\.html?$/i.test(url)) {
+      if (!fallback) {
+        fallback = {
+          filePublicUrl: url,
+          fileName: fileNameFromUploadUrl(url),
+        };
+      }
+      continue;
+    }
     return {
       filePublicUrl: url,
       fileName: fileNameFromUploadUrl(url),
     };
   }
-  return null;
+  return fallback;
 }
 
 /**

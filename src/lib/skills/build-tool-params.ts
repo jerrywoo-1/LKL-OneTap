@@ -5,6 +5,10 @@ import { resolveSkillExecutionCredentials } from '@/lib/credentials/resolve-cred
 import { resolveCredentialParamValue } from '@/lib/credentials/field-schema';
 import { resolveOpenPlatformUserId } from '@/lib/lakala-invoke-contract';
 import { normalizeCheckoutUrl } from '@/lib/skills/normalize-checkout-url';
+import {
+  isValidReportPublicUrl,
+  normalizeUploadPath,
+} from '@/lib/skills/report-public-url';
 import type {
   SkillParamSource,
   SkillToolDefinition,
@@ -703,6 +707,10 @@ export function applyCaptureToContext(
       next.total_amount = Number(v);
     } else if (key === 'counter_url' && typeof v === 'string') {
       next.counter_url = normalizeCheckoutUrl(v);
+    } else if (key === 'reportPublicUrl' && typeof v === 'string') {
+      if (isValidReportPublicUrl(v)) {
+        bag.reportPublicUrl = normalizeUploadPath(v);
+      }
     } else if (typeof v === 'string' || typeof v === 'number') {
       bag[key] = v;
     }

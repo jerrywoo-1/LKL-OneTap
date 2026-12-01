@@ -117,22 +117,27 @@ export function ChatPreviewProvider({
         }
       }
 
+      // 先解析 /uploads/reports 等本地产物（含 basePath），再处理包内 skill://
+      const resolved = resolveGenericChatPreview(raw, window.location.origin);
+      if (resolved) {
+        setItem(resolved);
+        syncChatPreviewPresence(true);
+        return true;
+      }
+
       // skill:// 或裸 .html：没有匹配包时也吞掉导航，避免系统「无法打开 URL」
       if (
         /^skill:\/\//i.test(raw) ||
         /\.html?(?:\?.*)?$/i.test(raw.split('/').pop() || '')
       ) {
         toast.message('无法预览该页面', {
-          description: '请确认已选择含此 HTML 的 Skill，且技能包已导入。',
+          description:
+            '本地报告请确认文件仍在 /uploads/reports；包内页请确认已选择含此 HTML 的 Skill。',
         });
         return true;
       }
 
-      const resolved = resolveGenericChatPreview(raw, window.location.origin);
-      if (!resolved) return false;
-      setItem(resolved);
-      syncChatPreviewPresence(true);
-      return true;
+      return false;
     },
     [activeSkillId, packageHtmlPath, skillHtmlCatalog]
   );

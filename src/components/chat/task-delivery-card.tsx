@@ -8,8 +8,27 @@ import {
   FileText,
   Sparkles,
 } from 'lucide-react';
+import { withAppBasePath } from '@/lib/app-base-path';
 import { requestOpenChatPreview } from '@/lib/chat-preview-bus';
+import {
+  isValidReportPublicUrl,
+  reportPublicAssetUrl,
+} from '@/lib/skills/report-public-url';
+import {
+  isReconSpreadsheetUrl,
+  recoverReconFileName,
+  recoverReconSpreadsheetUrl,
+} from '@/lib/skills/recon-file-url';
 import type { SkillContext } from '@/lib/skills/types';
+import { toast } from 'sonner';
+
+/** public 静态资源须带挂载前缀，否则 iframe / 新标签会打到站外 404 */
+function publicAssetUrl(path: string): string {
+  const raw = path.trim();
+  if (!raw) return raw;
+  if (/^https?:\/\//i.test(raw)) return raw;
+  return withAppBasePath(raw.startsWith('/') ? raw : `/${raw}`);
+}
 
 const TASK_TYPE_LABEL: Record<string, string> = {
   TRAN_DETAIL: '交易明细',
@@ -47,11 +66,12 @@ function fmtSize(v: unknown): string {
 }
 
 function openPreview(type: 'spreadsheet' | 'link', title: string, url: string) {
+  const resolved = type === 'link' ? publicAssetUrl(url) : url;
   requestOpenChatPreview({
-    id: `delivery-${url}`,
+    id: `delivery-${resolved}`,
     type,
     title,
-    url,
+    url: resolved,
   });
 }
 
@@ -88,12 +108,20 @@ export function TaskDeliveryCard({
   /** 本轮 Skill 建议的下一步（门禁词会过滤） */
   suggestions?: string[] | null;
 }) {
-  const fileUrl =
+  const fileUrlRaw =
     typeof context.filePublicUrl === 'string' ? context.filePublicUrl.trim() : '';
-  const reportUrl =
+  const fileUrlRecovered = recoverReconSpreadsheetUrl(fileUrlRaw);
+  const fileUrl =
+    fileUrlRecovered && isReconSpreadsheetUrl(fileUrlRecovered)
+      ? fileUrlRecovered
+      : fileUrlRaw.startsWith('/uploads/') && !/\.html?$/i.test(fileUrlRaw)
+        ? fileUrlRaw
+        : '';
+  const reportUrlRaw =
     typeof context.reportPublicUrl === 'string'
       ? context.reportPublicUrl.trim()
       : '';
+  const reportUrl = isValidReportPublicUrl(reportUrlRaw) ? reportUrlRaw : '';
   if (!fileUrl && !reportUrl) return null;
 
   const showHtmlReportCta = Boolean(!reportUrl && fileUrl && onSend);
@@ -114,6 +142,9 @@ export function TaskDeliveryCard({
   }
 
   const fileName =
+    recoverReconFileName(
+      (typeof context.fileName === 'string' && context.fileName.trim()) || ''
+    ) ||
     (typeof context.fileName === 'string' && context.fileName.trim()) ||
     '交付文件';
   const reportTitle =
@@ -165,7 +196,11 @@ export function TaskDeliveryCard({
               >
                 预览
               </button>
-              <a href={fileUrl} download={fileName} className={actionClass}>
+              <a
+                href={publicAssetUrl(fileUrl)}
+                download={fileName}
+                className={actionClass}
+              >
                 <Download className="h-3.5 w-3.5" />
                 下载
               </a>
@@ -192,12 +227,29 @@ export function TaskDeliveryCard({
               <button
                 type="button"
                 className={actionClass}
-                onClick={() => openPreview('link', reportTitle, reportUrl)}
+                onClick={() => {
+                  const href = reportPublicAssetUrl(reportUrl);
+                  if (!href) {
+                    toast.error('报告文件无效，请重新生成 HTML 报告');
+                    return;
+                  }
+                  openPreview('link', reportTitle, href);
+                }}
               >
                 <ExternalLink className="h-3.5 w-3.5" />
                 打开报告
               </button>
-              <a href={reportUrl} download={reportTitle} className={actionClass}>
+              <a
+                href={reportPublicAssetUrl(reportUrl) || '#'}
+                download={reportTitle}
+                className={actionClass}
+                onClick={(e) => {
+                  if (!reportPublicAssetUrl(reportUrl)) {
+                    e.preventDefault();
+                    toast.error('报告文件无效，请重新生成 HTML 报告');
+                  }
+                }}
+              >
                 下载
               </a>
             </div>

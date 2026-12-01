@@ -1042,6 +1042,18 @@ async function ensureSeeded(): Promise<Record<string, SkillDefinition>> {
         next = { ...next, agent: seed.agent };
         dirty = true;
       }
+      // 系统预置产物 Skill：默认启用，否则 handoff / Auto 路由会被跳过，模型易编造假报告链接
+      if (!cur.enabled) {
+        next = { ...next, enabled: true };
+        dirty = true;
+      }
+      if (cur.agent?.prefer_llm_plan !== false) {
+        next = {
+          ...next,
+          agent: { ...(next.agent || cur.agent || {}), prefer_llm_plan: false },
+        };
+        dirty = true;
+      }
       const missingTools = seed.tools.filter(
         (s) => !cur.tools.some((t) => t.id === s.id)
       );

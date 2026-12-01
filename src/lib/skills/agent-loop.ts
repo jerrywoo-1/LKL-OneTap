@@ -33,6 +33,12 @@ import {
 } from '@/lib/skills/session-artifacts';
 import { OPEN_LAST_DELIVERY_ACTION } from '@/lib/skills/skill-delivery-persist';
 import {
+  isValidReportPublicUrl,
+  normalizeUploadPath,
+  reportPublicAssetUrl,
+} from '@/lib/skills/report-public-url';
+import { reportPublicFileExists } from '@/lib/skills/report-public-file';
+import {
   applyQuotedFileToSkillContext,
   extractUploadFileFromText,
   splitQuotedChatMessage,
@@ -211,8 +217,12 @@ function buildChatPreview(
   ctx: SkillContext
 ): SkillTurnResult['chatPreview'] | undefined {
   const bag = ctx as Record<string, unknown>;
-  const reportUrl =
+  const reportUrlRaw =
     typeof bag.reportPublicUrl === 'string' ? bag.reportPublicUrl.trim() : '';
+  const reportUrl =
+    isValidReportPublicUrl(reportUrlRaw) && reportPublicFileExists(reportUrlRaw)
+      ? reportPublicAssetUrl(reportUrlRaw)
+      : '';
   const reportTitle =
     typeof bag.reportTitle === 'string' && bag.reportTitle.trim()
       ? bag.reportTitle.trim()
@@ -247,8 +257,12 @@ function deliveryFooter(
   opts?: { autoContinue?: boolean; terminalAsk?: boolean }
 ): string {
   const bag = ctx as Record<string, unknown>;
-  const reportUrl =
+  const reportUrlRaw =
     typeof bag.reportPublicUrl === 'string' ? bag.reportPublicUrl.trim() : '';
+  const reportUrl =
+    isValidReportPublicUrl(reportUrlRaw) && reportPublicFileExists(reportUrlRaw)
+      ? normalizeUploadPath(reportUrlRaw)
+      : '';
   const reportTitle =
     typeof bag.reportTitle === 'string' && bag.reportTitle.trim()
       ? bag.reportTitle.trim()
@@ -779,6 +793,29 @@ export async function tryRunAgentLoop(params: {
       toolIds: turnIntent.toolIds,
       modelThinking: turnIntent.modelThinking,
     };
+  }
+  // 已有表格 + 要 HTML 报告：禁止产物回放，必须走工具生成
+  {
+    const hasFile =
+      typeof (ctx as Record<string, unknown>).filePublicUrl === 'string' &&
+      String((ctx as Record<string, unknown>).filePublicUrl).trim();
+    if (
+      messageWantsHtmlReport(intentMessage) &&
+      hasFile &&
+      turnIntent.kind !== 'execute_tools'
+    ) {
+      turnIntent = {
+        kind: 'execute_tools',
+        confidence: Math.max(turnIntent.confidence, 0.95),
+        source: turnIntent.source,
+        reason: `已有文件 + HTML 报告话术 → 执行产物工具（覆盖 ${turnIntent.kind}）`,
+        slots: {},
+        toolIds: turnIntent.toolIds?.length
+          ? turnIntent.toolIds
+          : ['render_html_report'],
+        modelThinking: turnIntent.modelThinking,
+      };
+    }
   }
   emit(turnIntent.reason, '意图识别', 'understanding');
   if (turnIntent.modelThinking) {
@@ -1646,8 +1683,19 @@ export async function tryRunAgentLoop(params: {
       return null;
     }
     // 单步也由 Loop 执行（保持 job 状态可续跑）
+    // 产物型单工具（HTML 报告 / 表格分析）不得在此丢弃，否则会回退到闲聊并编造假报告链接
+    const single = planned[0]!;
+    const isArtifactSingleStep =
+      planned.length === 1 &&
+      (single.id === 'render_html_report' ||
+        single.id === 'render_compare_html_report' ||
+        single.id === 'analyze_spreadsheet' ||
+        (single.capture || []).includes('reportPublicUrl') ||
+        messageWantsHtmlReport(planMessage) ||
+        def.tools.length === 1);
     if (
       planned.length === 1 &&
+      !isArtifactSingleStep &&
       plan.source !== 'llm' &&
       turnIntent.kind !== 'new_delivery' &&
       turnIntent.kind !== 'query_status' &&
