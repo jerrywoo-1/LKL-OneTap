@@ -446,7 +446,7 @@ function renderTableElement(
             {headerCells.map((cell, i) => (
               <th
                 key={i}
-                className="border border-border/50 bg-muted/80 px-3 py-2 text-left text-sm font-semibold backdrop-blur-sm"
+                className="border border-border/50 bg-muted/80 px-3 py-2 text-left text-sm font-medium leading-relaxed backdrop-blur-sm"
               >
                 {parseInlineFn(cell)}
               </th>
@@ -457,7 +457,10 @@ function renderTableElement(
           {rows.map((row, i) => (
             <tr key={i} className="border-b border-border/30 last:border-b-0">
               {row.map((cell, j) => (
-                <td key={j} className="border border-border/30 px-3 py-2 text-sm">
+                <td
+                  key={j}
+                  className="border border-border/30 px-3 py-2 text-sm leading-relaxed"
+                >
                   {parseInlineFn(cell)}
                 </td>
               ))}
@@ -684,6 +687,14 @@ function parseMarkdownToElements(
       continue;
     }
 
+    // 误伤分隔线：`- --` / `* ---` 当 hr，避免画出「• --」
+    if (/^[-*]\s*-{2,}$/.test(line.trim()) || /^(-{2,}|\*{3,})$/.test(line.trim())) {
+      flushList();
+      flushTable();
+      elements.push(<hr key={key++} className="my-4 border-border" />);
+      continue;
+    }
+
     const ulMatch = line.match(/^[-*]\s+(.+)$/);
     const olMatch = line.match(/^(\d+)\.\s+(.+)$/);
 
@@ -708,11 +719,12 @@ function parseMarkdownToElements(
       flushList();
       const level = headingMatch[1].length as 1 | 2 | 3;
       const headingText = headingMatch[2].trim();
+      // 与气泡正文 text-sm 对齐，只靠字重区分层级，避免标题/表格字号跳动
       const headingProps = {
         className: {
-          1: 'mb-3 mt-4 text-xl font-bold first:mt-0',
-          2: 'mb-2 mt-3 text-lg font-bold first:mt-0',
-          3: 'mb-2 mt-3 text-base font-semibold first:mt-0',
+          1: 'mb-2 mt-3 text-sm font-semibold leading-relaxed first:mt-0',
+          2: 'mb-2 mt-2.5 text-sm font-semibold leading-relaxed first:mt-0',
+          3: 'mb-1.5 mt-2 text-sm font-semibold leading-relaxed first:mt-0',
         }[level],
       };
       const headingContent = parseInlineFn(headingText);
@@ -740,6 +752,12 @@ function parseMarkdownToElements(
     }
 
     if (ulMatch) {
+      // 空/占位内容不当列表项
+      if (!ulMatch[1].trim() || /^-+$/.test(ulMatch[1].trim())) {
+        flushList();
+        elements.push(<hr key={key++} className="my-4 border-border" />);
+        continue;
+      }
       if (listType === 'ol' && listItems.length > 0) {
         listItems[listItems.length - 1].children.push(ulMatch[1]);
         continue;
@@ -871,8 +889,9 @@ export function AiMessageMarkdown({
       role="presentation"
       onClick={handleClick}
       className={cn(
-        'min-w-0 max-w-full [overflow-wrap:anywhere]',
+        'min-w-0 max-w-full text-sm leading-relaxed [overflow-wrap:anywhere]',
         '[&_a]:break-all [&_a]:cursor-pointer [&_h1]:break-words [&_h2]:break-words [&_h3]:break-words',
+        '[&_h1]:text-sm [&_h2]:text-sm [&_h3]:text-sm [&_p]:text-sm [&_li]:text-sm [&_td]:text-sm [&_th]:text-sm',
         '[&_li]:break-words [&_p]:break-words',
         preview && '[&_a]:hover:text-primary/80',
         className
