@@ -964,6 +964,7 @@ export function seedReconDownloadCenterDefinition(): SkillDefinition {
     version: '0.4.0',
     logo: '',
     connectors: ['lakala-open'],
+    credentials_source: 'user_default',
     knowledge_domains: ['recon', 'ops-sop'],
     rag_mode: 'on_demand',
     enabled: false,

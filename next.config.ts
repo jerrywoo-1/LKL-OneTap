@@ -50,6 +50,13 @@ const nextConfig: NextConfig = {
   basePath: appBasePath,
   /* config options here */
   /**
+   * middleware 会克隆请求体；默认 10MB，对话附件（base64）易超限。
+   * 对齐附件上限：最多 5×10MB 原文 ≈ 67MB base64，留余量。
+   */
+  experimental: {
+    proxyClientMaxBodySize: '80mb',
+  },
+  /**
    * MCP SDK 的 ajv 分包在 Webpack 下会误判为「无 exports」。
    * 仅服务端加载，勿打进 bundle。
    */

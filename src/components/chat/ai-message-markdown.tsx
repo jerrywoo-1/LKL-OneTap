@@ -359,9 +359,13 @@ function isMarkdownSeparatorRow(row: string): boolean {
 function looksLikeTableRow(line: string): boolean {
   const t = line.trim();
   if (!t.includes('|')) return false;
+  // 单独的 ||| 或全空单元格：不当表，避免画出空竖线墙
   const parts = t.split('|').map((p) => p.trim());
   const nonempty = parts.filter(Boolean);
-  return nonempty.length >= 2;
+  if (nonempty.length < 2) return false;
+  if (nonempty.every((c) => /^:?-{1,}:?$/.test(c))) return true;
+  // 至少有一个非分隔、非空内容
+  return nonempty.some((c) => !/^:?-{1,}:?$/.test(c));
 }
 
 function parseTableRow(row: string): string[] {
@@ -372,22 +376,54 @@ function parseTableRow(row: string): string[] {
   return parts.map((c) => c.trim());
 }
 
+function rowHasContent(cells: string[]): boolean {
+  return cells.some((c) => String(c || '').trim().length > 0);
+}
+
 function normalizeTableRows(rawRows: string[]): {
   headerCells: string[];
   dataRows: string[][];
 } {
   if (rawRows.length === 0) return { headerCells: [], dataRows: [] };
-  const headerCells = parseTableRow(rawRows[0]);
+  const rawHeader = parseTableRow(rawRows[0]);
   let bodyStart = 1;
   if (rawRows.length > 1 && isMarkdownSeparatorRow(rawRows[1])) {
     bodyStart = 2;
   }
-  const dataRows = rawRows
+  const rawBody = rawRows
     .slice(bodyStart)
     .filter((r) => !isMarkdownSeparatorRow(r))
     .map((row) => parseTableRow(row))
-    .filter((cells) => cells.length > 0);
-  return { headerCells, dataRows };
+    .filter((cells) => rowHasContent(cells));
+
+  const colCount = Math.max(
+    rawHeader.length,
+    ...rawBody.map((r) => r.length),
+    0
+  );
+  if (colCount === 0) return { headerCells: [], dataRows: [] };
+
+  const pad = (cells: string[]) => {
+    const next = cells.slice(0, colCount);
+    while (next.length < colCount) next.push('');
+    return next;
+  };
+
+  const headerPadded = pad(rawHeader);
+  const bodyPadded = rawBody.map(pad);
+
+  const keepCols: number[] = [];
+  for (let i = 0; i < colCount; i++) {
+    if (headerPadded[i]?.trim() || bodyPadded.some((r) => r[i]?.trim())) {
+      keepCols.push(i);
+    }
+  }
+  if (keepCols.length === 0) return { headerCells: [], dataRows: [] };
+
+  return {
+    headerCells: keepCols.map((i) => headerPadded[i] || ''),
+    dataRows: bodyPadded.map((row) => keepCols.map((i) => row[i] || '')),
+  };
 }
 
 function renderTableElement(
@@ -544,32 +580,33 @@ function parseMarkdownToElements(
   };
 
   const flushTable = () => {
-    if (tableRows.length >= 1) {
-      const { headerCells, dataRows } = normalizeTableRows(tableRows);
-      if (headerCells.length > 0 && dataRows.length > 0) {
-        const collapse = dataRows.length >= TABLE_COLLAPSE_ROWS;
-        elements.push(
-          renderTableElement(
-            `tbl-${key++}-${isStreaming ? 'live' : 'done'}`,
-            headerCells,
-            dataRows,
-            parseInlineFn,
-            {
-              collapse,
-              defaultOpen: isStreaming,
-            }
-          )
-        );
-      } else if (tableRows.length >= 2) {
-        const { headerCells: h2, dataRows: d2 } = normalizeTableRows(tableRows);
-        if (h2.length > 0) {
-          elements.push(
-            renderTableElement(key++, h2, d2.length ? d2 : [h2], parseInlineFn, {
-              collapse: false,
-              defaultOpen: true,
-            })
-          );
-        }
+    if (tableRows.length === 0) {
+      return;
+    }
+    const { headerCells, dataRows } = normalizeTableRows(tableRows);
+    // 有效表：有表头且至少一行有内容的数据；否则退回普通段落，避免空竖线墙
+    if (
+      headerCells.length >= 2 &&
+      dataRows.length > 0 &&
+      rowHasContent(headerCells)
+    ) {
+      const collapse = dataRows.length >= TABLE_COLLAPSE_ROWS;
+      elements.push(
+        renderTableElement(
+          `tbl-${key++}-${isStreaming ? 'live' : 'done'}`,
+          headerCells,
+          dataRows,
+          parseInlineFn,
+          {
+            collapse,
+            defaultOpen: isStreaming,
+          }
+        )
+      );
+    } else {
+      for (const row of tableRows) {
+        if (isMarkdownSeparatorRow(row)) continue;
+        pushParagraph(row.replace(/^\||\|$/g, '').replace(/\|/g, ' · '));
       }
     }
     tableRows = [];
@@ -665,11 +702,12 @@ function parseMarkdownToElements(
       flushTable();
     }
 
-    const headingMatch = line.match(/^(#{1,3})\s+(.+)$/);
+    // 允许 ##标题（无空格）；restore 通常已补空格
+    const headingMatch = line.match(/^(#{1,3})(?:\s+|(?=[^\s#]))(.+)$/);
     if (headingMatch) {
       flushList();
       const level = headingMatch[1].length as 1 | 2 | 3;
-      const headingText = headingMatch[2];
+      const headingText = headingMatch[2].trim();
       const headingProps = {
         className: {
           1: 'mb-3 mt-4 text-xl font-bold first:mt-0',
@@ -806,9 +844,8 @@ export function AiMessageMarkdown({
     if (!content.trim()) return null;
     const seenCardIds = new Set<string>();
     // 流式中不恢复，避免边生成边抖动；完成后修复塌缩换行
-    const source = isStreaming
-      ? content
-      : restoreCollapsedMarkdown(content);
+    // 流式中也做结构修复，避免标题/表格整段粘连到结束才突然重排
+    const source = restoreCollapsedMarkdown(content);
     return parseMarkdownToElements(source, isStreaming, {
       origin,
       skillId,

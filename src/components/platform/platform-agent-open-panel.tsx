@@ -32,6 +32,7 @@ import {
 } from '@/components/ui/table';
 import {
   Bot,
+  ChevronDown,
   Copy,
   KeyRound,
   Loader2,
@@ -49,7 +50,21 @@ import {
 } from '@/lib/platform-ai-nav';
 import { PlatformMcpServersPanel } from '@/components/platform/platform-mcp-servers-panel';
 import { AgentAvatar } from '@/components/chat/agent-avatar';
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible';
+import { cn } from '@/lib/utils';
 import { apiPath } from '@/lib/app-base-path';
+
+type UserExpertLite = {
+  id: string;
+  name: string;
+  description: string;
+  avatar_url?: string;
+  enabled: boolean;
+};
 
 type CatalogItem = {
   id: string;
@@ -145,6 +160,12 @@ export function PlatformAgentOpenPanel({
   const [catalogAppId, setCatalogAppId] = useState<string>('');
   const [entitledCodes, setEntitledCodes] = useState<Set<string>>(new Set());
   const [entitling, setEntitling] = useState<string | null>(null);
+  const [keysOpenIds, setKeysOpenIds] = useState<Set<number>>(() => new Set());
+  const [authOpen, setAuthOpen] = useState(false);
+  const [authApp, setAuthApp] = useState<AgentAppRow | null>(null);
+  const [userExperts, setUserExperts] = useState<UserExpertLite[]>([]);
+  const [userExpertsLoading, setUserExpertsLoading] = useState(false);
+  const [entsLoading, setEntsLoading] = useState(false);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [createName, setCreateName] = useState('');
@@ -179,6 +200,12 @@ export function PlatformAgentOpenPanel({
     () => apps.filter((a) => a.status === 'active'),
     [apps]
   );
+  const enabledUserExperts = useMemo(
+    () => userExperts.filter((e) => e.enabled),
+    [userExperts]
+  );
+  const authAppId = authApp ? String(authApp.id) : '';
+  const entitleTargetAppId = authOpen && authAppId ? authAppId : catalogAppId;
 
   const loadApps = useCallback(async () => {
     setAppsLoading(true);
@@ -226,9 +253,10 @@ export function PlatformAgentOpenPanel({
       setEntitledCodes(new Set());
       return;
     }
+    setEntsLoading(true);
     try {
       const res = await fetch(
-        `/api/agent-entitlements?appId=${encodeURIComponent(appId)}`,
+        apiPath(`/api/agent-entitlements?appId=${encodeURIComponent(appId)}`),
         { credentials: 'include' }
       );
       const data = await res.json();
@@ -243,6 +271,43 @@ export function PlatformAgentOpenPanel({
       setEntitledCodes(codes);
     } catch {
       setEntitledCodes(new Set());
+    } finally {
+      setEntsLoading(false);
+    }
+  }, []);
+
+  const loadUserExperts = useCallback(async () => {
+    setUserExpertsLoading(true);
+    try {
+      const res = await fetch(apiPath('/api/experts/user-accounts'), {
+        credentials: 'include',
+      });
+      const data = await res.json();
+      if (!data.success || !Array.isArray(data.data)) {
+        setUserExperts([]);
+        return;
+      }
+      setUserExperts(
+        data.data.map(
+          (row: {
+            id: string;
+            name?: string;
+            description?: string;
+            avatar_url?: string;
+            enabled?: boolean;
+          }) => ({
+            id: String(row.id),
+            name: String(row.name || row.id),
+            description: String(row.description || ''),
+            avatar_url: row.avatar_url,
+            enabled: Boolean(row.enabled),
+          })
+        )
+      );
+    } catch {
+      setUserExperts([]);
+    } finally {
+      setUserExpertsLoading(false);
     }
   }, []);
 
@@ -255,7 +320,7 @@ export function PlatformAgentOpenPanel({
     setDocsEntLoading(true);
     try {
       const res = await fetch(
-        `/api/agent-entitlements?appId=${encodeURIComponent(appId)}`,
+        apiPath(`/api/agent-entitlements?appId=${encodeURIComponent(appId)}`),
         { credentials: 'include' }
       );
       const data = await res.json();
@@ -357,8 +422,15 @@ export function PlatformAgentOpenPanel({
     }
   }, [section, loadApps, loadLogs]);
 
+  const openAuthExperts = (app: AgentAppRow) => {
+    setAuthApp(app);
+    setAuthOpen(true);
+    void loadUserExperts();
+    void loadEntitledForApp(String(app.id));
+  };
+
   const handleEntitle = async (channelCode: string) => {
-    if (!catalogAppId) {
+    if (!entitleTargetAppId) {
       toast.error('请先选择应用；若无应用请先在「APP & Keys」创建');
       onSectionChange?.('apps');
       return;
@@ -370,7 +442,7 @@ export function PlatformAgentOpenPanel({
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          appId: Number(catalogAppId),
+          appId: Number(entitleTargetAppId),
           channel_code: channelCode,
         }),
       });
@@ -380,9 +452,38 @@ export function PlatformAgentOpenPanel({
         return;
       }
       toast.success('已授权给应用');
-      await loadEntitledForApp(catalogAppId);
+      await loadEntitledForApp(entitleTargetAppId);
     } catch {
       toast.error('授权失败');
+    } finally {
+      setEntitling(null);
+    }
+  };
+
+  const handleRevokeExpert = async (channelCode: string) => {
+    if (!entitleTargetAppId) return;
+    if (!confirm('确认取消该应用对此专家的调用权限？')) return;
+    setEntitling(channelCode);
+    try {
+      const res = await fetch(apiPath('/api/agent-entitlements'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          appId: Number(entitleTargetAppId),
+          channel_code: channelCode,
+          status: 'disabled',
+        }),
+      });
+      const data = await res.json();
+      if (!data.success) {
+        toast.error(data.message || '取消失败');
+        return;
+      }
+      toast.success('已取消授权');
+      await loadEntitledForApp(entitleTargetAppId);
+    } catch {
+      toast.error('取消失败');
     } finally {
       setEntitling(null);
     }
@@ -447,10 +548,14 @@ export function PlatformAgentOpenPanel({
         toast.error(data.message || '创建 Key 失败');
         return;
       }
+      const appIdForKeys = createKeyAppId;
       setCreateKeyOpen(false);
       setCreateKeyAppId(null);
       setCreateKeyName('');
       if (data.data?.api_key) setRevealedKey(data.data.api_key);
+      if (appIdForKeys != null) {
+        setKeysOpenIds((prev) => new Set(prev).add(appIdForKeys));
+      }
       await loadApps();
     } catch {
       toast.error('创建 Key 失败');
@@ -964,7 +1069,8 @@ export function PlatformAgentOpenPanel({
             <div>
               <CardTitle className="text-base">APP & Keys</CardTitle>
               <CardDescription>
-                创建 OxAgent 应用与密钥（HTTP / MCP 共用 oxak_）。
+                创建 OxAgent 应用与密钥（HTTP / MCP 共用 oxak_）；在应用卡片上授权专家供
+                Playground / MCP 调用。
               </CardDescription>
             </div>
             <Button type="button" size="sm" onClick={() => setCreateOpen(true)}>
@@ -984,107 +1090,164 @@ export function PlatformAgentOpenPanel({
               </div>
             ) : (
               <ul className="space-y-3">
-                {apps.map((app) => (
-                  <li key={app.id} className="space-y-3 rounded-lg border px-4 py-3">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <p className="text-sm font-medium">{app.name}</p>
-                          <Badge
-                            variant="secondary"
-                            className={
-                              app.status === 'active'
-                                ? 'bg-emerald-500/15 text-emerald-700'
-                                : undefined
-                            }
-                          >
-                            {app.status === 'active' ? '启用' : '停用'}
-                          </Badge>
+                {apps.map((app) => {
+                  const keys = app.keys || [];
+                  const activeKeyCount = keys.filter((k) => !k.revoked_at).length;
+                  const keysOpen = keysOpenIds.has(app.id);
+                  return (
+                    <li key={app.id} className="rounded-lg border px-4 py-3">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="text-sm font-medium">{app.name}</p>
+                            <Badge
+                              variant="secondary"
+                              className={
+                                app.status === 'active'
+                                  ? 'bg-emerald-500/15 text-emerald-700'
+                                  : undefined
+                              }
+                            >
+                              {app.status === 'active' ? '启用' : '停用'}
+                            </Badge>
+                          </div>
+                          <p className="font-mono text-[10px] text-muted-foreground">
+                            app_id={app.app_id || app.id}
+                            {` · Key ${activeKeyCount}/${keys.length}`}
+                          </p>
                         </div>
-                        <p className="font-mono text-[10px] text-muted-foreground">
-                          app_id={app.app_id || app.id}
-                          {` · ${app.created_at}`}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-1">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={app.status !== 'active'}
+                            onClick={() => openAuthExperts(app)}
+                          >
+                            <Bot className="mr-1 h-3.5 w-3.5" />
+                            授权专家
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => openEditApp(app)}
+                          >
+                            <Pencil className="mr-1 h-3.5 w-3.5" />
+                            编辑
+                          </Button>
+                          {app.status === 'active' ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              className="text-destructive"
+                              onClick={() => void disableApp(app.id)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          ) : null}
+                        </div>
                       </div>
-                      <div className="flex items-center gap-1">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={() => openEditApp(app)}
-                        >
-                          <Pencil className="mr-1 h-3.5 w-3.5" />
-                          编辑
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          disabled={app.status !== 'active'}
-                          onClick={() => openCreateKey(app.id)}
-                        >
-                          <KeyRound className="mr-1 h-3.5 w-3.5" />
-                          新建 Key
-                        </Button>
-                        {app.status === 'active' ? (
+
+                      <Collapsible
+                        open={keysOpen}
+                        onOpenChange={(open) => {
+                          setKeysOpenIds((prev) => {
+                            const next = new Set(prev);
+                            if (open) next.add(app.id);
+                            else next.delete(app.id);
+                            return next;
+                          });
+                        }}
+                        className="mt-2 border-t border-border/60 pt-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <CollapsibleTrigger asChild>
+                            <button
+                              type="button"
+                              className="inline-flex min-w-0 items-center gap-1.5 rounded-md px-1 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+                            >
+                              <ChevronDown
+                                className={cn(
+                                  'h-3.5 w-3.5 shrink-0 transition-transform',
+                                  keysOpen && 'rotate-180'
+                                )}
+                              />
+                              <KeyRound className="h-3.5 w-3.5 shrink-0" />
+                              <span>
+                                API Keys
+                                {keys.length
+                                  ? ` · ${activeKeyCount} 有效`
+                                  : ' · 未创建'}
+                              </span>
+                            </button>
+                          </CollapsibleTrigger>
                           <Button
                             type="button"
                             size="sm"
                             variant="ghost"
-                            className="text-destructive"
-                            onClick={() => void disableApp(app.id)}
+                            className="h-7 px-2 text-xs"
+                            disabled={app.status !== 'active'}
+                            onClick={() => openCreateKey(app.id)}
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
+                            <Plus className="mr-1 h-3.5 w-3.5" />
+                            新建
                           </Button>
-                        ) : null}
-                      </div>
-                    </div>
-                    <div className="space-y-1">
-                      {(app.keys || []).length === 0 ? (
-                        <p className="text-xs text-muted-foreground">暂无 API Key</p>
-                      ) : (
-                        app.keys.map((k) => (
-                          <div
-                            key={k.id}
-                            className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/40 px-2 py-1.5 text-xs"
-                          >
-                            <div className="min-w-0 space-y-0.5">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="font-medium text-foreground">
-                                  {k.name || '默认'}
+                        </div>
+                        <CollapsibleContent className="space-y-1.5 pt-2">
+                          {keys.length === 0 ? (
+                            <p className="rounded-md border border-dashed px-3 py-3 text-xs text-muted-foreground">
+                              暂无 API Key。可点右上角「新建」生成 oxak_。
+                            </p>
+                          ) : (
+                            keys.map((k) => (
+                              <div
+                                key={k.id}
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/40 px-2 py-1.5 text-xs"
+                              >
+                                <div className="min-w-0 space-y-0.5">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="font-medium text-foreground">
+                                      {k.name || '默认'}
+                                    </span>
+                                    {k.revoked_at ? (
+                                      <Badge
+                                        variant="outline"
+                                        className="text-[10px]"
+                                      >
+                                        已撤销
+                                      </Badge>
+                                    ) : null}
+                                  </div>
+                                  <span className="font-mono text-muted-foreground">
+                                    {k.key_prefix}…
+                                  </span>
+                                </div>
+                                <span className="text-muted-foreground">
+                                  {k.last_used_at
+                                    ? `最近使用 ${k.last_used_at}`
+                                    : `创建于 ${k.created_at}`}
                                 </span>
-                                {k.revoked_at ? (
-                                  <Badge variant="outline" className="text-[10px]">
-                                    已撤销
-                                  </Badge>
+                                {!k.revoked_at ? (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    className="h-7 text-destructive"
+                                    onClick={() => void revokeKey(app.id, k.id)}
+                                  >
+                                    撤销
+                                  </Button>
                                 ) : null}
                               </div>
-                              <span className="font-mono text-muted-foreground">
-                                {k.key_prefix}…
-                              </span>
-                            </div>
-                            <span className="text-muted-foreground">
-                              {k.last_used_at
-                                ? `最近使用 ${k.last_used_at}`
-                                : `创建于 ${k.created_at}`}
-                            </span>
-                            {!k.revoked_at ? (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="ghost"
-                                className="h-7 text-destructive"
-                                onClick={() => void revokeKey(app.id, k.id)}
-                              >
-                                撤销
-                              </Button>
-                            ) : null}
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  </li>
-                ))}
+                            ))
+                          )}
+                        </CollapsibleContent>
+                      </Collapsible>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </CardContent>
@@ -1380,6 +1543,114 @@ export function PlatformAgentOpenPanel({
       </Dialog>
 
       <Dialog
+        open={authOpen}
+        onOpenChange={(o) => {
+          setAuthOpen(o);
+          if (!o) {
+            setAuthApp(null);
+            setEntitledCodes(new Set());
+            setEntitling(null);
+          }
+        }}
+      >
+        <DialogContent className="flex max-h-[min(90vh,640px)] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg">
+          <DialogHeader className="shrink-0 border-b px-6 py-4">
+            <DialogTitle>
+              授权专家
+              {authApp ? ` · ${authApp.name}` : ''}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-6 py-4">
+            <p className="text-xs text-muted-foreground">
+              仅展示本账号已在「工具 → 专家」开通的 OxAgent。授权后可供 Playground / MCP /
+              HTTP 调用。
+            </p>
+            {userExpertsLoading || entsLoading ? (
+              <div className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                加载中…
+              </div>
+            ) : enabledUserExperts.length === 0 ? (
+              <div className="rounded-lg border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">
+                尚未开通任何已上架专家。请先到「工具 → 专家」开通。
+              </div>
+            ) : (
+              <ul className="space-y-2">
+                {enabledUserExperts.map((item) => {
+                  const entitled = entitledCodes.has(item.id);
+                  return (
+                    <li
+                      key={item.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2.5"
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <AgentAvatar
+                          avatarUrl={item.avatar_url}
+                          size="sm"
+                          alt={item.name}
+                        />
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="truncate text-sm font-medium">
+                              {item.name}
+                            </p>
+                            {entitled ? (
+                              <Badge
+                                variant="secondary"
+                                className="bg-emerald-500/15 text-[10px] text-emerald-700"
+                              >
+                                已授权
+                              </Badge>
+                            ) : null}
+                          </div>
+                          <p className="font-mono text-[10px] text-muted-foreground truncate">
+                            {item.id}
+                          </p>
+                        </div>
+                      </div>
+                      {entitled ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={entitling === item.id}
+                          onClick={() => void handleRevokeExpert(item.id)}
+                        >
+                          {entitling === item.id ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            '取消'
+                          )}
+                        </Button>
+                      ) : (
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={entitling === item.id}
+                          onClick={() => void handleEntitle(item.id)}
+                        >
+                          {entitling === item.id ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            '授权'
+                          )}
+                        </Button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+          <DialogFooter className="shrink-0 border-t px-6 py-3">
+            <Button type="button" variant="outline" onClick={() => setAuthOpen(false)}>
+              关闭
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
         open={editOpen}
         onOpenChange={(o) => {
           setEditOpen(o);
@@ -1415,7 +1686,7 @@ export function PlatformAgentOpenPanel({
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>创建应用（APP & Keys）</DialogTitle>
+            <DialogTitle>创建开放应用</DialogTitle>
           </DialogHeader>
           <div className="space-y-3 py-2">
             <div className="space-y-1.5">

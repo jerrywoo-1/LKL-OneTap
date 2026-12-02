@@ -23,7 +23,6 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Separator } from '@/components/ui/separator';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { UserMenu } from '@/components/auth/user-menu';
 import { LoginDialog } from '@/components/auth/login-dialog';
@@ -511,14 +510,8 @@ export function AiOpenPlatformWorkbench() {
   return (
     <div className="flex h-screen flex-col bg-background">
       <header className="z-50 flex h-16 shrink-0 items-center gap-4 border-b border-border bg-card px-4 shadow-sm">
-        <div className="flex items-center gap-2.5">
-          <img
-            src={withAppBasePath('/lakala-logo.png')}
-            alt="拉卡拉"
-            className="h-6 object-contain"
-          />
-          <Separator orientation="vertical" className="h-4 opacity-30" />
-          <span className="font-brand hidden items-center gap-1.5 text-lg font-semibold tracking-tight text-foreground sm:inline-flex">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="font-brand inline-flex items-center gap-1.5 text-lg font-semibold tracking-tight text-foreground">
             <MousePointerClick
               className="h-5 w-5 shrink-0 text-primary"
               aria-hidden
@@ -527,6 +520,12 @@ export function AiOpenPlatformWorkbench() {
             <span className="rounded border border-border/70 bg-muted/60 px-1.5 py-0.5 text-[10px] font-medium leading-none tracking-normal text-muted-foreground">
               内测版V1.0
             </span>
+          </span>
+          <span
+            className="hidden text-[11px] text-muted-foreground/80 sm:inline"
+            title="拉卡拉出品"
+          >
+            · 拉卡拉
           </span>
         </div>
         <div className="flex-1" />
@@ -602,8 +601,11 @@ export function AiOpenPlatformWorkbench() {
             ) : null}
           </div>
           <div className="flex-1" />
-          <div className="flex w-full flex-col items-center gap-1 pb-3">
+          <div className="flex w-full flex-col items-center gap-1.5 px-1 pb-3">
             <ThemeToggle className="h-12 w-12" />
+            <p className="max-w-full px-0.5 text-center text-[9px] leading-tight text-muted-foreground/70">
+              by Lakala
+            </p>
           </div>
         </aside>
 

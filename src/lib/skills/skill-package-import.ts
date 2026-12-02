@@ -1147,18 +1147,32 @@ export async function previewSkillPackage(
     issues = mapped.issues;
   }
 
-  // 仅校验有 tools 时的 api_id
+  // 校验 tools.api_id：平台能力 / 连接器逻辑 tool 不必在本地档案上架
   if (definition.tools.length > 0) {
     const rows = await listActiveOrdered({ includeDrafts: false });
     const published = new Set(rows.map((r) => r.api_id));
+    const connectorIds = resolveSkillConnectors(definition);
+    const hasLakalaOpen = connectorIds.some((id) => isLakalaOpenConnectorId(id));
     for (const t of definition.tools) {
-      if (!published.has(t.api_id)) {
+      const apiId = String(t.api_id || '').trim();
+      if (!apiId) continue;
+      // file_loader / mcp：非开放平台档案
+      if (t.executor === 'file_loader' || t.executor === 'mcp') continue;
+      if (published.has(apiId)) continue;
+      // 已声明 lakala-open 的 HTTP 投影：api_id 是连接器逻辑键，按 api_path 出站
+      if (hasLakalaOpen && isLakalaHttpToolProjection(t)) {
         issues.push({
-          level: 'error',
-          code: 'api_not_published',
-          message: `api_id「${t.api_id}」未上架或不存在`,
+          level: 'warning',
+          code: 'api_projection_not_in_local_catalog',
+          message: `api_id「${apiId}」未在本地档案上架（将经 lakala-open 出站，可继续导入）`,
         });
+        continue;
       }
+      issues.push({
+        level: 'error',
+        code: 'api_not_published',
+        message: `api_id「${apiId}」未上架或不存在`,
+      });
     }
   }
 

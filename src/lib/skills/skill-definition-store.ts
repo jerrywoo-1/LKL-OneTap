@@ -1629,11 +1629,16 @@ export async function saveSkillDefinition(
 
 export async function patchSkillDefinition(
   skillId: string,
-  patch: Omit<Partial<SkillDefinition>, 'connector_policy'> & {
+  patch: Omit<
+    Partial<SkillDefinition>,
+    'connector_policy' | 'credentials_source'
+  > & {
     require_confirm_close?: boolean;
     require_confirm_refund?: boolean;
     /** null 表示清空策略 */
     connector_policy?: SkillDefinition['connector_policy'] | null;
+    /** null 表示恢复未声明（由包/默认解析） */
+    credentials_source?: SkillDefinition['credentials_source'] | null;
   }
 ): Promise<SkillDefinition | null> {
   const existing = await getSkillDefinition(skillId);
@@ -1711,7 +1716,16 @@ export async function patchSkillDefinition(
     connectors: existing.connectors,
     connector_policy: existing.connector_policy,
     connectors_override: Boolean(existing.connectors_override),
+    credentials_source: existing.credentials_source,
   };
+
+  if (patch.credentials_source !== undefined) {
+    next.credentials_source =
+      patch.credentials_source === null
+        ? undefined
+        : normalizeSkillCredentialsSource(patch.credentials_source) ||
+          undefined;
+  }
 
   const connectorPatchTouched =
     patch.connectors !== undefined ||

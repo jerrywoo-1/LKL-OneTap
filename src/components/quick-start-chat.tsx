@@ -1478,7 +1478,10 @@ export function QuickStartChat({
       });
 
       if (!response.ok) {
-        let errMsg = `服务响应错误: ${response.status}`;
+        let errMsg =
+          response.status === 413
+            ? '附件过大（413）。请换更小的图片/文件，或压缩后再试'
+            : `服务响应错误: ${response.status}`;
         try {
           if (response.headers.get('content-type')?.includes('application/json')) {
             const errJson = await response.json();

@@ -76,6 +76,8 @@ const patchSchema = z.object({
     .optional(),
   /** false = 清除运营覆盖，恢复包/指引声明 */
   connectors_override: z.boolean().optional(),
+  /** 出站凭证：用户连接器组合 / 平台体验参数 */
+  credentials_source: z.enum(['user_default', 'experience']).nullable().optional(),
   agent: z
     .object({
       replan_every_turn: z.boolean().optional(),

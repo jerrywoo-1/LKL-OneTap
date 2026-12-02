@@ -18,10 +18,10 @@ export const CREDENTIAL_ASSET_CATEGORIES = ['merchant', 'org', 'developer'] as c
 export type CredentialAssetCategory = (typeof CREDENTIAL_ASSET_CATEGORIES)[number];
 
 export const CREDENTIAL_SECTION_KEYS = [
+  'profiles',
   'merchant',
   'org',
   'developer',
-  'profiles',
 ] as const;
 
 export type CredentialSectionKey = (typeof CREDENTIAL_SECTION_KEYS)[number];

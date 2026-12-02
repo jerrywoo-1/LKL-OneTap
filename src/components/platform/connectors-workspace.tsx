@@ -536,18 +536,19 @@ export function ConnectorsWorkspace({
       ) : null}
 
       {current?.enabled && current.adapter === 'lakala_credentials' ? (
-        <div className="space-y-4 rounded-xl border border-border bg-card p-4 sm:p-5">
-          <div>
-            <h2 className="text-base font-semibold">凭证与环境</h2>
-            <p className="mt-1 text-sm text-muted-foreground">
-              切换测试/生产后，在本页直接查看并维护该环境的组合、商户与开发参数。对话出站按用户意图选环境。
-            </p>
+        <div className="space-y-3 rounded-xl border border-border bg-card p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <h2 className="text-base font-semibold">凭证</h2>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                按环境维护；对话出站可被话术意图覆盖
+              </p>
+            </div>
+            <LakalaGatewayEnvSwitch
+              value={lakalaEnv}
+              onChange={(env) => void persistLakalaEnv(env)}
+            />
           </div>
-          <LakalaGatewayEnvSwitch
-            value={lakalaEnv}
-            onChange={(env) => void persistLakalaEnv(env)}
-            hint="同时决定本页编辑哪套凭证，以及对话默认出站环境。"
-          />
           <CredentialsWorkspace
             embedded
             hideEnvSwitch

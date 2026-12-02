@@ -184,7 +184,7 @@ export function ExpertsWorkspace() {
             {current?.enabled ? '管理开通' : '开通专家'}
           </CardTitle>
           <CardDescription>
-            开通后，当前账号在作业台可选用该专家。开放平台调用仍需在「开放 → APP &amp; Keys」授权给应用。
+            开通后，当前账号在作业台可选用该专家。开放平台调用仍需在「开放 → APP & Keys」授权给应用。
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap gap-2">

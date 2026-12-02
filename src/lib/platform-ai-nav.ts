@@ -35,19 +35,20 @@ const SECTION_META: Record<
   },
   apps: {
     label: 'APP & Keys',
-    description: '应用与密钥；将已开通能力授权给应用（HTTP / MCP）',
+    description:
+      '统一应用与密钥；授权 Skill / 专家后用于 Playground、MCP、HTTP（底层仍分 oxsk_ / oxak_）',
   },
   docs: {
     label: 'Playground',
-    description: 'HTTP 试跑与对接示例',
+    description: '按能力面试跑（Skill / 专家）；应用层已统一',
   },
   mcp: {
     label: 'MCP Servers',
-    description: 'MCP 端点、工具与客户端配置',
+    description: 'MCP 端点与客户端配置（Skill / 专家各一）',
   },
   logs: {
     label: '请求日志',
-    description: '对客调用历史',
+    description: '对客调用历史（可按能力面查看）',
   },
 };
 

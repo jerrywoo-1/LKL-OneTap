@@ -206,7 +206,9 @@ export function SkillMarketPanels({ onGotoApps, onGotoPlayground }: Props) {
     setBusy(true);
     try {
       const res = await fetch(
-        `/api/skill-entitlements?appId=${appId}&skillId=${encodeURIComponent(skillId)}`,
+        apiPath(
+          `/api/skill-entitlements?appId=${appId}&skillId=${encodeURIComponent(skillId)}`
+        ),
         { method: 'DELETE', credentials: 'include' }
       );
       const data = await res.json();
@@ -612,7 +614,7 @@ export function SkillMarketPanels({ onGotoApps, onGotoPlayground }: Props) {
                     典型调用路径
                   </h3>
                   <ol className="list-decimal space-y-1 pl-4 text-xs text-muted-foreground">
-                    <li>在 APP & Keys 创建应用并生成密钥</li>
+                    <li>在「APP & Keys」创建应用并生成密钥</li>
                     <li>在「工具 → 技能」开通账号，再授权到该应用</li>
                     <li>
                       HTTP：

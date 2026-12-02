@@ -241,7 +241,9 @@ export function SkillOpenPlayground({ onGotoApps, onGotoMcp }: Props) {
     }
     try {
       const res = await fetch(
-        `/api/skill-entitlements?appId=${encodeURIComponent(selectedAppId)}`,
+        apiPath(
+          `/api/skill-entitlements?appId=${encodeURIComponent(selectedAppId)}`
+        ),
         { credentials: 'include' }
       );
       const data = await res.json();
@@ -535,8 +537,19 @@ export function SkillOpenPlayground({ onGotoApps, onGotoMcp }: Props) {
                         <Loader2 className="h-3.5 w-3.5 animate-spin" /> 加载…
                       </p>
                     ) : playableCatalog.length === 0 ? (
-                      <div className="rounded-md border border-dashed px-3 py-3 text-xs text-muted-foreground">
-                        请先开通 Skill。开通多个时建议在此选定，避免路由歧义。
+                      <div className="rounded-md border border-dashed px-3 py-3 text-xs text-muted-foreground space-y-1">
+                        <p>
+                          当前应用尚未授权任何 Skill。请先在「工具 → 技能」开通，再到「APP & Keys」授权给本应用。
+                        </p>
+                        {onGotoApps ? (
+                          <button
+                            type="button"
+                            className="text-primary underline-offset-2 hover:underline"
+                            onClick={onGotoApps}
+                          >
+                            去 APP & Keys 授权
+                          </button>
+                        ) : null}
                       </div>
                     ) : (
                       <Select

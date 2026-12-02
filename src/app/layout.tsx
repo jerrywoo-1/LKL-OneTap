@@ -22,6 +22,13 @@ export const metadata: Metadata = {
   description:
     'OneTap：Agent / Skill / RAG / MCP / 凭证与作业台。',
   authors: [{ name: 'OneTap' }],
+  icons: {
+    icon: [
+      { url: '/favicon-32.png', sizes: '32x32', type: 'image/png' },
+      { url: '/favicon.png', type: 'image/png' },
+    ],
+    apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
+  },
   robots: {
     index: false,
     follow: false,

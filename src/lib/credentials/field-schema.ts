@@ -35,6 +35,12 @@ export const DEFAULT_MERCHANT_FIELD_SCHEMA: CredentialFieldDefinition[] = [
     aliases: ['userId', 'nbill_user_id'],
     description: '下载中心 / 账单类接口的 userId；可按环境配置',
   },
+  {
+    key: 'env',
+    label: '环境',
+    aliases: ['environment', 'env_type'],
+    description: 'test / prod：切换测/产时过滤商户列表；新建默认跟当前环境',
+  },
 ];
 
 export const DEFAULT_ORG_FIELD_SCHEMA: CredentialFieldDefinition[] = [
@@ -51,6 +57,12 @@ export const DEFAULT_ORG_FIELD_SCHEMA: CredentialFieldDefinition[] = [
       'org_nos',
     ],
     description: '机构/渠道接入标识（下载中心可用 orgNos 别名注入）',
+  },
+  {
+    key: 'env',
+    label: '环境',
+    aliases: ['environment', 'env_type'],
+    description: 'test / prod：切换测/产时过滤渠道列表；新建默认跟当前环境',
   },
 ];
 

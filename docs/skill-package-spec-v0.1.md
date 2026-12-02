@@ -176,16 +176,17 @@ Memory 槽位键来自工具 `params` 的 `context` 与 `capture`；规划器读
 ## 6. 非目标（明确不做）
 
 - coding / **任意**包内脚本沙箱  
-- 对客下载 Skill 源包  
+- 对客下载 Skill 源包（运营侧可下载已落盘 zip，用于环境间覆盖上传）  
 - 生产环境默认执行（须凭证 `env=prod` 且用户确认写操作）  
 - 每个 HTTP 路径自动生成一个对客 Skill  
 - 把 RAG api-doc 当执行引擎  
 
 ## 7. 包浏览与详情页
 
-- 导入 commit 时 zip 落盘至 `uploads/skill-packages/{skillId}/package.zip`  
-- 上传预览 / 详情页：`GET /api/skills/{id}/package`、文件预览 API  
-- 运营编辑迁到 `/ai/admin/skill/{id}` 二级页  
+- 导入 commit 时 zip 落盘至 `uploads/skill-packages/{skillId}/package.zip`
+- 上传预览 / 详情页：`GET /api/skills/{id}/package`、文件预览 API
+- 运营下载源包：`GET /api/skills/{id}/package?download=1`（管理员；用于测→产覆盖上传）
+- 运营编辑迁到 `/ai/admin/skill/{id}` 二级页
 
 ## 8. 实现锚点
 

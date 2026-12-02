@@ -165,7 +165,9 @@ export function PlatformMcpServersPanel({
           );
         } else {
           const res = await fetch(
-            `/api/skill-entitlements?appId=${encodeURIComponent(selectedAppId)}`,
+            apiPath(
+              `/api/skill-entitlements?appId=${encodeURIComponent(selectedAppId)}`
+            ),
             { credentials: 'include' }
           );
           const data = await res.json();

@@ -113,6 +113,16 @@ function gatewayEnvOfAsset(asset: CredentialAssetPublic | undefined): 'test' | '
   return normalizeCredentialGatewayEnv(asset.fields?.env);
 }
 
+/** 商户/渠道：未标注 env 的存量两边都显示，直到编辑保存打上环境 */
+function assetMatchesGatewayEnv(
+  asset: CredentialAssetPublic,
+  gatewayEnv: LakalaGatewayEnv
+): boolean {
+  const raw = asset.fields?.env;
+  if (raw == null || !String(raw).trim()) return true;
+  return normalizeCredentialGatewayEnv(raw) === gatewayEnv;
+}
+
 function GatewayEnvBadge({ env }: { env: 'test' | 'prod' }) {
   if (env === 'prod') {
     return (
@@ -311,6 +321,14 @@ export function CredentialsWorkspace({
       developerAssets.filter((a) => gatewayEnvOfAsset(a) === gatewayEnv),
     [developerAssets, gatewayEnv]
   );
+  const envFilteredMerchants = useMemo(
+    () => merchantAssets.filter((a) => assetMatchesGatewayEnv(a, gatewayEnv)),
+    [merchantAssets, gatewayEnv]
+  );
+  const envFilteredOrgs = useMemo(
+    () => orgAssets.filter((a) => assetMatchesGatewayEnv(a, gatewayEnv)),
+    [orgAssets, gatewayEnv]
+  );
 
   const openCreateAsset = (category: 'merchant' | 'org' | 'developer') => {
     const schema =
@@ -336,6 +354,9 @@ export function CredentialsWorkspace({
     const fields: Record<string, string> = {};
     for (const def of schema) {
       fields[def.key] = row.fields[def.key] || '';
+      if (def.key === 'env' && !String(fields[def.key] || '').trim()) {
+        fields[def.key] = gatewayEnv;
+      }
       if (def.secret) fields[def.key] = '';
     }
     setAssetCategory(
@@ -518,15 +539,149 @@ export function CredentialsWorkspace({
     }
   };
 
-  const renderAssetSection = (
+  const renderAssetTable = (
     category: 'merchant' | 'org' | 'developer',
     assets: CredentialAssetPublic[],
     schema: CredentialFieldDefinition[]
   ) => {
     const meta = CREDENTIAL_CATEGORY_META[category];
-    const listColumns = schema.filter((d) => !d.secret).slice(0, 4);
+    // 顶部已按环境过滤，列表不再重复「环境」列
+    const listColumns = schema
+      .filter((d) => !d.secret && d.key !== 'env')
+      .slice(0, 3);
+
+    const table = assets.length === 0 ? (
+      <p className="py-10 text-center text-sm text-muted-foreground">
+        当前环境暂无{meta.label}
+        <button
+          type="button"
+          className="ml-1 text-primary underline-offset-2 hover:underline"
+          onClick={() => openCreateAsset(category)}
+        >
+          新建
+        </button>
+      </p>
+    ) : (
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>名称</TableHead>
+            {listColumns.map((def) => (
+              <TableHead key={def.key}>{def.label}</TableHead>
+            ))}
+            <TableHead>状态</TableHead>
+            <TableHead className="text-right">操作</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {assets.map((row) => (
+            <TableRow key={row.id}>
+              <TableCell className="font-medium">{row.name}</TableCell>
+              {listColumns.map((def) => (
+                <TableCell key={def.key} className="font-mono text-xs">
+                  {formatFieldDisplay(def, row.fields[def.key])}
+                </TableCell>
+              ))}
+              <TableCell>
+                <Badge variant={row.is_enabled ? 'secondary' : 'outline'}>
+                  {row.is_enabled ? '启用' : '禁用'}
+                </Badge>
+              </TableCell>
+              <TableCell className="text-right space-x-1">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => openEditAsset(row)}
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="text-destructive"
+                  onClick={() => void deleteAsset(row.id)}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </Button>
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    );
+
+    const dialog = (
+      <Dialog
+        open={assetDialogOpen && assetCategory === category}
+        onOpenChange={setAssetDialogOpen}
+      >
+        <DialogContent className="max-w-md max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>
+              {assetMode === 'create' ? `新建${meta.label}` : `编辑${meta.label}`}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            <div className="space-y-1.5">
+              <Label>名称</Label>
+              <Input
+                value={assetForm.name}
+                onChange={(e) =>
+                  setAssetForm((f) => ({ ...f, name: e.target.value }))
+                }
+              />
+            </div>
+            <AssetFieldInputs
+              schema={schema}
+              fields={assetForm.fields}
+              onChange={(fields) => setAssetForm((f) => ({ ...f, fields }))}
+              editMode={assetMode === 'edit'}
+            />
+            <div className="space-y-1.5">
+              <Label>备注</Label>
+              <Input
+                value={assetForm.remark}
+                onChange={(e) =>
+                  setAssetForm((f) => ({ ...f, remark: e.target.value }))
+                }
+              />
+            </div>
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox
+                checked={assetForm.is_enabled}
+                onCheckedChange={(v) =>
+                  setAssetForm((f) => ({ ...f, is_enabled: Boolean(v) }))
+                }
+              />
+              启用
+            </label>
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              onClick={() => void saveAsset()}
+              disabled={submitting}
+            >
+              {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : '保存'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    );
+
+    if (embedded) {
+      return (
+        <div className="space-y-0">
+          {table}
+          {dialog}
+        </div>
+      );
+    }
+
     return (
-      <div className={embedded ? 'space-y-6' : 'mx-auto w-full max-w-5xl space-y-6'}>
+      <div className="mx-auto w-full max-w-5xl space-y-6">
         <Card>
           <CardHeader className="flex flex-row items-start justify-between gap-4">
             <div>
@@ -540,134 +695,19 @@ export function CredentialsWorkspace({
                 isAdmin={isAdmin}
                 onSaved={() => void loadAll()}
               />
-              <Button type="button" size="sm" onClick={() => openCreateAsset(category)}>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => openCreateAsset(category)}
+              >
                 <Plus className="mr-1 h-4 w-4" />
                 新建
               </Button>
             </div>
           </CardHeader>
-          <CardContent>
-            {assets.length === 0 ? (
-              <p className="py-8 text-center text-sm text-muted-foreground">
-                暂无{meta.label}，创建后可被多个凭证组合引用。
-              </p>
-            ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>名称</TableHead>
-                    {listColumns.map((def) => (
-                      <TableHead key={def.key}>
-                        {def.label}
-                        <span className="ml-1 font-mono text-[10px] font-normal text-muted-foreground">
-                          {def.key}
-                        </span>
-                      </TableHead>
-                    ))}
-                    <TableHead>状态</TableHead>
-                    <TableHead className="text-right">操作</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {assets.map((row) => (
-                    <TableRow key={row.id}>
-                      <TableCell className="font-medium">{row.name}</TableCell>
-                      {listColumns.map((def) => (
-                        <TableCell key={def.key} className="font-mono text-xs">
-                          {def.key === 'env' ? (
-                            <GatewayEnvBadge
-                              env={normalizeCredentialGatewayEnv(row.fields[def.key])}
-                            />
-                          ) : (
-                            formatFieldDisplay(def, row.fields[def.key])
-                          )}
-                        </TableCell>
-                      ))}
-                      <TableCell>
-                        <Badge variant={row.is_enabled ? 'secondary' : 'outline'}>
-                          {row.is_enabled ? '启用' : '禁用'}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="text-right space-x-1">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => openEditAsset(row)}
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          className="text-destructive"
-                          onClick={() => void deleteAsset(row.id)}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            )}
-          </CardContent>
+          <CardContent>{table}</CardContent>
         </Card>
-
-        <Dialog open={assetDialogOpen && assetCategory === category} onOpenChange={setAssetDialogOpen}>
-          <DialogContent className="max-w-md max-h-[85vh] overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle>
-                {assetMode === 'create' ? `新建${meta.label}` : `编辑${meta.label}`}
-              </DialogTitle>
-            </DialogHeader>
-            <div className="space-y-3 py-2">
-              <div className="space-y-1.5">
-                <Label>名称</Label>
-                <Input
-                  value={assetForm.name}
-                  onChange={(e) =>
-                    setAssetForm((f) => ({ ...f, name: e.target.value }))
-                  }
-                />
-              </div>
-              <AssetFieldInputs
-                schema={schema}
-                fields={assetForm.fields}
-                onChange={(fields) => setAssetForm((f) => ({ ...f, fields }))}
-                editMode={assetMode === 'edit'}
-              />
-              <div className="space-y-1.5">
-                <Label>备注</Label>
-                <Input
-                  value={assetForm.remark}
-                  onChange={(e) =>
-                    setAssetForm((f) => ({ ...f, remark: e.target.value }))
-                  }
-                />
-              </div>
-              <label className="flex items-center gap-2 text-sm">
-                <Checkbox
-                  checked={assetForm.is_enabled}
-                  onCheckedChange={(v) =>
-                    setAssetForm((f) => ({ ...f, is_enabled: Boolean(v) }))
-                  }
-                />
-                启用
-              </label>
-            </div>
-            <DialogFooter>
-              <Button
-                type="button"
-                onClick={() => void saveAsset()}
-                disabled={submitting}
-              >
-                {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : '保存'}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+        {dialog}
       </div>
     );
   };
@@ -676,41 +716,78 @@ export function CredentialsWorkspace({
     <LakalaGatewayEnvSwitch
       value={gatewayEnv}
       onChange={setGatewayEnv}
-      hint="切换后只看该环境的开发参数与凭证组合；测/产可各设一个默认组合。"
+      hint="切换后只看该环境的商户、渠道、开发参数与凭证组合。"
     />
   );
 
+  const createLabel =
+    section === 'profiles'
+      ? '新建组合'
+      : section === 'merchant'
+        ? '新建商户'
+        : section === 'org'
+          ? '新建渠道'
+          : '新建参数';
+
+  const onCreateCurrent = () => {
+    if (section === 'profiles') openCreateProfile();
+    else if (section === 'merchant') openCreateAsset('merchant');
+    else if (section === 'org') openCreateAsset('org');
+    else openCreateAsset('developer');
+  };
+
+  const schemaCategory =
+    section === 'merchant' || section === 'org' || section === 'developer'
+      ? section
+      : null;
+
   const sectionTabs = embedded ? (
-    <div
-      role="tablist"
-      aria-label="凭证分类"
-      className="flex flex-wrap gap-1.5"
-    >
-      {CREDENTIAL_SECTIONS.map((item) => {
-        const active = section === item.key;
-        return (
-          <button
-            key={item.key}
-            type="button"
-            role="tab"
-            aria-selected={active}
-            className={cn(
-              'rounded-md border px-3 py-1.5 text-sm transition-colors',
-              active
-                ? 'border-foreground/20 bg-foreground text-background'
-                : 'border-border bg-background text-muted-foreground hover:text-foreground'
-            )}
-            onClick={() => setSectionState(item.key)}
-          >
-            {item.label}
-          </button>
-        );
-      })}
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-0">
+      <div
+        role="tablist"
+        aria-label="凭证分类"
+        className="-mb-px flex flex-wrap gap-0"
+      >
+        {CREDENTIAL_SECTIONS.map((item) => {
+          const active = section === item.key;
+          return (
+            <button
+              key={item.key}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              className={cn(
+                'border-b-2 px-3 py-2 text-sm transition-colors',
+                active
+                  ? 'border-foreground font-medium text-foreground'
+                  : 'border-transparent text-muted-foreground hover:text-foreground'
+              )}
+              onClick={() => setSectionState(item.key)}
+            >
+              {item.label}
+            </button>
+          );
+        })}
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5 pb-2">
+        {schemaCategory ? (
+          <SchemaConfigButton
+            category={schemaCategory}
+            categoryLabel={CREDENTIAL_CATEGORY_META[schemaCategory].label}
+            isAdmin={isAdmin}
+            onSaved={() => void loadAll()}
+          />
+        ) : null}
+        <Button type="button" size="sm" onClick={onCreateCurrent}>
+          <Plus className="mr-1 h-4 w-4" />
+          {createLabel}
+        </Button>
+      </div>
     </div>
   ) : null;
 
   const shellClass = embedded
-    ? 'w-full space-y-4'
+    ? 'w-full space-y-3'
     : 'mx-auto w-full max-w-5xl space-y-4';
 
   if (loading) {
@@ -725,130 +802,114 @@ export function CredentialsWorkspace({
   let body: ReactNode = null;
 
   if (section === 'merchant') {
-    body = renderAssetSection('merchant', merchantAssets, merchantSchema);
+    body = renderAssetTable('merchant', envFilteredMerchants, merchantSchema);
   } else if (section === 'org') {
-    body = renderAssetSection('org', orgAssets, orgSchema);
+    body = renderAssetTable('org', envFilteredOrgs, orgSchema);
   } else if (section === 'developer') {
-    body = renderAssetSection(
+    body = renderAssetTable(
       'developer',
       envFilteredDevelopers,
       developerSchema
     );
   } else {
-    body = (
-      <Card>
-        <CardHeader className="flex flex-row items-start justify-between gap-4">
-          <div>
-            <CardTitle>
-              凭证组合
-              <span className="ml-2 text-sm font-normal text-muted-foreground">
-                · {gatewayEnv === 'prod' ? '生产' : '测试'}
-              </span>
-            </CardTitle>
-            <CardDescription>
-              引用商户、渠道与开发参数。当前列表仅显示所选环境；默认标记按环境隔离。
-            </CardDescription>
-          </div>
-          <Button type="button" size="sm" onClick={openCreateProfile}>
-            <Plus className="mr-1 h-4 w-4" />
+    const profileTable =
+      envFilteredProfiles.length === 0 ? (
+        <p className="py-10 text-center text-sm text-muted-foreground">
+          当前环境暂无凭证组合
+          <button
+            type="button"
+            className="ml-1 text-primary underline-offset-2 hover:underline"
+            onClick={openCreateProfile}
+          >
             新建组合
-          </Button>
-        </CardHeader>
-        <CardContent>
-          {envFilteredProfiles.length === 0 ? (
-            <p className="py-8 text-center text-sm text-muted-foreground">
-              当前环境暂无凭证组合。请先在「开发参数」创建 {gatewayEnv === 'prod' ? '生产' : '测试'}{' '}
-              资产，再在此组合引用。
-            </p>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>名称</TableHead>
-                  <TableHead>环境</TableHead>
-                  <TableHead>商户信息</TableHead>
-                  <TableHead>渠道信息</TableHead>
-                  <TableHead>开发参数</TableHead>
-                  <TableHead>状态</TableHead>
-                  <TableHead className="text-right">操作</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {envFilteredProfiles.map((row) => (
-                  <TableRow key={row.id}>
-                    <TableCell className="font-medium">
-                      <span className="inline-flex items-center gap-1.5">
-                        {row.name}
-                        {row.is_default ? (
-                          <Badge variant="secondary" className="text-[10px]">
-                            默认
-                          </Badge>
-                        ) : null}
-                      </span>
-                    </TableCell>
-                    <TableCell>
-                      <GatewayEnvBadge env={row.gateway_env || 'test'} />
-                    </TableCell>
-                    <TableCell className="text-sm">
-                      {row.merchant_asset_name || `#${row.merchant_asset_id}`}
-                    </TableCell>
-                    <TableCell className="text-sm">
-                      {row.org_asset_name
-                        ? row.org_asset_name
-                        : row.org_asset_id
-                          ? `#${row.org_asset_id}`
-                          : '—'}
-                    </TableCell>
-                    <TableCell className="text-sm">
-                      {row.developer_asset_name || `#${row.developer_asset_id}`}
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={row.is_enabled ? 'secondary' : 'outline'}>
-                        {row.is_enabled ? '启用' : '禁用'}
+          </button>
+        </p>
+      ) : (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>名称</TableHead>
+              {!embedded ? <TableHead>环境</TableHead> : null}
+              <TableHead>商户信息</TableHead>
+              <TableHead>渠道信息</TableHead>
+              <TableHead>开发参数</TableHead>
+              <TableHead>状态</TableHead>
+              <TableHead className="text-right">操作</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {envFilteredProfiles.map((row) => (
+              <TableRow key={row.id}>
+                <TableCell className="font-medium">
+                  <span className="inline-flex items-center gap-1.5">
+                    {row.name}
+                    {row.is_default ? (
+                      <Badge variant="secondary" className="text-[10px]">
+                        默认
                       </Badge>
-                    </TableCell>
-                    <TableCell className="text-right space-x-1">
-                      {!row.is_default && row.is_enabled ? (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          title="设为默认"
-                          onClick={() => void setDefaultProfile(row.id)}
-                        >
-                          <Star className="h-3.5 w-3.5" />
-                        </Button>
-                      ) : null}
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => openEditProfile(row)}
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        className="text-destructive"
-                        onClick={() => void deleteProfile(row.id)}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-        </CardContent>
-      </Card>
-    );
+                    ) : null}
+                  </span>
+                </TableCell>
+                {!embedded ? (
+                  <TableCell>
+                    <GatewayEnvBadge env={row.gateway_env || 'test'} />
+                  </TableCell>
+                ) : null}
+                <TableCell className="text-sm">
+                  {row.merchant_asset_name || `#${row.merchant_asset_id}`}
+                </TableCell>
+                <TableCell className="text-sm">
+                  {row.org_asset_name
+                    ? row.org_asset_name
+                    : row.org_asset_id
+                      ? `#${row.org_asset_id}`
+                      : '—'}
+                </TableCell>
+                <TableCell className="text-sm">
+                  {row.developer_asset_name || `#${row.developer_asset_id}`}
+                </TableCell>
+                <TableCell>
+                  <Badge variant={row.is_enabled ? 'secondary' : 'outline'}>
+                    {row.is_enabled ? '启用' : '禁用'}
+                  </Badge>
+                </TableCell>
+                <TableCell className="text-right space-x-1">
+                  {!row.is_default && row.is_enabled ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      title="设为默认"
+                      onClick={() => void setDefaultProfile(row.id)}
+                    >
+                      <Star className="h-3.5 w-3.5" />
+                    </Button>
+                  ) : null}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => openEditProfile(row)}
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="text-destructive"
+                    onClick={() => void deleteProfile(row.id)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </Button>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      );
 
-    body = (
-      <>
-        {body}
+    const profileDialog = (
         <Dialog open={profileDialogOpen} onOpenChange={setProfileDialogOpen}>
           <DialogContent className="max-w-md">
             <DialogHeader>
@@ -878,7 +939,7 @@ export function CredentialsWorkspace({
                     <SelectValue placeholder="选择商户信息" />
                   </SelectTrigger>
                   <SelectContent>
-                    {merchantAssets
+                    {envFilteredMerchants
                       .filter((a) => a.is_enabled)
                       .map((a) => (
                         <SelectItem key={a.id} value={String(a.id)}>
@@ -907,7 +968,7 @@ export function CredentialsWorkspace({
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="none">不绑定</SelectItem>
-                    {orgAssets
+                    {envFilteredOrgs
                       .filter((a) => a.is_enabled)
                       .map((a) => (
                         <SelectItem key={a.id} value={String(a.id)}>
@@ -993,6 +1054,31 @@ export function CredentialsWorkspace({
             </DialogFooter>
           </DialogContent>
         </Dialog>
+    );
+
+    body = embedded ? (
+      <>
+        {profileTable}
+        {profileDialog}
+      </>
+    ) : (
+      <>
+        <Card>
+          <CardHeader className="flex flex-row items-start justify-between gap-4">
+            <div>
+              <CardTitle>凭证组合</CardTitle>
+              <CardDescription>
+                引用商户、渠道与开发参数；默认标记按环境隔离。
+              </CardDescription>
+            </div>
+            <Button type="button" size="sm" onClick={openCreateProfile}>
+              <Plus className="mr-1 h-4 w-4" />
+              新建组合
+            </Button>
+          </CardHeader>
+          <CardContent>{profileTable}</CardContent>
+        </Card>
+        {profileDialog}
       </>
     );
   }

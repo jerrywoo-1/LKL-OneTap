@@ -16,6 +16,11 @@ export const MAX_CHAT_ATTACHMENTS = 5;
 /** @deprecated 兼容旧引用 */
 export const MAX_CHAT_IMAGES = MAX_CHAT_ATTACHMENTS;
 
+/** 客户端压缩目标：边长与体积，避免 dataURL 打爆网关 / Next body 缓冲 */
+const IMAGE_COMPRESS_MAX_EDGE = 1920;
+const IMAGE_COMPRESS_TARGET_BYTES = 1_200_000;
+const IMAGE_COMPRESS_QUALITIES = [0.82, 0.72, 0.62, 0.5];
+
 const IMAGE_MIME_RE = /^image\/(png|jpe?g|webp|gif|bmp)$/i;
 
 const ALLOWED_EXT = new Set([
@@ -131,6 +136,56 @@ function guessMime(file: File, dataUrl: string): string {
   return map[ext] || 'application/octet-stream';
 }
 
+/**
+ * 浏览器端将大图压到可接受体积（JPEG）。服务端解析附件时跳过。
+ * GIF 动画不压，避免丢帧。
+ */
+async function compressImageDataUrlInBrowser(
+  dataUrl: string,
+  sourceMime: string
+): Promise<{ dataUrl: string; mime: string } | null> {
+  if (typeof document === 'undefined') return null;
+  if (/^image\/gif$/i.test(sourceMime)) return null;
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('图片解码失败'));
+    el.src = dataUrl;
+  });
+
+  const w0 = img.naturalWidth || img.width;
+  const h0 = img.naturalHeight || img.height;
+  if (!w0 || !h0) return null;
+
+  const scale = Math.min(1, IMAGE_COMPRESS_MAX_EDGE / Math.max(w0, h0));
+  const w = Math.max(1, Math.round(w0 * scale));
+  const h = Math.max(1, Math.round(h0 * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.drawImage(img, 0, 0, w, h);
+
+  let best: { dataUrl: string; mime: string; bytes: number } | null = null;
+  for (const q of IMAGE_COMPRESS_QUALITIES) {
+    const out = canvas.toDataURL('image/jpeg', q);
+    const bytes = byteLengthFromDataUrl(out);
+    if (!best || bytes < best.bytes) {
+      best = { dataUrl: out, mime: 'image/jpeg', bytes };
+    }
+    if (bytes <= IMAGE_COMPRESS_TARGET_BYTES) break;
+  }
+
+  if (!best) return null;
+  const originalBytes = byteLengthFromDataUrl(dataUrl);
+  // 压完反而更大则保留原图
+  if (best.bytes >= originalBytes) return null;
+  return { dataUrl: best.dataUrl, mime: best.mime };
+}
+
 export async function fileToChatAttachment(file: File): Promise<ChatAttachment> {
   if (!isAllowedChatAttachmentFile(file)) {
     throw new Error(
@@ -146,17 +201,32 @@ export async function fileToChatAttachment(file: File): Promise<ChatAttachment> 
       `「${file.name}」超过 ${Math.round(limit / (1024 * 1024))}MB 限制`
     );
   }
-  const dataUrl = await readFileAsDataUrl(file);
+  let dataUrl = await readFileAsDataUrl(file);
   if (!dataUrl.startsWith('data:')) {
     throw new Error('文件读取失败');
   }
-  const mime = guessMime(file, dataUrl);
-  return {
-    kind: isImage || IMAGE_MIME_RE.test(mime) ? 'image' : 'file',
-    name: file.name || (isImage ? 'image.jpg' : 'file'),
-    mime,
-    dataUrl,
-  };
+  let mime = guessMime(file, dataUrl);
+  const kind: ChatAttachmentKind =
+    isImage || IMAGE_MIME_RE.test(mime) ? 'image' : 'file';
+
+  if (kind === 'image') {
+    try {
+      const compressed = await compressImageDataUrlInBrowser(dataUrl, mime);
+      if (compressed) {
+        dataUrl = compressed.dataUrl;
+        mime = compressed.mime;
+      }
+    } catch {
+      // 压缩失败仍用原图
+    }
+  }
+
+  let name = file.name || (kind === 'image' ? 'image.jpg' : 'file');
+  if (kind === 'image' && mime === 'image/jpeg' && /\.png$/i.test(name)) {
+    name = name.replace(/\.png$/i, '.jpg');
+  }
+
+  return { kind, name, mime, dataUrl };
 }
 
 function byteLengthFromDataUrl(dataUrl: string): number {

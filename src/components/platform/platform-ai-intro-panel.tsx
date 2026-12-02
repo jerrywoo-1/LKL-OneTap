@@ -26,7 +26,7 @@ const HIGHLIGHTS = [
   {
     icon: KeyRound,
     title: 'APP & Keys',
-    desc: 'HTTP / MCP 共用应用与密钥',
+    desc: '统一应用；Skill / 专家共用一套应用入口',
   },
   {
     icon: Server,

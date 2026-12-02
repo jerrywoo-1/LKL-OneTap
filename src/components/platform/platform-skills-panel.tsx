@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -29,6 +29,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import {
+  ChevronDown,
   Loader2,
   Plus,
   Sparkles,
@@ -47,7 +48,22 @@ import {
 import { SkillOpenPlayground } from '@/components/platform/skill-open-playground';
 import { SkillMarketPanels } from '@/components/platform/skill-market-panels';
 import { PlatformMcpServersPanel } from '@/components/platform/platform-mcp-servers-panel';
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible';
+import { cn } from '@/lib/utils';
 import { apiPath } from '@/lib/app-base-path';
+
+type UserSkillLite = {
+  id: string;
+  displayName: string;
+  description: string;
+  category: string;
+  provider: string;
+  enabled: boolean;
+};
 
 type CredentialProfileLite = {
   id: number;
@@ -151,6 +167,22 @@ export function PlatformSkillsPanel({
   const [logsPage, setLogsPage] = useState(1);
   const [logsAppFilter, setLogsAppFilter] = useState<string>('all');
 
+  const [keysOpenIds, setKeysOpenIds] = useState<Set<number>>(() => new Set());
+  const [authOpen, setAuthOpen] = useState(false);
+  const [authApp, setAuthApp] = useState<SkillAppRow | null>(null);
+  const [userSkills, setUserSkills] = useState<UserSkillLite[]>([]);
+  const [userSkillsLoading, setUserSkillsLoading] = useState(false);
+  const [entitledIds, setEntitledIds] = useState<string[]>([]);
+  const [entsLoading, setEntsLoading] = useState(false);
+  const [entitlingId, setEntitlingId] = useState<string | null>(null);
+
+  const enabledUserSkills = useMemo(
+    () => userSkills.filter((s) => s.enabled),
+    [userSkills]
+  );
+  const entitledSet = useMemo(() => new Set(entitledIds), [entitledIds]);
+  const authAppId = authApp ? String(authApp.id) : '';
+
   const loadApps = useCallback(async () => {
     setAppsLoading(true);
     try {
@@ -183,6 +215,135 @@ export function PlatformSkillsPanel({
       setAppsLoading(false);
     }
   }, []);
+
+  const loadUserSkills = useCallback(async () => {
+    setUserSkillsLoading(true);
+    try {
+      const res = await fetch(apiPath('/api/skills/user-accounts'), {
+        credentials: 'include',
+      });
+      const data = await res.json();
+      if (!data.success || !Array.isArray(data.data)) {
+        setUserSkills([]);
+        return;
+      }
+      setUserSkills(
+        data.data.map(
+          (row: {
+            id: string;
+            displayName?: string;
+            description?: string;
+            category?: string;
+            provider?: string;
+            enabled?: boolean;
+          }) => ({
+            id: String(row.id),
+            displayName: String(row.displayName || row.id),
+            description: String(row.description || ''),
+            category: String(row.category || ''),
+            provider: String(row.provider || ''),
+            enabled: Boolean(row.enabled),
+          })
+        )
+      );
+    } catch {
+      setUserSkills([]);
+    } finally {
+      setUserSkillsLoading(false);
+    }
+  }, []);
+
+  const loadEntitlements = useCallback(async (selectedAppId: string) => {
+    if (!selectedAppId) {
+      setEntitledIds([]);
+      return;
+    }
+    setEntsLoading(true);
+    try {
+      const res = await fetch(
+        apiPath(
+          `/api/skill-entitlements?appId=${encodeURIComponent(selectedAppId)}`
+        ),
+        { credentials: 'include' }
+      );
+      const data = await res.json();
+      if (!data.success || !Array.isArray(data.data)) {
+        setEntitledIds([]);
+        return;
+      }
+      setEntitledIds(
+        data.data
+          .filter((e: { status?: string }) => e.status !== 'disabled')
+          .map((e: { skill_id: string }) => String(e.skill_id))
+      );
+    } catch {
+      setEntitledIds([]);
+    } finally {
+      setEntsLoading(false);
+    }
+  }, []);
+
+  const openAuthSkills = (app: SkillAppRow) => {
+    setAuthApp(app);
+    setAuthOpen(true);
+    void loadUserSkills();
+    void loadEntitlements(String(app.id));
+  };
+
+  const authorizeSkill = async (skillId: string) => {
+    if (!authAppId) {
+      toast.error('请先选择应用');
+      return;
+    }
+    setEntitlingId(skillId);
+    try {
+      const res = await fetch(apiPath('/api/skill-entitlements'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          app_id: Number(authAppId),
+          skill_id: skillId,
+        }),
+      });
+      const data = await res.json();
+      if (!data.success) {
+        toast.error(data.message || '授权失败');
+        return;
+      }
+      toast.success('已授权给应用');
+      await loadEntitlements(authAppId);
+    } catch {
+      toast.error('授权失败');
+    } finally {
+      setEntitlingId(null);
+    }
+  };
+
+  const revokeSkill = async (skillId: string) => {
+    if (!authAppId) return;
+    if (!confirm('确认取消该应用对此 Skill 的调用权限？')) return;
+    setEntitlingId(skillId);
+    try {
+      const res = await fetch(
+        apiPath(
+          `/api/skill-entitlements?appId=${encodeURIComponent(authAppId)}&skillId=${encodeURIComponent(skillId)}`
+        ),
+        { method: 'DELETE', credentials: 'include' }
+      );
+      const data = await res.json();
+      if (!data.success) {
+        toast.error(data.message || '取消失败');
+        return;
+      }
+      toast.success('已取消授权');
+      await loadEntitlements(authAppId);
+    } catch {
+      toast.error('取消失败');
+    } finally {
+      setEntitlingId(null);
+    }
+  };
 
   const loadLogs = useCallback(async () => {
     setLogsLoading(true);
@@ -283,10 +444,14 @@ export function PlatformSkillsPanel({
         toast.error(data.message || '创建 Key 失败');
         return;
       }
+      const appIdForKeys = createKeyAppId;
       setCreateKeyOpen(false);
       setCreateKeyAppId(null);
       setCreateKeyName('');
       if (data.data?.api_key) setRevealedKey(data.data.api_key);
+      if (appIdForKeys != null) {
+        setKeysOpenIds((prev) => new Set(prev).add(appIdForKeys));
+      }
       await loadApps();
     } catch {
       toast.error('创建 Key 失败');
@@ -421,7 +586,8 @@ export function PlatformSkillsPanel({
             <div>
               <CardTitle className="text-base">APP & Keys</CardTitle>
               <CardDescription>
-                创建应用与密钥（HTTP / MCP 共用 oxsk_），并可绑定体验参数（试跑沙箱）。
+                创建应用与密钥（HTTP / MCP 共用 oxsk_），并可绑定体验参数；在应用卡片上授权
+                Skill 供 Playground / MCP 调用。
               </CardDescription>
             </div>
             <Button type="button" size="sm" onClick={() => setCreateOpen(true)}>
@@ -441,110 +607,170 @@ export function PlatformSkillsPanel({
               </div>
             ) : (
               <ul className="space-y-3">
-                {apps.map((app) => (
-                  <li key={app.id} className="rounded-lg border px-4 py-3 space-y-3">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <p className="text-sm font-medium">{app.name}</p>
-                          <Badge
-                            variant="secondary"
-                            className={
-                              app.status === 'active'
-                                ? 'bg-emerald-500/15 text-emerald-700'
-                                : undefined
-                            }
-                          >
-                            {app.status === 'active' ? '启用' : '停用'}
-                          </Badge>
+                {apps.map((app) => {
+                  const keys = app.keys || [];
+                  const activeKeyCount = keys.filter((k) => !k.revoked_at).length;
+                  const keysOpen = keysOpenIds.has(app.id);
+                  return (
+                    <li
+                      key={app.id}
+                      className="rounded-lg border px-4 py-3"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="text-sm font-medium">{app.name}</p>
+                            <Badge
+                              variant="secondary"
+                              className={
+                                app.status === 'active'
+                                  ? 'bg-emerald-500/15 text-emerald-700'
+                                  : undefined
+                              }
+                            >
+                              {app.status === 'active' ? '启用' : '停用'}
+                            </Badge>
+                          </div>
+                          <p className="font-mono text-[10px] text-muted-foreground">
+                            app_id={app.app_id || app.id}
+                            {app.default_credential_profile_id
+                              ? ` · 凭证 #${app.default_credential_profile_id}`
+                              : ' · 未绑定凭证'}
+                            {` · Key ${activeKeyCount}/${keys.length}`}
+                          </p>
                         </div>
-                        <p className="font-mono text-[10px] text-muted-foreground">
-                          app_id={app.app_id || app.id}
-                          {app.default_credential_profile_id
-                            ? ` · 凭证 #${app.default_credential_profile_id}`
-                            : ' · 未绑定凭证'}
-                          {` · ${app.created_at}`}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-1">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={app.status !== 'active'}
+                            onClick={() => openAuthSkills(app)}
+                          >
+                            <Sparkles className="mr-1 h-3.5 w-3.5" />
+                            授权 Skill
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => openEditApp(app)}
+                          >
+                            <Pencil className="mr-1 h-3.5 w-3.5" />
+                            编辑
+                          </Button>
+                          {app.status === 'active' ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              className="text-destructive"
+                              onClick={() => void disableApp(app.id)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          ) : null}
+                        </div>
                       </div>
-                      <div className="flex items-center gap-1">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={() => openEditApp(app)}
-                        >
-                          <Pencil className="mr-1 h-3.5 w-3.5" />
-                          编辑
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          disabled={app.status !== 'active'}
-                          onClick={() => openCreateKey(app.id)}
-                        >
-                          <KeyRound className="mr-1 h-3.5 w-3.5" />
-                          新建 Key
-                        </Button>
-                        {app.status === 'active' ? (
+
+                      <Collapsible
+                        open={keysOpen}
+                        onOpenChange={(open) => {
+                          setKeysOpenIds((prev) => {
+                            const next = new Set(prev);
+                            if (open) next.add(app.id);
+                            else next.delete(app.id);
+                            return next;
+                          });
+                        }}
+                        className="mt-2 border-t border-border/60 pt-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <CollapsibleTrigger asChild>
+                            <button
+                              type="button"
+                              className="inline-flex min-w-0 items-center gap-1.5 rounded-md px-1 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+                            >
+                              <ChevronDown
+                                className={cn(
+                                  'h-3.5 w-3.5 shrink-0 transition-transform',
+                                  keysOpen && 'rotate-180'
+                                )}
+                              />
+                              <KeyRound className="h-3.5 w-3.5 shrink-0" />
+                              <span>
+                                API Keys
+                                {keys.length
+                                  ? ` · ${activeKeyCount} 有效`
+                                  : ' · 未创建'}
+                              </span>
+                            </button>
+                          </CollapsibleTrigger>
                           <Button
                             type="button"
                             size="sm"
                             variant="ghost"
-                            className="text-destructive"
-                            onClick={() => void disableApp(app.id)}
+                            className="h-7 px-2 text-xs"
+                            disabled={app.status !== 'active'}
+                            onClick={() => openCreateKey(app.id)}
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
+                            <Plus className="mr-1 h-3.5 w-3.5" />
+                            新建
                           </Button>
-                        ) : null}
-                      </div>
-                    </div>
-                    <div className="space-y-1">
-                      {(app.keys || []).length === 0 ? (
-                        <p className="text-xs text-muted-foreground">暂无 API Key</p>
-                      ) : (
-                        app.keys.map((k) => (
-                          <div
-                            key={k.id}
-                            className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/40 px-2 py-1.5 text-xs"
-                          >
-                            <div className="min-w-0 space-y-0.5">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="font-medium text-foreground">
-                                  {k.name || '默认'}
+                        </div>
+                        <CollapsibleContent className="space-y-1.5 pt-2">
+                          {keys.length === 0 ? (
+                            <p className="rounded-md border border-dashed px-3 py-3 text-xs text-muted-foreground">
+                              暂无 API Key。可点右上角「新建」生成 oxsk_。
+                            </p>
+                          ) : (
+                            keys.map((k) => (
+                              <div
+                                key={k.id}
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/40 px-2 py-1.5 text-xs"
+                              >
+                                <div className="min-w-0 space-y-0.5">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="font-medium text-foreground">
+                                      {k.name || '默认'}
+                                    </span>
+                                    {k.revoked_at ? (
+                                      <Badge
+                                        variant="outline"
+                                        className="text-[10px]"
+                                      >
+                                        已撤销
+                                      </Badge>
+                                    ) : null}
+                                  </div>
+                                  <span className="font-mono text-muted-foreground">
+                                    {k.key_prefix}…
+                                  </span>
+                                </div>
+                                <span className="text-muted-foreground">
+                                  {k.last_used_at
+                                    ? `最近使用 ${k.last_used_at}`
+                                    : `创建于 ${k.created_at}`}
                                 </span>
-                                {k.revoked_at ? (
-                                  <Badge variant="outline" className="text-[10px]">
-                                    已撤销
-                                  </Badge>
+                                {!k.revoked_at ? (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    className="h-7 text-destructive"
+                                    onClick={() => void revokeKey(app.id, k.id)}
+                                  >
+                                    撤销
+                                  </Button>
                                 ) : null}
                               </div>
-                              <span className="font-mono text-muted-foreground">
-                                {k.key_prefix}…
-                              </span>
-                            </div>
-                            <span className="text-muted-foreground">
-                              {k.last_used_at
-                                ? `最近使用 ${k.last_used_at}`
-                                : `创建于 ${k.created_at}`}
-                            </span>
-                            {!k.revoked_at ? (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="ghost"
-                                className="h-7 text-destructive"
-                                onClick={() => void revokeKey(app.id, k.id)}
-                              >
-                                撤销
-                              </Button>
-                            ) : null}
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  </li>
-                ))}
+                            ))
+                          )}
+                        </CollapsibleContent>
+                      </Collapsible>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </CardContent>
@@ -764,6 +990,107 @@ export function PlatformSkillsPanel({
       </Dialog>
 
       <Dialog
+        open={authOpen}
+        onOpenChange={(o) => {
+          setAuthOpen(o);
+          if (!o) {
+            setAuthApp(null);
+            setEntitledIds([]);
+            setEntitlingId(null);
+          }
+        }}
+      >
+        <DialogContent className="flex max-h-[min(90vh,640px)] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg">
+          <DialogHeader className="shrink-0 border-b px-6 py-4">
+            <DialogTitle>
+              授权 Skill
+              {authApp ? ` · ${authApp.name}` : ''}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-6 py-4">
+            <p className="text-xs text-muted-foreground">
+              仅展示本账号已在「工具 → 技能」开通的 Skill。授权后可供 Playground / MCP /
+              HTTP 调用。
+            </p>
+            {userSkillsLoading || entsLoading ? (
+              <div className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                加载中…
+              </div>
+            ) : enabledUserSkills.length === 0 ? (
+              <div className="rounded-lg border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">
+                尚未开通任何已上架 Skill。请先到「工具 → 技能」开通。
+              </div>
+            ) : (
+              <ul className="space-y-2">
+                {enabledUserSkills.map((item) => {
+                  const entitled = entitledSet.has(item.id);
+                  return (
+                    <li
+                      key={item.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2.5"
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="truncate text-sm font-medium">
+                            {item.displayName}
+                          </p>
+                          {entitled ? (
+                            <Badge
+                              variant="secondary"
+                              className="bg-emerald-500/15 text-[10px] text-emerald-700"
+                            >
+                              已授权
+                            </Badge>
+                          ) : null}
+                        </div>
+                        <p className="font-mono text-[10px] text-muted-foreground truncate">
+                          {item.id}
+                        </p>
+                      </div>
+                      {entitled ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={entitlingId === item.id}
+                          onClick={() => void revokeSkill(item.id)}
+                        >
+                          {entitlingId === item.id ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            '取消'
+                          )}
+                        </Button>
+                      ) : (
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={entitlingId === item.id}
+                          onClick={() => void authorizeSkill(item.id)}
+                        >
+                          {entitlingId === item.id ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            '授权'
+                          )}
+                        </Button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+          <DialogFooter className="shrink-0 border-t px-6 py-3">
+            <Button type="button" variant="outline" onClick={() => setAuthOpen(false)}>
+              关闭
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
         open={editOpen}
         onOpenChange={(o) => {
           setEditOpen(o);
@@ -820,7 +1147,7 @@ export function PlatformSkillsPanel({
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>创建应用（APP & Keys）</DialogTitle>
+            <DialogTitle>创建开放应用</DialogTitle>
           </DialogHeader>
           <div className="space-y-3 py-2">
             <div className="space-y-1.5">

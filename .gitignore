@@ -19,9 +19,11 @@
 
 # production
 /build
+/dist
 
 # runtime uploads (Skill 包等，部署时持久化，不入库)
 /uploads/
+/public/uploads/
 
 # misc
 .DS_Store

@@ -287,7 +287,7 @@ server {
     listen 443 ssl http2;
     server_name onetap.example.com;
 
-    client_max_body_size 20m;              # 应用内单文件上限：对话附件 10MB、Skill 包 2MB
+    client_max_body_size 80m;              # 对话附件以 JSON base64 上报，体积约 ×1.33；图片会先客户端压缩
 
     # 运行时上传的文件：Next.js 生产模式只保证提供构建时已存在的 public 文件，
     # 这里优先直接读磁盘，读不到再交给 Next（/uploads/agents、/uploads/scenarios 由 API 处理）

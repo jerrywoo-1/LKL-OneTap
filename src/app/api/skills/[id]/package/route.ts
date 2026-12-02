@@ -4,14 +4,23 @@ import { publicErrorMessage } from '@/lib/api-error-response';
 import { getSkillDefinition } from '@/lib/skills/skill-definition-store';
 import {
   listStoredPackageTree,
+  readStoredPackageBuffer,
   skillPackageExists,
 } from '@/lib/skills/skill-package-storage';
 
 export const runtime = 'nodejs';
 
-/** 运营：列出已入库 Skills 包的文件树 */
+function safeDownloadName(skillId: string, version?: string | null): string {
+  const id = skillId.replace(/[^a-zA-Z0-9_-]/g, '_') || 'skill';
+  const ver = String(version || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9._-]/g, '');
+  return ver ? `${id}-${ver}.zip` : `${id}.zip`;
+}
+
+/** 运营：列出已入库 Skills 包的文件树；`?download=1` 下载源包 zip */
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
@@ -36,6 +45,30 @@ export async function GET(
         { success: false, message: 'Skills 不存在' },
         { status: 404 }
       );
+    }
+
+    const wantDownload =
+      request.nextUrl.searchParams.get('download') === '1' ||
+      request.nextUrl.searchParams.get('download') === 'true';
+
+    if (wantDownload) {
+      const buf = await readStoredPackageBuffer(skillId);
+      if (!buf) {
+        return NextResponse.json(
+          { success: false, message: '尚未落盘标准包，无法下载' },
+          { status: 404 }
+        );
+      }
+      const filename = safeDownloadName(skillId, def.version);
+      return new NextResponse(new Uint8Array(buf), {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/zip',
+          'Content-Length': String(buf.byteLength),
+          'Content-Disposition': `attachment; filename="${filename}"`,
+          'Cache-Control': 'no-store',
+        },
+      });
     }
 
     const hasPackage = await skillPackageExists(skillId);

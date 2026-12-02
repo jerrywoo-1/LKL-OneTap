@@ -381,7 +381,7 @@ export function ChatHistoryPanel({
       <Separator className="shrink-0" />
 
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        <div className="px-1.5 pb-2">
+        <div className="px-1.5 pb-2 pt-2">
           {loading && sessions.length === 0 && (
             <div className="flex items-center justify-center py-8 text-muted-foreground">
               <Loader2 className="h-4 w-4 animate-spin" />

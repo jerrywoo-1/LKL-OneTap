@@ -1,6 +1,6 @@
 # 与 skill.yaml 对齐的可读清单（导入优先 skill.yaml）
 id: recon-download-center
-version: 0.3.6
+version: 0.4.1
 display_name: 财务对账（下载中心）
 category: recon
 status: ready  # 文件交付；HTML 报告经 composes → spreadsheet-html-report
@@ -20,7 +20,7 @@ runtime:
   env: test
   executor: platform_debug
   max_amount_fen: 100
-  credentials_source: platform_debug_settings
+  credentials_source: user_default
 
 tools:
   - name: nbill_ask_for_task

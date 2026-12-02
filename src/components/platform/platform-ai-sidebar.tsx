@@ -41,7 +41,7 @@ export function PlatformAiSidebar({
             开放
           </h2>
           <p className="text-xs text-muted-foreground truncate">
-            密钥、试跑、MCP 与日志
+            APP & Keys、试跑、MCP 与日志
           </p>
         </div>
       </div>

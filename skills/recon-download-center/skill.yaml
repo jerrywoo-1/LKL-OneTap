@@ -3,7 +3,7 @@
 # 有官方 MCP 后优先改连接器映射，剧本与交付门闩尽量不动。
 spec_version: '0.1'
 id: recon-download-center
-version: 0.4.0
+version: 0.4.1
 display_name: 财务对账（下载中心）
 description: >-
   产品组 Skill：经拉卡拉开放平台连接器 申请/查询对账 → OSS → 拉文件并预览。
@@ -55,7 +55,8 @@ runtime:
   env: test
   executor: platform_debug
   max_amount_fen: 100
-  credentials_source: platform_debug_settings
+  # 优先用户在「工具 → 连接器」配置的凭证组合；无组合时再回退体验参数
+  credentials_source: user_default
 
 docs:
   - name: 下载中心任务请求

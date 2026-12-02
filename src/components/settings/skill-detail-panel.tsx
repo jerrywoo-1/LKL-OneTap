@@ -10,7 +10,15 @@ import {
   type CSSProperties,
   type ReactNode,
 } from 'react';
-import { Loader2, Package, Play, Save, Sparkles, Trash2 } from 'lucide-react';
+import {
+  Download,
+  Loader2,
+  Package,
+  Play,
+  Save,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -227,6 +235,7 @@ export function SkillDetailPanel({ skillId, onBack }: Props) {
   const [tryResult, setTryResult] = useState('');
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [downloadingPackage, setDownloadingPackage] = useState(false);
   /** 连接器门闩：必须全部 / 任选其一（扁平 connectors 由二者并集自动生成） */
   const [requireAllSelected, setRequireAllSelected] = useState<string[]>([]);
   const [requireAnySelected, setRequireAnySelected] = useState<string[]>([]);
@@ -373,6 +382,49 @@ export function SkillDetailPanel({ skillId, onBack }: Props) {
     setTryOpen(true);
   };
 
+  const downloadPackage = async () => {
+    if (!def || !hasPackage || downloadingPackage) return;
+    setDownloadingPackage(true);
+    try {
+      const res = await fetch(
+        apiPath(
+          `/api/skills/${encodeURIComponent(def.id)}/package?download=1`
+        ),
+        { credentials: 'include' }
+      );
+      if (!res.ok) {
+        let msg = '下载失败';
+        try {
+          const data = (await res.json()) as { message?: string };
+          if (data.message) msg = data.message;
+        } catch {
+          /* ignore */
+        }
+        toast.error(msg);
+        return;
+      }
+      const blob = await res.blob();
+      const cd = res.headers.get('Content-Disposition') || '';
+      const matched = /filename="([^"]+)"/i.exec(cd);
+      const filename =
+        matched?.[1] ||
+        `${def.id}${def.version ? `-${def.version}` : ''}.zip`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast.success('已开始下载源包');
+    } catch {
+      toast.error('下载失败');
+    } finally {
+      setDownloadingPackage(false);
+    }
+  };
+
   const runTry = async () => {
     if (!def) return;
     setTryRunning(true);
@@ -506,6 +558,7 @@ export function SkillDetailPanel({ skillId, onBack }: Props) {
                 tools: nextDef.tools,
               }),
           agent: resolveSkillAgentPolicy(nextDef),
+          credentials_source: nextDef.credentials_source || null,
           ...(nextDef.connectors_override
             ? {
                 connectors: nextDef.connectors || [],
@@ -571,7 +624,10 @@ export function SkillDetailPanel({ skillId, onBack }: Props) {
   /** 仅遗留无包组装保留「定义」可编辑；标准包工具改 skill.yaml */
   const showDefinitionTab = !isGuidance && !isPackageSkill;
   const canDelete = def.kind === 'assembled';
-  const canTry = def.tools.length > 0;
+  /** 仅拉卡拉编排包可单工具冒烟；指导/MCP 类走对话验证 */
+  const canTry =
+    def.tools.length > 0 &&
+    resolveSkillConnectors(def).includes('lakala-open');
 
   return (
     <div className="space-y-4">
@@ -637,6 +693,23 @@ export function SkillDetailPanel({ skillId, onBack }: Props) {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {hasPackage ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={saving || deleting || downloadingPackage}
+              onClick={() => void downloadPackage()}
+              title="下载已落盘标准包 zip，便于测环境导出后到生产覆盖上传"
+            >
+              {downloadingPackage ? (
+                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="mr-1.5 h-3.5 w-3.5" />
+              )}
+              下载源包
+            </Button>
+          ) : null}
           {canTry ? (
             <Button
               type="button"
@@ -989,6 +1062,46 @@ export function SkillDetailPanel({ skillId, onBack }: Props) {
                         value={def.package_hash}
                         mono
                       />
+                    ) : null}
+
+                    {!isGuidance ? (
+                      <section className="space-y-2 border-t pt-4">
+                        <p className="text-[11px] font-medium text-muted-foreground">
+                          出站凭证来源
+                        </p>
+                        <p className="text-[11px] text-muted-foreground">
+                          决定编排出站用「用户连接器凭证组合」还是「运营台体验参数」。对账等真实调用请选用户凭证。
+                        </p>
+                        <Select
+                          value={
+                            def.credentials_source === 'experience'
+                              ? 'experience'
+                              : 'user_default'
+                          }
+                          disabled={saving}
+                          onValueChange={(v) => {
+                            setDef({
+                              ...def,
+                              credentials_source:
+                                v === 'experience'
+                                  ? 'experience'
+                                  : 'user_default',
+                            });
+                          }}
+                        >
+                          <SelectTrigger className="max-w-md">
+                            <SelectValue placeholder="选择凭证来源" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="user_default">
+                              用户凭证组合（连接器）
+                            </SelectItem>
+                            <SelectItem value="experience">
+                              平台体验参数（试跑）
+                            </SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </section>
                     ) : null}
 
                     <section className="space-y-3 border-t pt-4">
@@ -1403,7 +1516,7 @@ export function SkillDetailPanel({ skillId, onBack }: Props) {
             description={
               !hasPackage
                 ? '尚未落盘标准包 zip。请在 Skills 列表「上传包」，或确保仓库 skills/{id} 已同步。'
-                : '只读审计：skill.yaml（工具）/ SKILL.md（剧本）。包内脚本不会被执行。'
+                : '只读审计：skill.yaml（工具）/ SKILL.md（剧本）。可用右上角「下载源包」导出 zip 到其他环境覆盖上传。'
             }
           >
             {!hasPackage ? (
