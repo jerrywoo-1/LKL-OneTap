@@ -1,15 +1,15 @@
 import type { Metadata, Viewport } from 'next';
-import { Syne } from 'next/font/google';
+import localFont from 'next/font/local';
 import './globals.css';
 import { ThemeProvider } from '@/components/theme-provider';
 import { Toaster } from '@/components/ui/sonner';
 import { ConfigProvider } from '@/lib/config-context';
 import { AuthProvider } from '@/contexts/auth-context';
 
-/** 品牌词 OneTap 专用展示字体 */
-const fontBrand = Syne({
-  subsets: ['latin'],
-  weight: ['500', '600', '700', '800'],
+/** 品牌词 OneTap 专用展示字体。文件随仓库发布，构建时不访问 Google Fonts。 */
+const fontBrand = localFont({
+  src: '../fonts/syne-latin.woff2',
+  weight: '500 800',
   variable: '--font-syne',
   display: 'swap',
 });

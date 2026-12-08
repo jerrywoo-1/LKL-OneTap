@@ -52,7 +52,7 @@
   --font-serif:
     'Noto Serif SC', 'Songti SC', 'SimSun', ui-serif, Georgia, Cambria,
     'Times New Roman', Times, serif;
-  /* 品牌词 OneTap；实际字体由 next/font 注入 --font-syne */
+  /* 品牌词 OneTap；--font-syne 由仓库内的 Syne 字体文件注入 */
   --font-brand:
     var(--font-syne), 'Syne', 'PingFang SC', 'Hiragino Sans GB',
     'Microsoft YaHei', ui-sans-serif, system-ui, sans-serif;
