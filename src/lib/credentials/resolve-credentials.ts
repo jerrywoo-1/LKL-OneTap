@@ -16,6 +16,7 @@ import {
   normalizeCredentialGatewayEnv,
   type SkillExecutionCredentials,
 } from '@/lib/credentials/types';
+import { normalizePemPrivateKey } from '@/lib/pem-private-key';
 
 function buildExecutionCredentials(
   merchantFields: Record<string, string>,
@@ -38,7 +39,7 @@ function buildExecutionCredentials(
     term_no: merchantFields.term_no || '',
     appid: developerFields.appid || '',
     serial_no: developerFields.serial_no || '',
-    private_key: developerFields.private_key || '',
+    private_key: normalizePemPrivateKey(developerFields.private_key || ''),
     sm4_key: developerFields.sm4_key?.trim() || null,
   };
 }

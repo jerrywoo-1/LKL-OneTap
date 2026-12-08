@@ -10,6 +10,7 @@ import {
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
 import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -186,6 +187,19 @@ function AssetFieldInputs({
                 <SelectItem value="prod">生产</SelectItem>
               </SelectContent>
             </Select>
+          ) : def.key === 'private_key' ? (
+            <Textarea
+              value={fields[def.key] || ''}
+              onChange={(e) => onChange({ ...fields, [def.key]: e.target.value })}
+              placeholder={
+                editMode
+                  ? '留空不修改'
+                  : '粘贴私钥，保留换行（-----BEGIN PRIVATE KEY-----）'
+              }
+              className="min-h-28 font-mono text-xs"
+              autoComplete="off"
+              spellCheck={false}
+            />
           ) : (
             <Input
               type={def.secret ? 'password' : 'text'}

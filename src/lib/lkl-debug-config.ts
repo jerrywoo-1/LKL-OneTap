@@ -1,5 +1,6 @@
 import { getMysqlConnection } from '@/storage/database/mysql-client';
 import type { RowDataPacket } from 'mysql2';
+import { normalizePemPrivateKey } from '@/lib/pem-private-key';
 
 export interface LklDebugConfigRow extends RowDataPacket {
   id: number;
@@ -52,9 +53,9 @@ function normalizeRow(row: LklDebugConfigRow): LklDebugConfigPublic {
 
 function resolvePrivateKey(row: LklDebugConfigRow): string | null {
   const envKey = process.env.LKL_PRIVATE_KEY?.trim();
-  if (envKey) return envKey;
+  if (envKey) return normalizePemPrivateKey(envKey);
   const dbKey = row.private_key?.trim();
-  return dbKey || null;
+  return dbKey ? normalizePemPrivateKey(dbKey) : null;
 }
 
 function resolveSm4Key(row: LklDebugConfigRow): string | null {

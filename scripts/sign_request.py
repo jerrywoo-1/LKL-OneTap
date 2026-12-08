@@ -187,6 +187,33 @@ def build_signature_string(appid, serial_no, timestamp, nonce_str, body_string):
     return f"{appid}\n{serial_no}\n{timestamp}\n{nonce_str}\n{body_string}\n"
 
 
+def normalize_pem_private_key(raw):
+    """单行 PEM（输入框吃掉换行）还原成 OpenSSL 能解析的多行格式。"""
+    text = (raw or '').replace('\r\n', '\n').replace('\r', '\n').strip()
+    if '\\n' in text:
+        text = text.replace('\\n', '\n').strip()
+    if '-----BEGIN ' not in text or '-----END ' not in text:
+        return text
+    if '\n' in text:
+        return text if text.endswith('\n') else text + '\n'
+    import re
+    match = re.match(
+        r'^-----BEGIN ([A-Z0-9 ]+)-----(.+?)-----END \1-----$',
+        text,
+    )
+    if not match:
+        return text
+    label, body = match.group(1), re.sub(r'\s+', '', match.group(2))
+    if not body:
+        return text
+    lines = [body[i:i + 64] for i in range(0, len(body), 64)]
+    return '-----BEGIN %s-----\n%s\n-----END %s-----\n' % (
+        label,
+        '\n'.join(lines),
+        label,
+    )
+
+
 def generate_signature(signature_string, private_key_pem):
     """
     使用SHA256withRSA算法生成签名
@@ -200,7 +227,7 @@ def generate_signature(signature_string, private_key_pem):
     """
     # 加载私钥
     private_key = load_pem_private_key(
-        private_key_pem.encode('utf-8'),
+        normalize_pem_private_key(private_key_pem).encode('utf-8'),
         password=None
     )
 

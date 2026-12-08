@@ -10,6 +10,7 @@ import {
   normalizeFieldsBySchema,
   sanitizeFieldSchema,
 } from '@/lib/credentials/field-schema';
+import { normalizePemPrivateKey } from '@/lib/pem-private-key';
 import {
   type CredentialAssetPublic,
   type CredentialCategory,
@@ -333,6 +334,16 @@ export async function getCredentialAssetRaw(
   }
 }
 
+function withNormalizedPrivateKey(
+  fields: Record<string, string>
+): Record<string, string> {
+  const raw = fields.private_key;
+  if (!raw || !String(raw).trim()) return fields;
+  const normalized = normalizePemPrivateKey(raw);
+  if (normalized === raw) return fields;
+  return { ...fields, private_key: normalized };
+}
+
 export async function createCredentialAsset(input: {
   ownerUserId: string;
   category: CredentialCategory;
@@ -352,7 +363,7 @@ export async function createCredentialAsset(input: {
         input.ownerUserId,
         input.category,
         input.name.trim().slice(0, 128),
-        JSON.stringify(input.fields),
+        JSON.stringify(withNormalizedPrivateKey(input.fields)),
         input.is_enabled === false ? 0 : 1,
         (input.remark || '').trim().slice(0, 512) || null,
       ]
@@ -405,7 +416,7 @@ export async function updateCredentialAsset(
        WHERE id = ? AND owner_user_id = ?`,
       [
         input.name.trim().slice(0, 128),
-        JSON.stringify(fields),
+        JSON.stringify(withNormalizedPrivateKey(fields)),
         input.is_enabled === false ? 0 : 1,
         (input.remark || '').trim().slice(0, 512) || null,
         id,

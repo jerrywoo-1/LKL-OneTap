@@ -100,6 +100,12 @@ const nextConfig: NextConfig = {
               permanent: false,
               basePath: false as const,
             })),
+            {
+              source: '/favicon.ico',
+              destination: `${appBasePath}/favicon.ico`,
+              permanent: false,
+              basePath: false as const,
+            },
           ]
         : []),
     ];
@@ -107,16 +113,6 @@ const nextConfig: NextConfig = {
   async rewrites() {
     return {
       beforeFiles: [
-        // 浏览器常请求域名根 /favicon.ico（不含 basePath）；转到本应用角标
-        ...(appBasePath
-          ? [
-              {
-                source: '/favicon.ico',
-                destination: `${appBasePath}/favicon.ico`,
-                basePath: false as const,
-              },
-            ]
-          : []),
         {
           source: '/uploads/scenarios/:filename',
           destination: '/api/scenarios/icon-file/:filename',

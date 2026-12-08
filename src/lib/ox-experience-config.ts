@@ -4,6 +4,7 @@
  */
 import { getMysqlConnection } from '@/storage/database/mysql-client';
 import type { ResultSetHeader, RowDataPacket } from 'mysql2';
+import { normalizePemPrivateKey } from '@/lib/pem-private-key';
 
 export type OxExperienceConfigPublic = {
   id: number;
@@ -115,7 +116,7 @@ function toPublic(
 }
 
 function credentialsFromRow(row: ExperienceRow): OxExperienceCredentials | null {
-  const private_key = (row.private_key || '').trim();
+  const private_key = normalizePemPrivateKey((row.private_key || '').trim());
   if (!private_key) return null;
   return {
     appid: String(row.appid || ''),
@@ -245,7 +246,7 @@ export async function createOxExperienceConfig(input: {
         input.serial_no.trim(),
         input.merchant_no.trim(),
         (input.term_no || '').trim(),
-        (input.private_key || '').trim() || null,
+        normalizePemPrivateKey((input.private_key || '').trim()) || null,
         (input.sm4_key || '').trim() || null,
         makeDefault ? 1 : 0,
         input.is_enabled === false ? 0 : 1,
@@ -293,7 +294,7 @@ export async function updateOxExperienceConfig(
     let privateKey = existing.private_key;
     if (input.clear_private_key) privateKey = null;
     else if (input.private_key != null && input.private_key.trim()) {
-      privateKey = input.private_key.trim();
+      privateKey = normalizePemPrivateKey(input.private_key.trim());
     }
 
     let sm4Key = existing.sm4_key;
