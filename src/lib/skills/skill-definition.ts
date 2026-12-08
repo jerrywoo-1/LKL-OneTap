@@ -53,8 +53,8 @@ export type SkillToolDefinition = {
   label: string;
   api_id: string;
   /**
-   * 可选：开放平台 path。当 api_id 与档案不一致（导入自动分配 id）时，
-   * 执行/种子可按 path 解析已上架档案，避免写死随机 api_id。
+   * 连接器出站 path（过渡期 lakala-open HTTP；有 MCP 后可映射为 tool 名）。
+   * 执行以本字段为准，不依赖本地 API 档案是否上架。
    */
   api_path?: string;
   /**

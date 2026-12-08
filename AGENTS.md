@@ -33,5 +33,5 @@ pnpm dev   # http://localhost:5002 → /ai/onetap
 ## 出站调用
 
 - **优先**：Skill 绑定的 MCP 连接器（remote / stdio）。  
-- **拉卡拉过渡期**：经连接器 `lakala-open`（`lakala_credentials`）本地签名调开放平台 HTTP；业务请求在 `executeViaPlatformDebug` 出站前仍统一 `shapeLakalaBusinessParams`，响应统一 `parseLakalaResponseJson`（规则见 `docs/lakala-invoke-contract.md`）。  
+- **拉卡拉过渡期**：经连接器 `lakala-open`（`lakala_credentials`）本地签名调开放平台 HTTP；出站以 Skill `tools.api_path` + 凭证为准，**API 档案仅可选补全，不上架也不阻断**；业务请求在 `executeViaPlatformDebug` 出站前仍统一 `shapeLakalaBusinessParams`，响应统一 `parseLakalaResponseJson`（规则见 `docs/lakala-invoke-contract.md`）。  
 - 新业务不要再假设「全局只有拉卡拉」；专用整形留在拉卡拉适配层，其它连接器走各自 MCP/鉴权。

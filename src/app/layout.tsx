@@ -23,11 +23,16 @@ export const metadata: Metadata = {
     'OneTap：Agent / Skill / RAG / MCP / 凭证与作业台。',
   authors: [{ name: 'OneTap' }],
   icons: {
+    // 同时提供 ico/png：部分浏览器仍默认请求 favicon.ico；带 v= 避免旧角标缓存
     icon: [
-      { url: '/favicon-32.png', sizes: '32x32', type: 'image/png' },
-      { url: '/favicon.png', type: 'image/png' },
+      { url: '/favicon.ico?v=lakala2', sizes: 'any' },
+      { url: '/favicon-32.png?v=lakala2', sizes: '32x32', type: 'image/png' },
+      { url: '/favicon.png?v=lakala2', type: 'image/png' },
     ],
-    apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
+    shortcut: ['/favicon.ico?v=lakala2'],
+    apple: [
+      { url: '/apple-touch-icon.png?v=lakala2', sizes: '180x180', type: 'image/png' },
+    ],
   },
   robots: {
     index: false,

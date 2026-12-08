@@ -46,12 +46,13 @@ RAG    = 多域知识（api-doc 只是一种语料，不是执行引擎）
 - 包内可声明多个 `tools[]`（过渡期 `api_id` = 该连接器上的「逻辑 tool」）  
 - 禁止：运营台「勾选任意 API → 自动生成 Skill」作为创作主流程  
 
-### 2.3 过渡期 `api_id` 的语义
+### 2.3 过渡期 `api_id` / `api_path` 的语义
 
 ```text
-tools[].api_id  ≠  「平台底座 API 对象」
-tools[].api_id  =  「lakala-open 连接器在 MCP 到来前的 tool 投影键」
+tools[].api_id    =  「lakala-open 连接器在 MCP 到来前的 tool 投影键」（≠ 平台底座 API 对象）
+tools[].api_path  =  「出站 path」；HTTP 适配以此为准，不依赖本地档案上架
 runtime.executor=platform_debug  =  「走 lakala-open 的 HTTP 适配」，不是全局唯一出站方式
+API 档案 / RAG     =  可选补全（字段提示、SM4 标记）与知识，不是执行硬门槛
 ```
 
 Skill 清单必须写：

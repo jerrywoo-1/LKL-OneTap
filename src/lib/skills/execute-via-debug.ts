@@ -1,7 +1,7 @@
 /**
- * Skill 发起请求：本仓用凭证组合本地签名，再直连拉卡拉开放平台。
- * 环境由凭证组合中的开发参数 `env` 决定（test / prod）。
- * 不经过开发者平台网关。
+ * lakala-open 连接器 HTTP 适配（过渡期）。
+ * 出站真相源：Skill tools.api_path + 连接器凭证；API 档案仅可选补全（method/SM4/字段提示）。
+ * 有官方 MCP 后应由连接器 MCP tool 承接，勿再把档案上架当执行门槛。
  */
 import { spawn } from 'child_process';
 import path from 'path';
@@ -72,93 +72,145 @@ function parseNotesField(raw: unknown): string[] | null {
   return null;
 }
 
+function mapApiConfigRow(row: RowDataPacket): ApiDebugContext {
+  return {
+    method: String(row.method || 'POST'),
+    path: String(row.path || ''),
+    testUrl: (row.test_url as string | null) ?? null,
+    prodUrl: (row.prod_url as string | null) ?? null,
+    notes: parseNotesField(row.notes),
+    requestParams: parseRequestParamsField(row.request_params),
+    sm4Encrypt:
+      row.sm4_encrypt === true ||
+      row.sm4_encrypt === 1 ||
+      row.sm4_encrypt === '1',
+  };
+}
+
+function normalizeApiPath(raw: string): string {
+  const p = String(raw || '').trim();
+  if (!p) return '';
+  if (/^https?:\/\//i.test(p)) return p;
+  return p.startsWith('/') ? p : `/${p}`;
+}
+
+/** 仅 Skill path 即可出站；不依赖档案上架 */
+function buildPathOnlyContext(
+  apiPath: string,
+  method?: string | null
+): ApiDebugContext {
+  return {
+    method: String(method || 'POST').toUpperCase() || 'POST',
+    path: normalizeApiPath(apiPath),
+    testUrl: null,
+    prodUrl: null,
+    notes: null,
+    requestParams: [],
+    sm4Encrypt: false,
+  };
+}
+
+/**
+ * 可选补全：档案 / 静态配置。查不到不视为失败。
+ * 优先 published，其次任意 active（草稿也可补 SM4/字段），最后 static。
+ */
 async function resolveApiContext(
   apiId: string,
   apiPath?: string | null
 ): Promise<ApiDebugContext | null> {
-  const tryLoad = async (id: string): Promise<ApiDebugContext | null> => {
+  const tryLoadById = async (
+    id: string,
+    publishedOnly: boolean
+  ): Promise<ApiDebugContext | null> => {
     try {
       await ensureSm4EncryptColumn();
       const conn = await getMysqlConnection();
       const [rows] = await conn.execute<RowDataPacket[]>(
-        `SELECT method, path, test_url, prod_url, notes, request_params, sm4_encrypt
-         FROM lkl_api_config
-         WHERE api_id = ? AND is_active = 1
-           AND COALESCE(publish_status, 'published') = 'published'
-         LIMIT 1`,
+        publishedOnly
+          ? `SELECT method, path, test_url, prod_url, notes, request_params, sm4_encrypt
+             FROM lkl_api_config
+             WHERE api_id = ? AND is_active = 1
+               AND COALESCE(publish_status, 'published') = 'published'
+             LIMIT 1`
+          : `SELECT method, path, test_url, prod_url, notes, request_params, sm4_encrypt
+             FROM lkl_api_config
+             WHERE api_id = ? AND is_active = 1
+             ORDER BY CASE WHEN COALESCE(publish_status, 'published') = 'published' THEN 0 ELSE 1 END
+             LIMIT 1`,
         [id]
       );
       conn.release();
-      const row = rows[0];
-      if (!row) return null;
-      return {
-        method: String(row.method),
-        path: String(row.path),
-        testUrl: (row.test_url as string | null) ?? null,
-        prodUrl: (row.prod_url as string | null) ?? null,
-        notes: parseNotesField(row.notes),
-        requestParams: parseRequestParamsField(row.request_params),
-        sm4Encrypt:
-          row.sm4_encrypt === true ||
-          row.sm4_encrypt === 1 ||
-          row.sm4_encrypt === '1',
-      };
+      return rows[0] ? mapApiConfigRow(rows[0]) : null;
     } catch {
       return null;
     }
   };
 
-  let ctx = await tryLoad(apiId);
+  const tryLoadByPath = async (
+    pathHint: string,
+    publishedOnly: boolean
+  ): Promise<ApiDebugContext | null> => {
+    try {
+      await ensureSm4EncryptColumn();
+      const conn = await getMysqlConnection();
+      const normalized = normalizeApiPath(pathHint);
+      const alt = normalized.startsWith('/')
+        ? normalized.slice(1)
+        : `/${normalized}`;
+      const [rows] = await conn.execute<RowDataPacket[]>(
+        publishedOnly
+          ? `SELECT method, path, test_url, prod_url, notes, request_params, sm4_encrypt
+             FROM lkl_api_config
+             WHERE is_active = 1
+               AND COALESCE(publish_status, 'published') = 'published'
+               AND (path = ? OR path = ?)
+             ORDER BY updated_at DESC
+             LIMIT 1`
+          : `SELECT method, path, test_url, prod_url, notes, request_params, sm4_encrypt
+             FROM lkl_api_config
+             WHERE is_active = 1 AND (path = ? OR path = ?)
+             ORDER BY CASE WHEN COALESCE(publish_status, 'published') = 'published' THEN 0 ELSE 1 END,
+                      updated_at DESC
+             LIMIT 1`,
+        [normalized, alt]
+      );
+      conn.release();
+      return rows[0] ? mapApiConfigRow(rows[0]) : null;
+    } catch {
+      return null;
+    }
+  };
+
+  let ctx = await tryLoadById(apiId, true);
   if (ctx) return ctx;
 
   const pathHint = String(apiPath || '').trim();
   if (pathHint) {
-    try {
-      await ensureSm4EncryptColumn();
-      const conn = await getMysqlConnection();
-      const alt = pathHint.startsWith('/') ? pathHint.slice(1) : `/${pathHint}`;
-      const [rows] = await conn.execute<RowDataPacket[]>(
-        `SELECT api_id, method, path, test_url, prod_url, notes, request_params, sm4_encrypt
-         FROM lkl_api_config
-         WHERE is_active = 1
-           AND COALESCE(publish_status, 'published') = 'published'
-           AND (path = ? OR path = ?)
-         ORDER BY updated_at DESC
-         LIMIT 1`,
-        [pathHint, alt]
-      );
-      conn.release();
-      const row = rows[0];
-      if (row) {
-        return {
-          method: String(row.method),
-          path: String(row.path),
-          testUrl: (row.test_url as string | null) ?? null,
-          prodUrl: (row.prod_url as string | null) ?? null,
-          notes: parseNotesField(row.notes),
-          requestParams: parseRequestParamsField(row.request_params),
-          sm4Encrypt:
-            row.sm4_encrypt === true ||
-            row.sm4_encrypt === 1 ||
-            row.sm4_encrypt === '1',
-        };
-      }
-    } catch {
-      /* fall through */
-    }
+    ctx = await tryLoadByPath(pathHint, true);
+    if (ctx) return ctx;
   }
 
   const cfg = staticApiConfigs.find((c) => c.api_id === apiId);
-  if (!cfg) return null;
-  return {
-    method: cfg.method,
-    path: cfg.path,
-    testUrl: null,
-    prodUrl: null,
-    notes: Array.isArray(cfg.notes) ? cfg.notes.map(String) : null,
-    requestParams: cfg.request_params as ApiParameter[],
-    sm4Encrypt: Boolean(cfg.sm4_encrypt),
-  };
+  if (cfg) {
+    return {
+      method: cfg.method,
+      path: cfg.path,
+      testUrl: null,
+      prodUrl: null,
+      notes: Array.isArray(cfg.notes) ? cfg.notes.map(String) : null,
+      requestParams: cfg.request_params as ApiParameter[],
+      sm4Encrypt: Boolean(cfg.sm4_encrypt),
+    };
+  }
+
+  // 草稿档案仍可作补全（不阻断出站）
+  ctx = await tryLoadById(apiId, false);
+  if (ctx) return ctx;
+  if (pathHint) {
+    ctx = await tryLoadByPath(pathHint, false);
+    if (ctx) return ctx;
+  }
+  return null;
 }
 
 function emptyDebugError(error: string, method = 'POST'): DebugResponse {
@@ -175,13 +227,15 @@ function emptyDebugError(error: string, method = 'POST'): DebugResponse {
 }
 
 /**
- * 执行与调试面板等价的真实开放平台调用。
- * 环境由凭证 `env` 决定；自动注入商户号等；不传 vpos_id。
+ * 经 lakala-open 连接器签名并出站。
+ * Skill 声明的 api_path 是出站必要条件；档案上架不是。
  */
 export async function executeViaPlatformDebug(params: {
   apiId: string;
-  /** 档案 api_id 对不上时，按 path 回退查找已上架接口 */
+  /** Skill tools.api_path：连接器出站 path（优先于档案） */
   apiPath?: string | null;
+  /** 可选；缺省 POST */
+  method?: string | null;
   bodyParams?: Record<string, unknown>;
   /** 试跑：体验参数配置 id；缺省用平台默认 */
   configId?: number | null;
@@ -192,34 +246,25 @@ export async function executeViaPlatformDebug(params: {
   gatewayEnv?: 'test' | 'prod' | null;
 }): Promise<DebugResponse> {
   const { apiId } = params;
-  const apiDoc = await resolveApiContext(apiId, params.apiPath);
-  if (!apiDoc) {
-    const pathHint = params.apiPath?.trim();
-    let draftHint = '';
-    if (pathHint) {
-      try {
-        const conn = await getMysqlConnection();
-        const [rows] = await conn.execute<RowDataPacket[]>(
-          `SELECT api_id, publish_status FROM lkl_api_config
-           WHERE is_active = 1 AND (path = ? OR api_id = ?)
-           LIMIT 1`,
-          [pathHint, apiId]
-        );
-        conn.release();
-        const row = rows[0];
-        if (row && String(row.publish_status || '') !== 'published') {
-          draftHint = `；档案 \`${row.api_id}\` 当前为「${row.publish_status || '未发布'}」，请在 API 管理中上架后再试`;
-        }
-      } catch {
-        /* ignore */
-      }
-    }
+  const archived = await resolveApiContext(apiId, params.apiPath);
+  const pathHint = normalizeApiPath(
+    String(params.apiPath || archived?.path || '').trim()
+  );
+  if (!pathHint) {
     return emptyDebugError(
-      pathHint
-        ? `未找到已上架 API：\`${apiId}\`（path \`${pathHint}\`）${draftHint}`
-        : `未找到已上架 API：\`${apiId}\`${draftHint}`
+      `连接器出站缺少 path：请在 Skill tools 声明 api_path（tool=\`${apiId}\`）`
     );
   }
+  // 档案只作补全；path 以 Skill 声明为准，避免档案 path 漂移盖住包内契约
+  const apiDoc: ApiDebugContext = archived
+    ? {
+        ...archived,
+        path: pathHint,
+        method:
+          String(params.method || archived.method || 'POST').toUpperCase() ||
+          'POST',
+      }
+    : buildPathOnlyContext(pathHint, params.method);
 
   const { credentials, error: credError } = await resolveSkillExecutionCredentials({
     ownerUserId: params.ownerUserId || 'platform',

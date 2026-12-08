@@ -116,8 +116,7 @@ export function resolveRequestUrlByGatewayEnv(options: {
       endpoint?.production?.trim() || defaults.prodUrl.trim() || '';
     if (!url) {
       return {
-        error:
-          '未配置生产环境请求地址，请在 API 基础档案填写 prod_url，或确认 path 可拼出生产网关',
+        error: '无法解析生产网关地址：请确认 Skill tools.api_path 有效',
       };
     }
     return { url, env: 'prod' };
@@ -126,8 +125,7 @@ export function resolveRequestUrlByGatewayEnv(options: {
   const url = endpoint?.test?.trim() || defaults.testUrl.trim() || '';
   if (!url) {
     return {
-      error:
-        '未配置测试环境请求地址，请在 API 基础档案填写 test_url，或确认 path 可拼出测试网关',
+      error: '无法解析测试网关地址：请确认 Skill tools.api_path 有效',
     };
   }
   return { url, env: 'test' };
