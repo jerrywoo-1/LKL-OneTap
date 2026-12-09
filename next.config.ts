@@ -87,6 +87,13 @@ const nextConfig: NextConfig = {
       },
       ...(appBasePath
         ? [
+            /** 浏览器常请求域名根 /favicon.ico（不含 basePath） */
+            {
+              source: '/favicon.ico',
+              destination: `${appBasePath}/favicon.ico`,
+              permanent: false,
+              basePath: false as const,
+            },
             {
               source: '/',
               destination: appBasePath,
@@ -100,12 +107,6 @@ const nextConfig: NextConfig = {
               permanent: false,
               basePath: false as const,
             })),
-            {
-              source: '/favicon.ico',
-              destination: `${appBasePath}/favicon.ico`,
-              permanent: false,
-              basePath: false as const,
-            },
           ]
         : []),
     ];
@@ -120,6 +121,10 @@ const nextConfig: NextConfig = {
         {
           source: '/uploads/agents/:filename',
           destination: '/api/ai-channel/avatar-file/:filename',
+        },
+        {
+          source: '/uploads/models/:filename',
+          destination: '/api/ai-models/logo-file/:filename',
         },
       ],
     };

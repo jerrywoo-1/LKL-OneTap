@@ -7,6 +7,14 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Label } from '@/components/ui/label';
 import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -15,6 +23,11 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
+import {
   AI_AGENT_PROVIDER_META,
   AI_AGENT_PROVIDER_SCHEMAS,
   validateAgentConfig,
@@ -22,15 +35,8 @@ import {
   type AiAgentConfigField,
 } from '@/lib/ai-agent-providers';
 import { AI_AGENT_ASSIGNABLE_ROLES } from '@/lib/ai-agent-access';
-import {
-  getAgentTagColorClass,
-  type AgentTagColorId,
-} from '@/lib/agent-tag-colors';
-import {
-  AgentTagColorPicker,
-  normalizeAgentTagColorId,
-} from '@/components/settings/agent-tag-color-picker';
 import { AgentAvatar } from '@/components/chat/agent-avatar';
+import { ModelLogo } from '@/components/chat/model-logo';
 import { ROLE_LABELS, type UserRole } from '@/types/auth';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
@@ -52,7 +58,10 @@ import {
   MessageSquare,
   Pencil,
   Plus,
+  Power,
+  PowerOff,
   RefreshCw,
+  Star,
   Trash2,
   Zap,
 } from 'lucide-react';
@@ -107,6 +116,8 @@ type ModelOption = {
   id: string;
   name: string;
   chat_model: string;
+  vendor?: string;
+  logo_url?: string;
   enabled: boolean;
   has_api_key: boolean;
 };
@@ -199,7 +210,6 @@ export function AiAgentConfigPanel({
     emptyConfigForProvider(defaultProvider)
   );
   const [formAllowedRoles, setFormAllowedRoles] = useState<UserRole[]>(defaultAllowedRoles);
-  const [formTagColor, setFormTagColor] = useState<AgentTagColorId>(normalizeAgentTagColorId('sky'));
   const [formAvatarUrl, setFormAvatarUrl] = useState('');
   /** 新建时先选图，创建成功后再上传 */
   const [pendingAvatarFile, setPendingAvatarFile] = useState<File | null>(null);
@@ -219,12 +229,16 @@ export function AiAgentConfigPanel({
               id: string;
               name: string;
               chat_model: string;
+              vendor?: string;
+              logo_url?: string;
               enabled: boolean;
               has_api_key?: boolean;
             }) => ({
               id: m.id,
               name: m.name,
               chat_model: m.chat_model,
+              vendor: m.vendor,
+              logo_url: m.logo_url || '',
               enabled: m.enabled !== false,
               has_api_key: Boolean(m.has_api_key),
             })
@@ -353,7 +367,6 @@ export function AiAgentConfigPanel({
     }
     setFormValues(next);
     setFormAllowedRoles(defaultAllowedRoles());
-    setFormTagColor(normalizeAgentTagColorId('sky'));
     setFormAvatarUrl('');
     setPendingAvatarFile(null);
     setFormError(null);
@@ -396,7 +409,6 @@ export function AiAgentConfigPanel({
     }
     setFormValues(values);
     setFormAllowedRoles(rolesFromChannel(channel));
-    setFormTagColor(normalizeAgentTagColorId(channel.tag_color));
     setFormAvatarUrl(channel.avatar_url || '');
     setPendingAvatarFile(null);
     setFormError(null);
@@ -560,7 +572,6 @@ export function AiAgentConfigPanel({
             remark: formRemark.trim(),
             config_values: configToSave,
             allowed_roles: formAllowedRoles,
-            tag_color: formTagColor,
           }),
         });
         const data = await res.json();
@@ -594,7 +605,6 @@ export function AiAgentConfigPanel({
             channel_name: name,
             remark: formRemark.trim(),
             allowed_roles: formAllowedRoles,
-            tag_color: formTagColor,
           }),
         });
         const res = await fetch(apiPath('/api/ai-channel'), {
@@ -828,98 +838,163 @@ export function AiAgentConfigPanel({
     });
   };
 
+  const showProviderCol = !oxOnly && providerChoices.length > 1;
+
   const renderAgentRow = (channel: AIChannelConfig) => {
     const providerMeta = AI_AGENT_PROVIDER_META[channel.provider];
+    const roles = rolesFromChannel(channel);
     return (
-      <div
-        key={channel.channel_code}
-        className="flex flex-col gap-3 rounded-lg border p-4 sm:flex-row sm:items-center sm:justify-between"
-      >
-        <div className="flex min-w-0 flex-1 items-start gap-3">
-          <AgentAvatar
-            avatarUrl={channel.avatar_url}
-            size="md"
-            alt={channel.channel_name}
-            className="mt-0.5"
-          />
-          <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-medium text-foreground">{channel.channel_name}</span>
-            <Badge
-              variant="outline"
-              className={cn(
-                'font-normal text-[10px]',
-                getAgentTagColorClass(channel.channel_code, channel.tag_color)
-              )}
-            >
-              列表标签
-            </Badge>
-            <Badge variant="outline" className="font-normal">
-              {providerMeta?.label || channel.provider}
-            </Badge>
-            {channel.is_default && (
-              <Badge className="bg-green-500">
-                <Check className="h-3 w-3 mr-1" />
-                默认
-              </Badge>
-            )}
-            {channel.is_enabled ? (
-              <Badge variant="secondary">已启用</Badge>
-            ) : (
-              <Badge variant="outline">未启用</Badge>
-            )}
+      <TableRow key={channel.channel_code} className={!channel.is_enabled ? 'opacity-60' : undefined}>
+        <TableCell className="align-middle">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <AgentAvatar
+              avatarUrl={channel.avatar_url}
+              size="sm"
+              alt={channel.channel_name}
+              className="shrink-0"
+            />
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-medium text-foreground">{channel.channel_name}</span>
+                {channel.is_default ? (
+                  <Badge className="h-5 bg-emerald-500 px-1.5 text-[10px]">
+                    <Check className="mr-0.5 h-3 w-3" />
+                    默认
+                  </Badge>
+                ) : null}
+              </div>
+              <p className="truncate font-mono text-[11px] text-muted-foreground">
+                {channel.channel_code}
+              </p>
+            </div>
           </div>
-          {channel.remark ? (
-            <p className="text-sm text-muted-foreground line-clamp-2">{channel.remark}</p>
-          ) : null}
-          <div className="flex flex-wrap gap-1 pt-0.5">
-            {rolesFromChannel(channel).map((role) => (
-              <Badge key={role} variant="outline" className="text-[10px] font-normal">
-                {ROLE_LABELS[role]}
-              </Badge>
-            ))}
-          </div>
-          <p className="text-[10px] text-muted-foreground font-mono">{channel.channel_code}</p>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap gap-2 shrink-0">
-          <Button size="sm" variant="outline" onClick={() => openEditForm(channel)}>
-            <Pencil className="h-4 w-4 mr-1" />
-            编辑
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={testing === channel.channel_code}
-            onClick={() => testConnection(channel)}
-          >
-            <RefreshCw className={cn('h-4 w-4 mr-1', testing === channel.channel_code && 'animate-spin')} />
-            测试
-          </Button>
-          {!channel.is_default && channel.is_enabled && (
-            <Button size="sm" variant="outline" onClick={() => setDefault(channel.channel_code)}>
-              设为默认
-            </Button>
+        </TableCell>
+        {showProviderCol ? (
+          <TableCell className="align-middle text-sm text-muted-foreground whitespace-nowrap">
+            {providerMeta?.label || channel.provider}
+          </TableCell>
+        ) : null}
+        <TableCell className="align-middle">
+          {channel.is_enabled ? (
+            <span className="text-xs text-emerald-600">启用</span>
+          ) : (
+            <span className="text-xs text-muted-foreground">停用</span>
           )}
-          <Button
-            size="sm"
-            variant={channel.is_enabled ? 'outline' : 'default'}
-            onClick={() => toggleEnabled(channel.channel_code, !channel.is_enabled)}
-          >
-            {channel.is_enabled ? '禁用' : '启用'}
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="text-destructive hover:text-destructive"
-            onClick={() => deleteAgent(channel.channel_code)}
-          >
-            <Trash2 className="h-4 w-4 mr-1" />
-            删除
-          </Button>
-        </div>
-      </div>
+        </TableCell>
+        <TableCell className="align-middle">
+          {roles.length ? (
+            <div className="flex flex-wrap gap-1">
+              {roles.map((role) => (
+                <Badge key={role} variant="outline" className="h-5 px-1.5 text-[10px] font-normal">
+                  {ROLE_LABELS[role]}
+                </Badge>
+              ))}
+            </div>
+          ) : (
+            <span className="text-xs text-muted-foreground">—</span>
+          )}
+        </TableCell>
+        <TableCell className="align-middle max-w-[180px]">
+          <span className="line-clamp-1 text-xs text-muted-foreground" title={channel.remark || ''}>
+            {channel.remark || '—'}
+          </span>
+        </TableCell>
+        <TableCell className="align-middle text-right">
+          <div className="inline-flex items-center justify-end gap-0.5">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  className="h-8 w-8"
+                  aria-label="编辑"
+                  onClick={() => openEditForm(channel)}
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="top">编辑</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  className="h-8 w-8"
+                  aria-label="测试连接"
+                  disabled={testing === channel.channel_code}
+                  onClick={() => testConnection(channel)}
+                >
+                  <RefreshCw
+                    className={cn(
+                      'h-3.5 w-3.5',
+                      testing === channel.channel_code && 'animate-spin'
+                    )}
+                  />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="top">测试连接</TooltipContent>
+            </Tooltip>
+            {!channel.is_default && channel.is_enabled ? (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="ghost"
+                    className="h-8 w-8"
+                    aria-label="设为默认"
+                    onClick={() => setDefault(channel.channel_code)}
+                  >
+                    <Star className="h-3.5 w-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="top">设为默认</TooltipContent>
+              </Tooltip>
+            ) : null}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  className="h-8 w-8"
+                  aria-label={channel.is_enabled ? '禁用' : '启用'}
+                  onClick={() =>
+                    toggleEnabled(channel.channel_code, !channel.is_enabled)
+                  }
+                >
+                  {channel.is_enabled ? (
+                    <PowerOff className="h-3.5 w-3.5" />
+                  ) : (
+                    <Power className="h-3.5 w-3.5" />
+                  )}
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="top">
+                {channel.is_enabled ? '禁用' : '启用'}
+              </TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  className="h-8 w-8 text-destructive hover:text-destructive"
+                  aria-label="删除"
+                  onClick={() => deleteAgent(channel.channel_code)}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="top">删除</TooltipContent>
+            </Tooltip>
+          </div>
+        </TableCell>
+      </TableRow>
     );
   };
 
@@ -957,17 +1032,47 @@ export function AiAgentConfigPanel({
               {message.text}
             </p>
           )}
-          {loading ? (
-            <p className="text-sm text-muted-foreground py-8 text-center">加载中…</p>
-          ) : scoped.length === 0 ? (
-            <p className="text-sm text-muted-foreground py-8 text-center border border-dashed rounded-lg">
-              {oxOnly
-                ? `暂无 OxAgent，点击「${createLabel}」进行配置`
-                : `暂无 Agent，点击「${createLabel}」进行配置`}
-            </p>
-          ) : (
-            <div className="space-y-2">{scoped.map(renderAgentRow)}</div>
-          )}
+          <div className="overflow-x-auto rounded-lg border bg-card">
+            <Table className={showProviderCol ? 'min-w-[720px]' : 'min-w-[640px]'}>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="min-w-[200px]">专家</TableHead>
+                  {showProviderCol ? (
+                    <TableHead className="w-[100px]">类型</TableHead>
+                  ) : null}
+                  <TableHead className="w-[64px]">状态</TableHead>
+                  <TableHead className="min-w-[120px]">可见角色</TableHead>
+                  <TableHead className="min-w-[140px]">备注</TableHead>
+                  <TableHead className="w-[160px] text-right">操作</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {loading ? (
+                  <TableRow>
+                    <TableCell
+                      colSpan={showProviderCol ? 6 : 5}
+                      className="h-24 text-center text-muted-foreground"
+                    >
+                      加载中…
+                    </TableCell>
+                  </TableRow>
+                ) : scoped.length === 0 ? (
+                  <TableRow>
+                    <TableCell
+                      colSpan={showProviderCol ? 6 : 5}
+                      className="h-24 text-center text-muted-foreground"
+                    >
+                      {oxOnly
+                        ? `暂无 OxAgent，点击「${createLabel}」进行配置`
+                        : `暂无 Agent，点击「${createLabel}」进行配置`}
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  scoped.map(renderAgentRow)
+                )}
+              </TableBody>
+            </Table>
+          </div>
           <p className="text-xs text-muted-foreground">
             {oxOnly
               ? '此处仅管理 OxAgent 本体。外部调用请用「OneTap Ox（Open API）」渠道填 oxak_。'
@@ -997,65 +1102,73 @@ export function AiAgentConfigPanel({
             <DialogDescription>
               {formMode === 'create'
                 ? oxOnly
-                  ? '配置 OxAgent 名称、模型白名单与人设策略'
+                  ? '配置名称、模型白名单与人设策略'
                   : '选择提供方并填写连接参数（OneTap Ox 填 oxak_ Key）'
                 : oxOnly
-                  ? '修改名称、备注、模型白名单与人设（类型固定为 OxAgent）'
+                  ? '修改名称、备注、模型白名单与人设'
                   : '修改名称、备注与连接参数（提供方不可更改）'}
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 py-1">
-            <div className="space-y-2">
-              <Label>提供方</Label>
-              {formMode === 'create' && providerChoices.length > 1 ? (
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                  {providerChoices.map((p) => {
-                    const meta = AI_AGENT_PROVIDER_META[p];
-                    const selected = formProvider === p;
-                    return (
-                      <button
-                        key={p}
-                        type="button"
-                        onClick={() => onFormProviderChange(p)}
-                        className={cn(
-                          'rounded-lg border p-3 text-left transition-colors',
-                          selected
-                            ? 'border-primary bg-primary/5 ring-1 ring-primary'
-                            : 'border-border hover:bg-muted/50'
-                        )}
-                      >
-                        <div className="flex items-center gap-2 font-medium text-sm">
-                          {p === 'coze' ? (
-                            <Zap className="h-4 w-4 text-primary" />
-                          ) : p === 'openai_rag' ? (
-                            <BookOpen className="h-4 w-4 text-primary" />
-                          ) : p === 'ox_open' ? (
-                            <KeyRound className="h-4 w-4 text-primary" />
-                          ) : (
-                            <MessageSquare className="h-4 w-4 text-primary" />
+            {/* 运营台场景专家固定为 OxAgent，无需展示「提供方」；多渠道才需要选/看类型 */}
+            {!oxOnly ? (
+              <div className="space-y-2">
+                <Label>提供方</Label>
+                {formMode === 'create' && providerChoices.length > 1 ? (
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    {providerChoices.map((p) => {
+                      const meta = AI_AGENT_PROVIDER_META[p];
+                      const selected = formProvider === p;
+                      return (
+                        <button
+                          key={p}
+                          type="button"
+                          onClick={() => onFormProviderChange(p)}
+                          className={cn(
+                            'rounded-lg border p-3 text-left transition-colors',
+                            selected
+                              ? 'border-primary bg-primary/5 ring-1 ring-primary'
+                              : 'border-border hover:bg-muted/50'
                           )}
-                          {meta.label}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="flex items-center gap-2 rounded-md border bg-muted/30 px-3 py-2 text-sm">
-                  {formProvider === 'coze' ? (
-                    <Zap className="h-4 w-4 text-primary" />
-                  ) : formProvider === 'openai_rag' ? (
-                    <BookOpen className="h-4 w-4 text-primary" />
-                  ) : formProvider === 'ox_open' ? (
-                    <KeyRound className="h-4 w-4 text-primary" />
-                  ) : (
-                    <MessageSquare className="h-4 w-4 text-primary" />
-                  )}
-                  {AI_AGENT_PROVIDER_META[formProvider].label}
-                </div>
-              )}
-            </div>
+                        >
+                          <div className="flex items-center gap-2 font-medium text-sm">
+                            {p === 'coze' ? (
+                              <Zap className="h-4 w-4 text-primary" />
+                            ) : p === 'openai_rag' ? (
+                              <BookOpen className="h-4 w-4 text-primary" />
+                            ) : p === 'ox_open' ? (
+                              <KeyRound className="h-4 w-4 text-primary" />
+                            ) : (
+                              <MessageSquare className="h-4 w-4 text-primary" />
+                            )}
+                            {meta.label}
+                          </div>
+                          {meta.description ? (
+                            <p className="mt-1 text-xs text-muted-foreground">
+                              {meta.description}
+                            </p>
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2 rounded-md border bg-muted/30 px-3 py-2 text-sm">
+                    {formProvider === 'coze' ? (
+                      <Zap className="h-4 w-4 text-primary" />
+                    ) : formProvider === 'openai_rag' ? (
+                      <BookOpen className="h-4 w-4 text-primary" />
+                    ) : formProvider === 'ox_open' ? (
+                      <KeyRound className="h-4 w-4 text-primary" />
+                    ) : (
+                      <MessageSquare className="h-4 w-4 text-primary" />
+                    )}
+                    {AI_AGENT_PROVIDER_META[formProvider].label}
+                  </div>
+                )}
+              </div>
+            ) : null}
 
             <div className="space-y-1.5">
               <Label>
@@ -1124,12 +1237,6 @@ export function AiAgentConfigPanel({
                 placeholder="可选"
               />
             </div>
-
-            <AgentTagColorPicker
-              value={formTagColor}
-              onChange={setFormTagColor}
-              disabled={formSubmitting}
-            />
 
             <div className="space-y-2">
               <Label>可用角色</Label>
@@ -1210,7 +1317,7 @@ export function AiAgentConfigPanel({
                       return (
                         <label
                           key={m.id}
-                          className="flex items-start gap-2 rounded-md border bg-background/60 px-2.5 py-2 text-sm cursor-pointer"
+                          className="flex cursor-pointer items-start gap-2 rounded-md border bg-background/60 px-2.5 py-2 text-sm"
                         >
                           <Checkbox
                             className="mt-0.5"
@@ -1224,9 +1331,16 @@ export function AiAgentConfigPanel({
                               applyOxModelSelection(next, defaultModelId);
                             }}
                           />
+                          <ModelLogo
+                            vendor={m.vendor}
+                            logoUrl={m.logo_url}
+                            size="sm"
+                            alt={m.name}
+                            className="mt-0.5"
+                          />
                           <span className="min-w-0">
                             <span className="block font-medium leading-tight">{m.name}</span>
-                            <span className="block text-xs text-muted-foreground truncate">
+                            <span className="block truncate text-xs text-muted-foreground">
                               {m.chat_model}
                               {m.has_api_key ? '' : ' · 未配 Key'}
                             </span>
@@ -1252,7 +1366,15 @@ export function AiAgentConfigPanel({
                         if (!m) return null;
                         return (
                           <SelectItem key={id} value={id}>
-                            {m.name}（{m.chat_model}）
+                            <span className="inline-flex items-center gap-1.5">
+                              <ModelLogo
+                                vendor={m.vendor}
+                                logoUrl={m.logo_url}
+                                size="xs"
+                                alt={m.name}
+                              />
+                              {m.name}（{m.chat_model}）
+                            </span>
                           </SelectItem>
                         );
                       })}

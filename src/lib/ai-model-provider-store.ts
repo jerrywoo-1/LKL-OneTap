@@ -12,6 +12,13 @@ import {
   serializeModelProviderIds,
 } from '@/lib/ai-model-provider-ids';
 import { normalizeOpenAiBaseUrl } from '@/lib/rag/openai-compatible';
+import { normalizeModelLogoForSave } from '@/lib/model-logo';
+import {
+  MODEL_VENDOR_PRESETS,
+  guessModelVendorFromBaseUrl,
+  normalizeModelVendorId,
+  type ModelVendorId,
+} from '@/lib/model-vendor-presets';
 
 export {
   getDefaultModelProviderId,
@@ -19,9 +26,18 @@ export {
   serializeModelProviderIds,
 } from '@/lib/ai-model-provider-ids';
 
-const CONFIG_KEY = 'ai_model_providers';
+export {
+  MODEL_VENDOR_IDS,
+  MODEL_VENDOR_ORDER,
+  MODEL_VENDOR_PRESETS,
+  guessModelVendorFromBaseUrl,
+  isModelVendorId,
+  normalizeModelVendorId,
+  type ModelVendorId,
+  type ModelVendorPreset,
+} from '@/lib/model-vendor-presets';
 
-export type ModelVendorId = 'deepseek' | 'qwen' | 'custom';
+const CONFIG_KEY = 'ai_model_providers';
 
 /** 会话模型菜单不应配置 embedding；用于列表过滤与保存校验 */
 export function looksLikeEmbeddingModel(modelName: string): boolean {
@@ -42,6 +58,8 @@ export type AiModelProvider = {
   api_key: string;
   base_url: string;
   chat_model: string;
+  /** 自定义 Logo；空则展示厂商默认标 */
+  logo_url: string;
   enabled: boolean;
   remark: string;
   created_at: string;
@@ -51,27 +69,6 @@ export type AiModelProvider = {
 export type AiModelProviderPublic = Omit<AiModelProvider, 'api_key'> & {
   api_key: string;
   has_api_key: boolean;
-};
-
-export const MODEL_VENDOR_PRESETS: Record<
-  ModelVendorId,
-  { label: string; base_url: string; chat_model: string }
-> = {
-  deepseek: {
-    label: 'DeepSeek',
-    base_url: 'https://api.deepseek.com/v1',
-    chat_model: 'deepseek-chat',
-  },
-  qwen: {
-    label: '通义千问',
-    base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    chat_model: 'qwen-plus',
-  },
-  custom: {
-    label: '自定义（OpenAI 兼容）',
-    base_url: '',
-    chat_model: '',
-  },
 };
 
 type StoredShape = { providers?: Record<string, unknown> };
@@ -121,9 +118,7 @@ function trimUrl(raw: string): string {
 }
 
 function normalizeVendor(raw: unknown): ModelVendorId {
-  const v = String(raw || '').trim();
-  if (v === 'deepseek' || v === 'qwen' || v === 'custom') return v;
-  return 'custom';
+  return normalizeModelVendorId(raw);
 }
 
 function normalizeProvider(raw: unknown, fallbackId?: string): AiModelProvider | null {
@@ -141,6 +136,7 @@ function normalizeProvider(raw: unknown, fallbackId?: string): AiModelProvider |
     api_key: String(o.api_key || '').trim(),
     base_url: trimUrl(String(o.base_url || preset.base_url || '')),
     chat_model: String(o.chat_model || preset.chat_model || '').trim(),
+    logo_url: normalizeModelLogoForSave(String(o.logo_url || '')),
     enabled: o.enabled !== false,
     remark: String(o.remark || '').trim().slice(0, 200),
     created_at: String(o.created_at || now),
@@ -163,6 +159,7 @@ function seedTemplates(): Record<string, AiModelProvider> {
       api_key: '',
       base_url: p.base_url,
       chat_model: p.chat_model,
+      logo_url: '',
       enabled: true,
       remark: '',
       created_at: now,
@@ -254,11 +251,7 @@ async function migrateFromOxAgents(
     );
     if (existing) return map;
 
-    const vendor: ModelVendorId = /deepseek/i.test(baseUrl)
-      ? 'deepseek'
-      : /dashscope|qwen/i.test(baseUrl)
-        ? 'qwen'
-        : 'custom';
+    const vendor: ModelVendorId = guessModelVendorFromBaseUrl(baseUrl);
     const id =
       linkedId ||
       (vendor !== 'custom' && map[vendor] && !map[vendor].api_key ? vendor : '') ||
@@ -273,6 +266,7 @@ async function migrateFromOxAgents(
         api_key: apiKey,
         base_url: baseUrl || map[id]?.base_url || preset.base_url,
         chat_model: chatModel || map[id]?.chat_model || preset.chat_model,
+        logo_url: map[id]?.logo_url || '',
         enabled: true,
         remark: map[id]?.remark || '由 OxAgent 历史连接参数自动迁移',
         created_at: map[id]?.created_at || now,
@@ -348,6 +342,9 @@ export async function saveModelProvider(
         ? input.chat_model
         : existing?.chat_model || preset.chat_model
     ).trim(),
+    logo_url: normalizeModelLogoForSave(
+      input.logo_url !== undefined ? input.logo_url : existing?.logo_url || ''
+    ),
     enabled: input.enabled !== undefined ? Boolean(input.enabled) : existing?.enabled !== false,
     remark: String(
       input.remark !== undefined ? input.remark : existing?.remark || ''

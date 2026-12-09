@@ -41,7 +41,17 @@ export async function GET(request: NextRequest) {
     const enabled = visibleRows.map((row) => {
       const base = toPublicAgentOption(row);
       if (row.provider !== 'openai_rag') {
-        return { ...base, models: [] as Array<{ id: string; name: string; chat_model: string }>, default_model_provider_id: null as string | null };
+        return {
+          ...base,
+          models: [] as Array<{
+            id: string;
+            name: string;
+            chat_model: string;
+            vendor?: string;
+            logo_url?: string;
+          }>,
+          default_model_provider_id: null as string | null,
+        };
       }
       const allowedIds = parseAllowedModelProviderIds(row.config_values);
       const defaultId = getDefaultModelProviderId(row.config_values);
@@ -52,6 +62,8 @@ export async function GET(request: NextRequest) {
           id: m.id,
           name: m.name,
           chat_model: m.chat_model,
+          vendor: m.vendor,
+          logo_url: m.logo_url || '',
         }));
       return {
         ...base,

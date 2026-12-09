@@ -2241,10 +2241,11 @@ export function QuickStartChat({
 
     if (isOneTap && messages.length === 0) {
       return (
-        <div className="flex h-full w-full min-w-0 flex-col items-center overflow-y-auto px-4">
+        <div className="flex h-full w-full min-w-0 flex-col items-center overflow-y-auto">
           <div
             className={cn(
-              'flex w-full max-w-3xl flex-1 flex-col items-center justify-center pb-10',
+              CHAT_MAIN_COLUMN_CLASS,
+              'flex flex-1 flex-col items-center justify-center pb-10',
               showSessionRail ? 'pt-6' : 'pt-14'
             )}
           >
@@ -2341,7 +2342,7 @@ export function QuickStartChat({
                 </TabsTrigger>
               </TabsList>
 
-              <div className="relative mx-auto mt-4 h-[20rem] w-full max-w-3xl sm:h-[18rem] md:h-[9.5rem]">
+              <div className="relative mx-auto mt-4 h-[20rem] w-full sm:h-[18rem] md:h-[9.5rem]">
               <TabsContent
                 value="faq"
                 className="absolute inset-x-0 top-0 mt-0 outline-none data-[state=inactive]:hidden"
@@ -2476,10 +2477,10 @@ export function QuickStartChat({
                 ) : null}
                 <div
                   className={cn(
-                    'w-fit max-w-full min-w-0 overflow-hidden rounded-2xl px-4 py-3 text-left text-sm break-words [overflow-wrap:anywhere]',
+                    'min-w-0 max-w-full text-left break-words [overflow-wrap:anywhere]',
                     msg.role === 'assistant'
-                      ? 'bg-primary/5 dark:bg-muted/50 rounded-tl-md'
-                      : 'bg-primary/12 text-foreground ring-1 ring-primary/15 rounded-tl-md dark:bg-primary/20'
+                      ? 'w-full text-[14px] text-foreground'
+                      : 'w-fit overflow-hidden rounded-2xl bg-[#E5E6EB] px-3.5 py-2.5 text-[13px] text-foreground dark:bg-zinc-700'
                   )}
                 >
                   {msg.attachments && msg.attachments.length > 0 ? (
@@ -2487,9 +2488,9 @@ export function QuickStartChat({
                       attachments={msg.attachments}
                       className={cn(
                         'max-w-full',
-                        msg.content || msg.isStreaming ? 'mb-2' : undefined
+                        msg.content || msg.isStreaming ? 'mb-2.5' : undefined
                       )}
-                      tone="bubble"
+                      tone={msg.role === 'user' ? 'bubble' : 'default'}
                     />
                   ) : null}
                   {msg.isStreaming &&
@@ -2519,15 +2520,19 @@ export function QuickStartChat({
                         stepCount={msg.ragTrace?.steps?.length}
                       />
                       {msg.ragTrace ? (
-                        <RagTracePanel
-                          trace={msg.ragTrace}
-                          defaultOpen
-                          live
-                        />
+                        <RagTracePanel trace={msg.ragTrace} live />
                       ) : null}
                     </div>
                   ) : (
                     <>
+                      {msg.role === 'assistant' && msg.ragTrace ? (
+                        <RagTracePanel
+                          trace={msg.ragTrace}
+                          defaultOpen={false}
+                          durationSec={msg.ragTrace.durationSec}
+                          className="mb-4"
+                        />
+                      ) : null}
                       {msg.role === 'assistant' ? (
                         isCompletedDelivery ? (
                           <TaskDeliveryCard
@@ -2720,13 +2725,6 @@ export function QuickStartChat({
                             ))}
                           </div>
                         )}
-                      {msg.role === 'assistant' && msg.ragTrace ? (
-                        <RagTracePanel
-                          trace={msg.ragTrace}
-                          defaultOpen={false}
-                          durationSec={msg.ragTrace.durationSec}
-                        />
-                      ) : null}
                     </>
                   )}
                 </div>
@@ -3034,8 +3032,8 @@ export function QuickStartChat({
       rows={placement === 'hero' ? 3 : 2}
       className={cn(
         placement === 'hero'
-        ? 'max-h-[200px] min-h-[84px] w-full resize-none border-0 bg-transparent px-4 pb-1 pt-3 text-sm leading-6 shadow-none'
-        : 'max-h-[160px] min-h-[52px] w-full resize-none border-0 bg-transparent px-4 pb-1 pt-2.5 text-sm leading-5 shadow-none',
+        ? 'max-h-[200px] min-h-[84px] w-full resize-none border-0 bg-transparent px-4 pb-1 pt-3 text-[13px] leading-6 shadow-none'
+        : 'max-h-[160px] min-h-[52px] w-full resize-none border-0 bg-transparent px-4 pb-1 pt-2.5 text-[13px] leading-5 shadow-none',
         'placeholder:text-muted-foreground/70 focus-visible:ring-0 dark:bg-transparent'
       )}
     />

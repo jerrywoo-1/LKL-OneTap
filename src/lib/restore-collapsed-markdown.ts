@@ -72,11 +72,21 @@ function restoreInlineLists(text: string): string {
 
   // 冒号/句号/中文后的无序项：「条件）： - 支持… - 支持…」
   t = t.replace(
-    /([。！？；：）)\u4e00-\u9fff])[ \t]+-[ \t]+(?=[\u4e00-\u9fff*「])/g,
+    /([。！？；：）)\u4e00-\u9fff])[ \t]+-[ \t]+(?=[\u4e00-\u9fff*「`A-Za-z])/g,
     '$1\n- '
   );
 
-  // 行首列表缺空格：-汇付
+  // 句末紧贴字段项：「…通过。-sepFundSource=TR…」「…说明：-amount=…」
+  t = t.replace(
+    /([。！？；：）)])[ \t]*-[ \t]*(?=[A-Za-z_*`][\w.*=（(])/g,
+    '$1\n- '
+  );
+  t = t.replace(
+    /([\u4e00-\u9fff])[ \t]+-[ \t]*(?=[A-Za-z_*`][\w.*=（(])/g,
+    '$1\n- '
+  );
+
+  // 行首列表缺空格：-汇付 / -sepFundSource=
   t = t.replace(/(^|\n)[ \t]*([-*])(?=[^\s\-*])/g, '$1$2 ');
 
   return t;

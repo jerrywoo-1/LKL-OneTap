@@ -15,6 +15,35 @@ export type ChatCompletionMessage = {
 };
 
 /**
+ * 部分厂商「路由/自动」模型拒绝 temperature 等采样参数
+ * （如百炼 model=`auto` → invalid_parameter_error）。
+ */
+export function modelOmitsSamplingParams(model: string): boolean {
+  const m = String(model || '').trim().toLowerCase();
+  if (!m) return false;
+  if (m === 'auto') return true;
+  // 百炼等「仅路由、不暴露采样」的别名
+  if (m === 'qwen-auto' || m.endsWith('/auto')) return true;
+  return false;
+}
+
+function applyChatSamplingParams(
+  body: Record<string, unknown>,
+  model: string,
+  opts: { temperature?: number; maxTokens?: number | null }
+): void {
+  if (
+    opts.temperature !== undefined &&
+    !modelOmitsSamplingParams(model)
+  ) {
+    body.temperature = opts.temperature;
+  }
+  if (opts.maxTokens != null && Number.isFinite(opts.maxTokens)) {
+    body.max_tokens = Math.floor(opts.maxTokens);
+  }
+}
+
+/**
  * 规范化 OpenAI 兼容 API 根地址。
  * 常见粘贴错误 `https:/host`（少一条斜杠）会被 Node 当成相对路径，
  * 解析成 `/Users/.../https:/host`，导致 Failed to parse URL。
@@ -145,21 +174,22 @@ export async function streamChatCompletion(params: {
   } = params;
   if (!apiKey) throw new Error('未配置 API Key，无法调用对话模型');
 
+  const body: Record<string, unknown> = {
+    model,
+    messages,
+    stream: true,
+    // 末包返回 usage（OpenAI / 多数兼容网关）
+    stream_options: { include_usage: true },
+  };
+  applyChatSamplingParams(body, model, { temperature, maxTokens });
+
   const res = await fetch(joinUrl(baseUrl, '/v1/chat/completions'), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${apiKey}`,
     },
-    body: JSON.stringify({
-      model,
-      messages,
-      stream: true,
-      // 末包返回 usage（OpenAI / 多数兼容网关）
-      stream_options: { include_usage: true },
-      temperature,
-      ...(maxTokens != null ? { max_tokens: maxTokens } : {}),
-    }),
+    body: JSON.stringify(body),
     signal,
   });
 
@@ -250,19 +280,20 @@ export async function chatCompletionResult(params: {
   } = params;
   if (!apiKey) throw new Error('未配置 API Key，无法调用对话模型');
 
+  const body: Record<string, unknown> = {
+    model,
+    messages,
+    stream: false,
+  };
+  applyChatSamplingParams(body, model, { temperature, maxTokens });
+
   const res = await fetch(joinUrl(baseUrl, '/v1/chat/completions'), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${apiKey}`,
     },
-    body: JSON.stringify({
-      model,
-      messages,
-      stream: false,
-      temperature,
-      max_tokens: maxTokens,
-    }),
+    body: JSON.stringify(body),
     signal,
   });
 
@@ -400,9 +431,8 @@ export async function chatCompletionWithTools(params: {
     model,
     messages,
     stream: false,
-    temperature,
-    max_tokens: maxTokens,
   };
+  applyChatSamplingParams(body, model, { temperature, maxTokens });
   if (tools.length > 0) {
     body.tools = tools.map((tool) => ({
       type: 'function',

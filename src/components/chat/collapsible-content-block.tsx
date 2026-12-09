@@ -30,35 +30,35 @@ export function CollapsibleContentBlock({
   return (
     <div
       className={cn(
-        'my-3 w-full min-w-0 overflow-hidden rounded-lg border border-border/60 bg-muted/20',
+        'my-4 w-full min-w-0 overflow-hidden rounded-xl border border-border/40 bg-background',
         className
       )}
     >
       <button
         type="button"
-        className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-muted/40"
+        className="flex w-full items-center gap-2 px-3 py-2 text-left text-[12px] text-muted-foreground hover:bg-muted/30 hover:text-foreground/80"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
       >
         {open ? (
-          <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" />
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-70" />
         ) : (
-          <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+          <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-70" />
         )}
-        <span className="min-w-0 flex-1 truncate font-medium text-foreground/90">
+        <span className="min-w-0 flex-1 truncate font-medium">
           {summary}
         </span>
-        <span className="shrink-0 text-xs text-muted-foreground">
+        <span className="shrink-0 text-xs opacity-70">
           {open ? '收起' : '展开'}
         </span>
       </button>
       {!open && preview ? (
-        <div className="border-t border-border/40 px-2 pb-2 pt-1 opacity-90">
+        <div className="border-t border-border/30 px-3 pb-3 pt-2">
           {preview}
         </div>
       ) : null}
       {open ? (
-        <div className="border-t border-border/40 px-2 py-2">{children}</div>
+        <div className="border-t border-border/30 px-3 py-3">{children}</div>
       ) : null}
     </div>
   );

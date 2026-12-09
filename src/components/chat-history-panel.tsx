@@ -69,7 +69,7 @@ function formatRelativeTime(dateStr: string): string {
 
 function SectionLabel({ children }: { children: ReactNode }) {
   return (
-    <p className="px-2 pb-1 pt-2 text-[11px] font-medium leading-none text-muted-foreground">
+    <p className="px-2 pb-1 pt-2 text-[10px] font-medium leading-none text-muted-foreground">
       {children}
     </p>
   );
@@ -263,7 +263,7 @@ export function ChatHistoryPanel({
                   setRenamingId(null);
                 }
               }}
-              className="min-w-0 flex-1 rounded border border-border bg-background px-1.5 py-0.5 text-[13px] outline-none focus:ring-1 focus:ring-primary/40"
+              className="min-w-0 flex-1 rounded border border-border bg-background px-1.5 py-0.5 text-[12px] outline-none focus:ring-1 focus:ring-primary/40"
               aria-label="重命名任务"
             />
           </div>
@@ -282,9 +282,9 @@ export function ChatHistoryPanel({
             />
             <HoverScrollText
               text={session.title}
-              className="text-[13px] leading-5 text-foreground"
+              className="text-[12px] leading-5 text-foreground"
             />
-            <span className="shrink-0 text-[10px] leading-none text-muted-foreground group-hover:invisible">
+            <span className="shrink-0 text-[9px] leading-none text-muted-foreground group-hover:invisible">
               {timeLabel}
             </span>
           </button>

@@ -6,6 +6,7 @@ import { CollapsibleContentBlock } from '@/components/chat/collapsible-content-b
 import { ChatPreviewLinkCard } from '@/components/chat/chat-preview-link-card';
 import { mapMarkdownCodeLanguage } from '@/lib/chat-markdown-language';
 import { restoreCollapsedMarkdown } from '@/lib/restore-collapsed-markdown';
+import { demoteExcessiveBold } from '@/lib/demote-excessive-bold';
 import {
   resolvePreviewCard,
   resolveSkillFilenameCard,
@@ -116,7 +117,11 @@ function formatInlineTextHtml(text: string): string {
     codeSlots.push(code);
     return `\u0000CODE${i}\u0000`;
   });
-  html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+  /* 加粗视觉降权：保留语义标记，字重贴近正文，避免满屏黑字 */
+  html = html.replace(
+    /\*\*(.+?)\*\*/g,
+    '<strong class="font-normal text-foreground">$1</strong>'
+  );
   html = html.replace(/\*(.+?)\*/g, '<em>$1</em>');
   // 仅处理「单词边界外」的斜体，避免枚举值 TRAN_SUM_DATE
   html = html.replace(/(^|[^A-Za-z0-9])_([^_\n]+?)_([^A-Za-z0-9]|$)/g, '$1<em>$2</em>$3');
@@ -433,6 +438,12 @@ function renderTableElement(
   parseInlineFn: (line: string) => React.ReactNode,
   options: { collapse: boolean; defaultOpen: boolean }
 ) {
+  const colCount = Math.max(headerCells.length, 1);
+  /** 列多时给单元格保底宽度并允许横滑，避免 table-fixed 把字挤成一字一行 */
+  const wide = colCount >= 3;
+  const cellClass =
+    'min-w-0 px-3 py-2.5 align-top text-[12px] leading-relaxed break-words [overflow-wrap:anywhere] whitespace-normal';
+
   const renderTable = (rows: string[][], scrollable: boolean) => (
     <div
       className={cn(
@@ -440,13 +451,22 @@ function renderTableElement(
         scrollable && 'max-h-[min(320px,50vh)] overflow-y-auto'
       )}
     >
-      <table className="w-max min-w-0 border-collapse overflow-hidden rounded-lg border border-border/50">
-        <thead className={cn('bg-muted/50', scrollable && 'sticky top-0 z-[1]')}>
+      <table
+        className={cn(
+          'w-full border-collapse',
+          wide ? 'min-w-[36rem] table-auto' : 'table-fixed'
+        )}
+      >
+        <thead className={cn('bg-muted/40', scrollable && 'sticky top-0 z-[1]')}>
           <tr>
             {headerCells.map((cell, i) => (
               <th
                 key={i}
-                className="border border-border/50 bg-muted/80 px-3 py-2 text-left text-sm font-medium leading-relaxed backdrop-blur-sm"
+                className={cn(
+                  cellClass,
+                  'border-b border-border/40 text-left font-medium text-foreground/85',
+                  wide && 'min-w-[9rem] max-w-[18rem]'
+                )}
               >
                 {parseInlineFn(cell)}
               </th>
@@ -455,11 +475,15 @@ function renderTableElement(
         </thead>
         <tbody>
           {rows.map((row, i) => (
-            <tr key={i} className="border-b border-border/30 last:border-b-0">
+            <tr key={i} className="border-b border-border/25 last:border-b-0">
               {row.map((cell, j) => (
                 <td
                   key={j}
-                  className="border border-border/30 px-3 py-2 text-sm leading-relaxed"
+                  className={cn(
+                    cellClass,
+                    'text-foreground/90',
+                    wide && 'min-w-[9rem] max-w-[18rem]'
+                  )}
                 >
                   {parseInlineFn(cell)}
                 </td>
@@ -473,7 +497,10 @@ function renderTableElement(
 
   if (!options.collapse) {
     return (
-      <div key={reactKey} className="my-3 max-w-full">
+      <div
+        key={reactKey}
+        className="my-4 max-w-full overflow-hidden rounded-xl border border-border/40 bg-background"
+      >
         {renderTable(dataRows, dataRows.length > TABLE_COLLAPSE_ROWS)}
       </div>
     );
@@ -514,7 +541,7 @@ function renderChatCodeBlock(
 
   if (streaming || lineCount < CODE_COLLAPSE_LINES || charCount < 800) {
     return (
-      <div key={reactKey} className="my-3 w-full min-w-0 max-w-full">
+      <div key={reactKey} className="my-4 w-full min-w-0 max-w-full">
         {block}
       </div>
     );
@@ -558,16 +585,16 @@ function parseMarkdownToElements(
           key={key++}
           className={cn(
             listType === 'ul' ? 'list-disc' : 'list-decimal',
-            'mb-2 ml-6 space-y-1'
+            'mb-3.5 ml-5 space-y-1.5'
           )}
         >
           {listItems.map((item, i) => (
-            <li key={i} className="leading-relaxed">
+            <li key={i} className="leading-[1.7]">
               {parseInlineFn(item.text)}
               {item.children.length > 0 ? (
-                <ul className="mt-1 list-disc space-y-0.5 pl-5">
+                <ul className="mt-1.5 list-disc space-y-1 pl-5">
                   {item.children.map((child, j) => (
-                    <li key={j} className="leading-relaxed">
+                    <li key={j} className="leading-[1.7]">
                       {parseInlineFn(child)}
                     </li>
                   ))}
@@ -638,13 +665,13 @@ function parseMarkdownToElements(
     const contentNode = parseInlineFn(line);
     if (inlineHasCard(contentNode)) {
       elements.push(
-        <div key={key++} className="mb-2 leading-relaxed last:mb-0">
+        <div key={key++} className="mb-3.5 leading-[1.7] last:mb-0">
           {contentNode}
         </div>
       );
     } else {
       elements.push(
-        <p key={key++} className="mb-2 leading-relaxed last:mb-0">
+        <p key={key++} className="mb-3.5 leading-[1.7] last:mb-0">
           {contentNode}
         </p>
       );
@@ -719,12 +746,11 @@ function parseMarkdownToElements(
       flushList();
       const level = headingMatch[1].length as 1 | 2 | 3;
       const headingText = headingMatch[2].trim();
-      // 与气泡正文 text-sm 对齐，只靠字重区分层级，避免标题/表格字号跳动
       const headingProps = {
         className: {
-          1: 'mb-2 mt-3 text-sm font-semibold leading-relaxed first:mt-0',
-          2: 'mb-2 mt-2.5 text-sm font-semibold leading-relaxed first:mt-0',
-          3: 'mb-1.5 mt-2 text-sm font-semibold leading-relaxed first:mt-0',
+          1: 'mb-2.5 mt-5 text-[15px] font-semibold leading-snug text-foreground first:mt-0',
+          2: 'mb-2 mt-4 text-[14px] font-semibold leading-snug text-foreground first:mt-0',
+          3: 'mb-2 mt-3.5 text-[14px] font-medium leading-snug text-foreground/90 first:mt-0',
         }[level],
       };
       const headingContent = parseInlineFn(headingText);
@@ -784,7 +810,7 @@ function parseMarkdownToElements(
       elements.push(
         <blockquote
           key={key++}
-          className="my-2 border-l-4 border-primary/50 pl-3 italic text-muted-foreground"
+          className="my-3.5 border-l-2 border-border pl-3.5 text-muted-foreground"
         >
           {parseInlineFn(line.slice(2))}
         </blockquote>
@@ -863,7 +889,7 @@ export function AiMessageMarkdown({
     const seenCardIds = new Set<string>();
     // 流式中不恢复，避免边生成边抖动；完成后修复塌缩换行
     // 流式中也做结构修复，避免标题/表格整段粘连到结束才突然重排
-    const source = restoreCollapsedMarkdown(content);
+    const source = demoteExcessiveBold(restoreCollapsedMarkdown(content));
     return parseMarkdownToElements(source, isStreaming, {
       origin,
       skillId,
@@ -889,10 +915,11 @@ export function AiMessageMarkdown({
       role="presentation"
       onClick={handleClick}
       className={cn(
-        'min-w-0 max-w-full text-sm leading-relaxed [overflow-wrap:anywhere]',
+        'min-w-0 max-w-full text-[14px] leading-[1.7] text-foreground/90 [overflow-wrap:anywhere]',
         '[&_a]:break-all [&_a]:cursor-pointer [&_h1]:break-words [&_h2]:break-words [&_h3]:break-words',
-        '[&_h1]:text-sm [&_h2]:text-sm [&_h3]:text-sm [&_p]:text-sm [&_li]:text-sm [&_td]:text-sm [&_th]:text-sm',
         '[&_li]:break-words [&_p]:break-words',
+        '[&_strong]:font-normal [&_strong]:text-foreground',
+        '[&_table]:w-full [&_th]:min-w-0 [&_td]:min-w-0 [&_th]:whitespace-normal [&_td]:whitespace-normal',
         preview && '[&_a]:hover:text-primary/80',
         className
       )}

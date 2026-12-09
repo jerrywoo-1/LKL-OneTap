@@ -1,6 +1,12 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react';
 import {
   AlertCircle,
   Brain,
@@ -98,10 +104,10 @@ export function formatTraceDuration(sec: number | null | undefined): string {
 interface RagTracePanelProps {
   trace: RagTrace;
   className?: string;
-  /** 流式进行中时默认展开 */
+  /** 详情区（检索句/命中等）是否默认展开；默认折叠 */
   defaultOpen?: boolean;
   /**
-   * 进行中：强制跟 defaultOpen 同步展开、高亮末步，并限制步骤区高度便于滚动看最新。
+   * 进行中：不强制展开详情；步骤在固定高度区内自动滚到最新。
    */
   live?: boolean;
   /**
@@ -131,8 +137,8 @@ function ThinkingStep({
   return (
     <div
       className={cn(
-        'rounded-md',
-        isLatest && 'bg-foreground/[0.03] px-1.5 py-1'
+        'rounded-md px-1.5',
+        isLatest ? 'bg-foreground/[0.03] py-1' : 'py-0.5'
       )}
     >
       <button
@@ -162,6 +168,76 @@ function ThinkingStep({
   );
 }
 
+/** 长 JSON / 报错在列表里截断，展开详情再看全文 */
+function compactStepText(step: string, max = 120): string {
+  const oneLine = step.replace(/\s+/g, ' ').trim();
+  if (oneLine.length <= max) return oneLine;
+  return `${oneLine.slice(0, max - 1)}…`;
+}
+
+function StepsPlayback({
+  steps,
+  live,
+  endRef,
+}: {
+  steps: string[];
+  live: boolean;
+  endRef: RefObject<HTMLDivElement | null>;
+}) {
+  if (steps.length === 0) return null;
+  return (
+    <div
+      className={cn(
+        'space-y-1',
+        /* 进行中：固定高度内滚动播放；展开看详情时不再限制 */
+        live && 'max-h-24 overflow-y-auto overscroll-contain pr-1'
+      )}
+    >
+      {steps.map((s, i) => {
+        const kind = classifyStep(s);
+        const isLatest = live && i === steps.length - 1;
+        if (kind === 'thinking') {
+          return (
+            <div
+              key={`${i}-${s.slice(0, 48)}`}
+              ref={isLatest ? endRef : undefined}
+            >
+              <ThinkingStep
+                step={s}
+                /* 不默认展开思考正文，避免撑破固定高度 */
+                defaultOpen={false}
+                isLatest={isLatest}
+              />
+            </div>
+          );
+        }
+        const { Icon, tone } = STEP_META[kind];
+        const display = compactStepText(s);
+        return (
+          <div
+            key={`${i}-${s.slice(0, 48)}`}
+            ref={isLatest ? endRef : undefined}
+            title={s.length > display.length ? s : undefined}
+            className={cn(
+              'flex min-w-0 items-start gap-2 rounded-md px-1.5 text-[12px]',
+              tone,
+              isLatest
+                ? 'bg-foreground/[0.04] py-1 text-foreground/90'
+                : 'py-0.5'
+            )}
+          >
+            <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 opacity-70" />
+            <span className="min-w-0 flex-1 leading-snug">{display}</span>
+            {isLatest ? (
+              <span className="shrink-0 font-medium text-primary">当前</span>
+            ) : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export function RagTracePanel({
   trace,
   className,
@@ -170,7 +246,7 @@ export function RagTracePanel({
   durationSec,
   showModelThinking: _showModelThinking = false,
 }: RagTracePanelProps) {
-  const [open, setOpen] = useState(defaultOpen || live);
+  const [open, setOpen] = useState(defaultOpen);
   const [copied, setCopied] = useState(false);
   const copyResetRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stepsEndRef = useRef<HTMLDivElement | null>(null);
@@ -186,15 +262,13 @@ export function RagTracePanel({
   const steps = useMemo(() => trace.steps || [], [trace.steps]);
   const resolvedDuration = durationSec ?? trace.durationSec ?? null;
   const durationLabel = formatTraceDuration(resolvedDuration);
+  /** 进行中始终露出固定高度步骤区；展开后才看检索句/命中等详情 */
+  const showSteps = live || open;
 
   useEffect(() => {
-    if (live) setOpen(true);
-  }, [live]);
-
-  useEffect(() => {
-    if (!live || !open || steps.length === 0) return;
+    if (!live || !showSteps || steps.length === 0) return;
     stepsEndRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-  }, [live, open, steps.length, steps[steps.length - 1]]);
+  }, [live, showSteps, steps.length, steps[steps.length - 1]]);
 
   useEffect(() => {
     return () => {
@@ -207,7 +281,7 @@ export function RagTracePanel({
     try {
       await navigator.clipboard.writeText(steps.join('\n'));
       setCopied(true);
-      toast.success(isTask ? '已复制执行轨迹' : '已复制检索过程');
+      toast.success(isTask ? '已复制执行轨迹' : '已复制本轮过程');
       if (copyResetRef.current) clearTimeout(copyResetRef.current);
       copyResetRef.current = setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -226,7 +300,8 @@ export function RagTracePanel({
 
   if (!hasBody) return null;
 
-  const title = isTask ? '执行详情' : '检索过程';
+  /** 非任务也含改写/重排/思考/命中，不宜只叫「检索」 */
+  const title = isTask ? '执行详情' : '本轮过程';
   const HeaderIcon = isTask ? ListTree : Search;
   const connectors = trace.connectors || [];
   const toolsUsed = trace.toolsUsed || [];
@@ -240,59 +315,84 @@ export function RagTracePanel({
       : null,
   ].filter(Boolean);
 
+  /** 完成后收成一行摘要（WorkBuddy 式）；展开或进行中才露面板 */
+  const quietCollapsed = !live && !open;
+
   return (
     <div
       className={cn(
-        /* 过程态：同字号，靠字重/灰度分层；轻量底，弱于交付卡 */
-        'mt-2 overflow-hidden rounded-lg border border-border/50 bg-muted/25 text-sm text-muted-foreground dark:bg-muted/20',
-        live && 'border-primary/20 bg-primary/[0.04]',
+        'text-[12px] text-muted-foreground',
+        /* 展开/进行中：独立卡片，与正文分层，避免糊成一块 */
+        !quietCollapsed &&
+          'overflow-hidden rounded-xl border border-border/70 bg-muted/45 shadow-[inset_0_1px_0_0_hsl(var(--foreground)/0.04)] dark:border-border/60 dark:bg-muted/25',
+        live && 'border-border/80',
         className
       )}
     >
       <div
         className={cn(
-          'flex items-center gap-1 border-b border-transparent',
-          open && 'border-border/40'
+          'flex items-center gap-1',
+          !quietCollapsed && 'bg-muted/30 dark:bg-muted/20'
         )}
       >
         <button
           type="button"
-          className="flex min-w-0 flex-1 items-center gap-1.5 px-2.5 py-2 text-left hover:bg-muted/35"
+          className={cn(
+            'flex min-w-0 flex-1 items-center gap-1.5 text-left transition-colors',
+            quietCollapsed
+              ? 'rounded-md px-0 py-0.5 text-muted-foreground hover:text-foreground/80'
+              : 'px-3 py-2 hover:bg-muted/40'
+          )}
           onClick={() => setOpen((v) => !v)}
         >
           {open ? (
-            <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-70" />
           ) : (
-            <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-70" />
           )}
-          <HeaderIcon className="h-3.5 w-3.5 shrink-0" />
-          <span className="font-medium text-foreground/85">{title}</span>
-          {!isTask && modeLabel ? (
-            <span className="truncate text-muted-foreground">· {modeLabel}</span>
+          {!quietCollapsed ? (
+            <HeaderIcon className="h-3.5 w-3.5 shrink-0 opacity-70" />
           ) : null}
-          {live ? (
-            <span className="shrink-0 font-medium text-primary">进行中</span>
-          ) : durationLabel ? (
-            <span className="shrink-0 font-medium text-foreground/70">
-              已完成
-            </span>
-          ) : null}
-          {summaryBits.length ? (
-            <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">
-              {summaryBits.join(' · ')}
-            </span>
-          ) : null}
+          {quietCollapsed ? (
+            <>
+              <span className="font-medium text-foreground/70">
+                已完成{durationLabel ? ` ${durationLabel}` : ''}
+              </span>
+              {summaryBits.filter((b) => b !== durationLabel).length ? (
+                <span className="truncate tabular-nums text-muted-foreground/80">
+                  ·{' '}
+                  {summaryBits
+                    .filter((b) => b !== durationLabel)
+                    .join(' · ')}
+                </span>
+              ) : null}
+            </>
+          ) : (
+            <>
+              <span className="font-medium text-foreground/80">{title}</span>
+              {live ? (
+                <span className="shrink-0 font-medium text-primary">进行中</span>
+              ) : durationLabel ? (
+                <span className="shrink-0 text-foreground/65">已完成</span>
+              ) : null}
+              {summaryBits.length ? (
+                <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">
+                  {summaryBits.join(' · ')}
+                </span>
+              ) : null}
+            </>
+          )}
         </button>
-        {steps.length > 0 ? (
+        {open && steps.length > 0 ? (
           <button
             type="button"
             className={cn(
-              'mr-1.5 inline-flex shrink-0 items-center gap-0.5 rounded border px-1.5 py-0.5 text-sm transition-colors',
+              'mr-2 inline-flex shrink-0 items-center gap-0.5 rounded-md border px-1.5 py-0.5 text-xs transition-colors',
               copied
                 ? 'border-emerald-500/40 bg-emerald-500/10 font-medium text-emerald-700 dark:text-emerald-400'
-                : 'border-border/70 text-muted-foreground hover:bg-muted/60'
+                : 'border-border/70 bg-background/60 text-muted-foreground hover:bg-background'
             )}
-            title={isTask ? '复制执行轨迹，便于排障' : '复制检索过程，便于排障'}
+            title={isTask ? '复制执行轨迹，便于排障' : '复制本轮过程，便于排障'}
             onClick={(e) => {
               e.stopPropagation();
               void copySteps();
@@ -310,10 +410,18 @@ export function RagTracePanel({
         ) : null}
       </div>
 
-      {open ? (
-        <div className="space-y-2 px-2.5 py-2">
-          {connectors.length || toolsUsed.length ? (
-            <div className="space-y-1 text-sm">
+      {showSteps || open ? (
+        <div
+          className={cn(
+            'space-y-2.5',
+            !quietCollapsed &&
+              'border-t border-border/50 bg-background/40 px-3 py-2.5 dark:bg-background/20',
+            /* 展开详情时限高滚动，避免过程区淹没正文 */
+            open && !live && 'max-h-[min(280px,42vh)] overflow-y-auto overscroll-contain'
+          )}
+        >
+          {open && (connectors.length || toolsUsed.length) ? (
+            <div className="space-y-1 text-[12px]">
               {connectors.length ? (
                 <p>
                   <span className="font-medium text-foreground/75">连接器</span>
@@ -334,57 +442,13 @@ export function RagTracePanel({
               ) : null}
             </div>
           ) : null}
-          {steps.length > 0 ? (
-            <div
-              className={cn(
-                'space-y-1.5',
-                live && 'max-h-52 overflow-y-auto overscroll-contain pr-1'
-              )}
-            >
-              {steps.map((s, i) => {
-                const kind = classifyStep(s);
-                const isLatest = live && i === steps.length - 1;
-                if (kind === 'thinking') {
-                  return (
-                    <div
-                      key={`${i}-${s.slice(0, 48)}`}
-                      ref={isLatest ? stepsEndRef : undefined}
-                    >
-                      <ThinkingStep
-                        step={s}
-                        defaultOpen={isLatest}
-                        isLatest={isLatest}
-                      />
-                    </div>
-                  );
-                }
-                const { Icon, tone } = STEP_META[kind];
-                return (
-                  <div
-                    key={`${i}-${s.slice(0, 48)}`}
-                    ref={isLatest ? stepsEndRef : undefined}
-                    className={cn(
-                      'flex min-w-0 items-start gap-2 break-words text-sm',
-                      tone,
-                      isLatest &&
-                        'rounded-md bg-foreground/[0.04] px-1.5 py-1 text-foreground/90'
-                    )}
-                  >
-                    <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 opacity-70" />
-                    <span className="min-w-0 flex-1 leading-relaxed">{s}</span>
-                    {isLatest ? (
-                      <span className="shrink-0 font-medium text-primary">
-                        当前
-                      </span>
-                    ) : null}
-                  </div>
-                );
-              })}
-            </div>
+
+          {showSteps ? (
+            <StepsPlayback steps={steps} live={live} endRef={stepsEndRef} />
           ) : null}
 
-          {!isTask && trace.retrievalQuery ? (
-            <p className="text-sm leading-relaxed">
+          {open && !isTask && trace.retrievalQuery ? (
+            <p className="text-[12px] leading-relaxed">
               <span className="font-medium text-foreground/75">检索句</span>
               <span className="mx-1.5 text-muted-foreground/50">·</span>
               <span className="break-all font-mono text-muted-foreground">
@@ -402,42 +466,39 @@ export function RagTracePanel({
             </p>
           ) : null}
 
-          {modeLabel && !isTask ? (
-            <p className="text-sm">
+          {open && modeLabel && !isTask ? (
+            <p className="text-[12px]">
               <span className="font-medium text-foreground/75">回答模式</span>
               <span className="mx-1.5 text-muted-foreground/50">·</span>
               <span>{modeLabel}</span>
             </p>
           ) : null}
 
-          {!isTask && trace.citations && trace.citations.length > 0 ? (
+          {open && !isTask && trace.citations && trace.citations.length > 0 ? (
             <div>
-              <p className="mb-1.5 font-medium text-foreground/75">命中知识</p>
-              <ul className="space-y-1">
-                {trace.citations.map((c, i) => (
-                  <li
-                    key={`${c.documentId ?? c.apiId}-${i}`}
-                    className="rounded-md border border-border/40 bg-foreground/[0.03] px-2 py-1.5"
-                  >
-                    <div className="flex min-w-0 items-start gap-2">
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate font-medium leading-snug text-foreground/85">
-                          {c.title}
-                        </p>
-                        <p className="mt-0.5 truncate font-mono text-muted-foreground">
-                          {SOURCE_LABEL[c.sourceType || ''] ||
-                            c.sourceType ||
-                            '—'}
-                          {c.apiId ? ` · ${c.apiId}` : ''}
-                        </p>
-                      </div>
-                      <span className="shrink-0 pt-0.5 tabular-nums text-muted-foreground">
-                        {Number.isFinite(c.score) ? c.score.toFixed(3) : '—'}
+              <p className="mb-1 font-medium text-foreground/75">命中知识</p>
+              <ol className="list-decimal space-y-0.5 pl-4 text-[12px] leading-relaxed text-foreground/85">
+                {trace.citations.map((c, i) => {
+                  const source =
+                    SOURCE_LABEL[c.sourceType || ''] || c.sourceType || '—';
+                  const score = Number.isFinite(c.score)
+                    ? c.score.toFixed(3)
+                    : '—';
+                  return (
+                    <li
+                      key={`${c.documentId ?? c.apiId}-${i}`}
+                      className="break-words [overflow-wrap:anywhere]"
+                    >
+                      <span className="font-medium">{c.title}</span>
+                      <span className="text-muted-foreground">
+                        {' '}
+                        · {source}
+                        {c.apiId ? ` · ${c.apiId}` : ''} · {score}
                       </span>
-                    </div>
-                  </li>
-                ))}
-              </ul>
+                    </li>
+                  );
+                })}
+              </ol>
             </div>
           ) : null}
         </div>

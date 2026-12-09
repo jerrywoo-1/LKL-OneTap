@@ -91,7 +91,13 @@ export type AiAgentOption = {
   is_default: boolean;
   remark: string;
   /** OxAgent：会话可选模型白名单 */
-  models?: Array<{ id: string; name: string; chat_model: string }>;
+  models?: Array<{
+    id: string;
+    name: string;
+    chat_model: string;
+    vendor?: string;
+    logo_url?: string;
+  }>;
   default_model_provider_id?: string | null;
 };
 

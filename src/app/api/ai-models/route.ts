@@ -7,6 +7,7 @@ import {
   listAgentsReferencingModelProvider,
   listModelProviders,
   looksLikeEmbeddingModel,
+  MODEL_VENDOR_IDS,
   MODEL_VENDOR_PRESETS,
   saveModelProvider,
   toPublicModelProvider,
@@ -14,6 +15,8 @@ import {
 } from '@/lib/ai-model-provider-store';
 import { isMaskedSecretPlaceholder } from '@/lib/secret-mask';
 import { pingOpenAiCompatible } from '@/lib/rag/openai-compatible';
+
+const vendorEnum = z.enum(MODEL_VENDOR_IDS);
 
 function rejectIfEmbeddingModel(chatModel: string | undefined | null) {
   if (chatModel && looksLikeEmbeddingModel(chatModel)) {
@@ -36,10 +39,11 @@ const upsertSchema = z.object({
     .max(64)
     .regex(/^[a-zA-Z0-9_-]+$/, 'id 仅允许字母数字、下划线与短横线'),
   name: z.string().min(1).max(64),
-  vendor: z.enum(['deepseek', 'qwen', 'custom']),
+  vendor: vendorEnum,
   api_key: z.string().optional(),
   base_url: z.string().optional(),
   chat_model: z.string().optional(),
+  logo_url: z.string().max(512).optional(),
   enabled: z.boolean().optional(),
   remark: z.string().max(200).optional(),
   test: z.boolean().optional(),
@@ -48,10 +52,11 @@ const upsertSchema = z.object({
 const patchSchema = z.object({
   id: z.string().min(1).max(64),
   name: z.string().min(1).max(64).optional(),
-  vendor: z.enum(['deepseek', 'qwen', 'custom']).optional(),
+  vendor: vendorEnum.optional(),
   api_key: z.string().optional(),
   base_url: z.string().optional(),
   chat_model: z.string().optional(),
+  logo_url: z.string().max(512).optional(),
   enabled: z.boolean().optional(),
   remark: z.string().max(200).optional(),
 });

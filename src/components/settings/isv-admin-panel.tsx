@@ -425,7 +425,7 @@ export function IsvAdminPanel() {
         </Button>
       </div>
 
-      <div className="rounded-lg border">
+      <div className="rounded-lg border bg-card">
         <Table>
           <TableHeader>
             <TableRow>

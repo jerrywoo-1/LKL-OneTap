@@ -8,6 +8,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { ModelLogo } from '@/components/chat/model-logo';
 import { cn } from '@/lib/utils';
 import { Cpu } from 'lucide-react';
 
@@ -15,6 +16,8 @@ export type ChatModelOption = {
   id: string;
   name: string;
   chat_model: string;
+  vendor?: string;
+  logo_url?: string;
 };
 
 type ChatModelPickerProps = {
@@ -55,15 +58,26 @@ export function ChatModelPicker({
             size="sm"
             className={cn(
               'h-8 max-w-[min(36vw,9.5rem)] gap-1 rounded-full border border-border/70 bg-background px-2.5 text-xs shadow-none',
-              'hover:bg-muted/60 focus:ring-0 [&_svg:not([class*=\'size-\'])]:!size-3'
+              "hover:bg-muted/60 focus:ring-0 [&_svg:not([class*='size-'])]:!size-3"
             )}
             title={
               selected ? `${selected.name}（${selected.chat_model}）` : '选择模型'
             }
           >
-            <Cpu className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            {selected ? (
+              <ModelLogo
+                vendor={selected.vendor}
+                logoUrl={selected.logo_url}
+                size="xs"
+                alt={selected.name}
+              />
+            ) : (
+              <Cpu className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            )}
             <SelectValue placeholder="模型">
-              <span className="min-w-0 truncate">{selected ? selected.name : '模型'}</span>
+              <span className="min-w-0 truncate">
+                {selected ? selected.name : '模型'}
+              </span>
             </SelectValue>
           </SelectTrigger>
           <SelectContent
@@ -73,9 +87,17 @@ export function ChatModelPicker({
           >
             {options.map((opt) => (
               <SelectItem key={opt.id} value={opt.id} className="text-xs">
-                {opt.name}
-                <span className="ml-1 font-mono text-muted-foreground">
-                  {opt.chat_model}
+                <span className="inline-flex min-w-0 items-center gap-1.5">
+                  <ModelLogo
+                    vendor={opt.vendor}
+                    logoUrl={opt.logo_url}
+                    size="xs"
+                    alt={opt.name}
+                  />
+                  <span className="truncate">{opt.name}</span>
+                  <span className="font-mono text-muted-foreground">
+                    {opt.chat_model}
+                  </span>
                 </span>
               </SelectItem>
             ))}
@@ -118,14 +140,39 @@ export function ChatModelPicker({
           title={selected ? `${selected.name}（${selected.chat_model}）` : undefined}
         >
           <SelectValue placeholder="选择模型">
-            {selected ? selected.name : '选择模型'}
+            {selected ? (
+              <span className="inline-flex min-w-0 items-center gap-1">
+                <ModelLogo
+                  vendor={selected.vendor}
+                  logoUrl={selected.logo_url}
+                  size="xs"
+                  alt={selected.name}
+                />
+                <span className="truncate">{selected.name}</span>
+              </span>
+            ) : (
+              '选择模型'
+            )}
           </SelectValue>
         </SelectTrigger>
-        <SelectContent position="popper" className="min-w-[var(--radix-select-trigger-width)] text-xs">
+        <SelectContent
+          position="popper"
+          className="min-w-[var(--radix-select-trigger-width)] text-xs"
+        >
           {options.map((opt) => (
             <SelectItem key={opt.id} value={opt.id} className="text-xs">
-              {opt.name}
-              <span className="ml-1 text-muted-foreground font-mono">{opt.chat_model}</span>
+              <span className="inline-flex min-w-0 items-center gap-1.5">
+                <ModelLogo
+                  vendor={opt.vendor}
+                  logoUrl={opt.logo_url}
+                  size="xs"
+                  alt={opt.name}
+                />
+                <span className="truncate">{opt.name}</span>
+                <span className="font-mono text-muted-foreground">
+                  {opt.chat_model}
+                </span>
+              </span>
             </SelectItem>
           ))}
         </SelectContent>

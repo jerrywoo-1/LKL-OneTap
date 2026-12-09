@@ -259,7 +259,7 @@ export function composeFactPackFromHit(
   blocks.push(`### 「${name}」${citation.inlineParen}`);
   if (category) blocks.push(`\n分类：${category}`);
   if (description) blocks.push(`\n${description}`);
-  if (path) blocks.push(`\n\n**路径**：\`${path}\`${method ? `（${method}）` : ''}`);
+  if (path) blocks.push(`\n\n路径：\`${path}\`${method ? `（${method}）` : ''}`);
 
   if (includeParams) {
     const req = extractSection(hit.content, '请求参数');

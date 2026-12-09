@@ -25,9 +25,9 @@ import {
 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 
-/** 对话主栏与操作区共用宽度 */
+/** 对话主栏与输入区共用宽度：随屏宽拉伸，左右留安全边距 */
 export const CHAT_MAIN_COLUMN_CLASS =
-  'mx-auto box-border w-full min-w-0 max-w-3xl px-4';
+  'mx-auto box-border w-full min-w-0 max-w-4xl px-5 sm:px-8 lg:px-10';
 
 type ChatComposerConfigBarProps = {
   agentOptions: AiAgentOption[];

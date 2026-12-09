@@ -628,7 +628,7 @@ export function AgentSkillPanel({ onOpenSkillDetail }: AgentSkillPanelProps = {}
                 </p>
               ) : (
                 <>
-                <div className="rounded-md border overflow-x-auto">
+                <div className="overflow-x-auto rounded-lg border bg-card">
                   <Table className="table-fixed w-full">
                     <TableHeader>
                       <TableRow>
@@ -1036,7 +1036,7 @@ export function AgentSkillPanel({ onOpenSkillDetail }: AgentSkillPanelProps = {}
                 </p>
               ) : (
                 <>
-                  <div className="rounded-md border overflow-x-auto">
+                  <div className="overflow-x-auto rounded-lg border bg-card">
                     <Table>
                       <TableHeader>
                         <TableRow>
