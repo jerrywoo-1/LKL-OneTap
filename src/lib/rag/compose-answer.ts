@@ -90,6 +90,24 @@ export function formatHitCitation(
   };
 }
 
+/** 文末引用脚注：单行「参考：A · B」，避免每条独占一行撑开正文 */
+export function formatReferenceFooter(
+  hits: Array<Pick<RagHit, 'title' | 'content' | 'source_id' | 'sourceType'>>
+): string {
+  const parts: string[] = [];
+  const seen = new Set<string>();
+  for (const hit of hits) {
+    const body = formatHitCitation(hit)
+      .referenceLine.replace(/^参考[：:]\s*/, '')
+      .trim();
+    if (!body || /^`?u:/i.test(body) || seen.has(body)) continue;
+    seen.add(body);
+    parts.push(body);
+  }
+  if (parts.length === 0) return '';
+  return `参考：${parts.join(' · ')}`;
+}
+
 export type QueryIntent = {
   wantsParams: boolean;
   wantsResponse: boolean;

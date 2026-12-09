@@ -96,4 +96,5 @@ export const PRODUCT_SKILL_PACKAGE_IDS = [
   'lakala-settle',
   'lakala-split',
   'lakala-open-invoke',
+  'lakala-notify-verify',
 ] as const;

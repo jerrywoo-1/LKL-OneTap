@@ -2,7 +2,7 @@
 # 依赖连接器 lakala-open；过渡期 api_id → 签名 HTTP；默认 env=test
 
 id: counter-checkout
-version: 0.2.0
+version: 0.3.0
 display_name: 聚合收银台全流程
 category: 收单收银
 provider: 拉卡拉
@@ -32,10 +32,11 @@ runtime:
   executor: platform_debug  # 复用 /api/debug
   max_amount_fen: 100
   require_confirm_for:
+    - counter_order_create
     - counter_order_close
     - refund_create
   # 凭证 + 商户号 / term_no 等：一律读平台默认调试参数（与调试面板一致）
-  credentials_source: platform_debug_settings
+  credentials_source: user_default
   # 不传 vpos_id；不下发 Skill 侧商户白名单字段，由调试参数注入
   omit_fields:
     - vpos_id

@@ -39,18 +39,19 @@ connector_id: lakala-open
 
 ## 安全约束
 
-1. 仅测试环境；默认禁止生产。
+1. 网关环境以用户连接器凭证组合为准（`credentials_source: user_default`），不要改回体验参数。
 2. 单笔金额 ≤ `max_amount_fen`（默认 100 分）。
-3. 商户号 / 终端号来自对应环境连接器 凭证；勿用用户口头商户号覆盖。
-4. 写操作（主扫、被扫、关单、撤销、退款）执行前确认关键参数。
+3. 商户号 / 终端号来自对应环境连接器凭证；勿用用户口头商户号覆盖。
+4. 写操作（主扫、被扫、关单、撤销、退款）执行前确认关键参数。退款未说明金额时按原单全额；说了金额则用该金额。
 5. 不落私钥 / 证书到对话。
+6. 主扫通道跟用户原话：微信 → `account_type=WECHAT`，支付宝 → `ALIPAY`，云闪付 → `UQRCODEPAY`。未说明默认支付宝。`trans_type` 未说明时用 `41`（NATIVE）；小程序 `71`，公众号/JSAPI `51`。
 
 ## 推荐剧本
 
 ### A. 主扫 → 查单（MVP）
 
-1. `scanpay_preorder`（默认 `account_type=ALIPAY`、`trans_type=41` NATIVE，1 分）
-2. 返回 `qr_code` / `out_trade_no` / `trade_no`
+1. 确认通道、交易类型和金额后 `scanpay_preorder`
+2. 交付必须展示 `qr_code`（可复制的码串），并带上 `out_trade_no`、`trade_no`、`account_type`、金额。下单成功不等于支付成功，主动提示查单
 3. `scanpay_tradequery` 解释交易状态
 
 ### B. 被扫 → 查单

@@ -59,23 +59,23 @@ Authorization: Bearer oxsk_…
 
 鉴权：`Authorization: Bearer oxsk_…` 或 `X-Api-Key: oxsk_…`
 
-## MCP 通道（Agent / Cursor）
+## MCP 通道
 
-与 Open API **共用同一套 Skill 编排与 API Key**，额外提供标准 MCP Tools，供 Cursor、Claude Desktop 等宿主直接发现并调用。
+与 Open API **共用同一套 Skill 编排与 API Key**，额外提供标准 MCP Tools，供兼容 Streamable HTTP 的 MCP 客户端发现并调用。
 
-端点：
+端点（根地址须含挂载前缀，默认 `/onetap`）：
 
 ```text
-https://<host>/api/v1/mcp
+https://<host>/onetap/api/v1/mcp
 ```
 
-Cursor `mcp.json` 示例：
+客户端配置示例：
 
 ```json
 {
   "mcpServers": {
     "ox-skills": {
-      "url": "https://<host>/api/v1/mcp",
+      "url": "https://<host>/onetap/api/v1/mcp",
       "headers": {
         "Authorization": "Bearer oxsk_你的密钥"
       }
@@ -84,10 +84,10 @@ Cursor `mcp.json` 示例：
 }
 ```
 
-stdio-only 客户端可用桥接：
+仅支持 stdio 的客户端可用桥接：
 
 ```bash
-npx -y mcp-remote https://<host>/api/v1/mcp --header "Authorization: Bearer oxsk_…"
+npx -y mcp-remote https://<host>/onetap/api/v1/mcp --header "Authorization: Bearer oxsk_…"
 ```
 
 | MCP Tool | 映射 | 说明 |

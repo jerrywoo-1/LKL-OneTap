@@ -511,21 +511,15 @@ export function AiOpenPlatformWorkbench() {
     <div className="flex h-screen flex-col bg-background">
       <header className="z-50 flex h-16 shrink-0 items-center gap-4 border-b border-border bg-card px-4 shadow-sm">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="font-brand inline-flex items-center gap-1.5 text-lg font-semibold tracking-tight text-foreground">
+          <span className="font-brand inline-flex items-center gap-2.5 text-2xl font-semibold tracking-tight text-foreground">
             <MousePointerClick
-              className="h-5 w-5 shrink-0 text-primary"
+              className="h-7 w-7 shrink-0 text-primary"
               aria-hidden
             />
             OneTap
             <span className="rounded border border-border/70 bg-muted/60 px-1.5 py-0.5 text-[10px] font-medium leading-none tracking-normal text-muted-foreground">
               内测版V1.0
             </span>
-          </span>
-          <span
-            className="hidden text-[11px] text-muted-foreground/80 sm:inline"
-            title="拉卡拉出品"
-          >
-            · 拉卡拉
           </span>
         </div>
         <div className="flex-1" />

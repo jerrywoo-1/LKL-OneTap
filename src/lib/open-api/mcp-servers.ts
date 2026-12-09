@@ -9,7 +9,7 @@ export type OpenMcpServerDef = {
   path: string;
   keyPrefix: string;
   transport: 'streamable-http';
-  /** Cursor / 客户端里的 server 名建议 */
+  /** MCP 客户端里的 server 名建议 */
   clientServerKey: string;
   primaryTool: string;
   tools: Array<{ name: string; summary: string }>;
@@ -58,10 +58,14 @@ export function mcpServersForKind(kind: AiCapabilityKind): OpenMcpServerDef[] {
 
 export function buildMcpClientConfig(
   server: OpenMcpServerDef,
-  origin: string,
+  /**
+   * 站点根：须含挂载前缀（如 https://host/onetap）。
+   * 可用 `browserPublicSiteBase()` / `publicSiteBase(origin)`。
+   */
+  siteBase: string,
   options?: { bearerHint?: string | null }
 ): string {
-  const base = origin.replace(/\/$/, '');
+  const base = siteBase.replace(/\/$/, '');
   const hint =
     (options?.bearerHint || '').trim() || `${server.keyPrefix}你的密钥`;
   return JSON.stringify(

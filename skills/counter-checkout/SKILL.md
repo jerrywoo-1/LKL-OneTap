@@ -55,7 +55,7 @@ connector_id: lakala-open
 1. **仅测试环境**（`test.wsmsd.cn`）；默认禁止生产。
 2. **金额上限**：单笔下单 / 退款 ≤ `max_amount_fen`（默认 100 分，即 1 元）；超出则拒绝并说明原因。
 3. **商户来源**：只用凭证中的商户信息；用户口头给的其它商户号一律拒绝覆盖。
-4. **写操作需确认**：关单、退款在执行前向用户复述关键参数并得到明确确认；查询类可直接执行。
+4. **写操作需确认**：下单、关单、退款在执行前向用户复述关键参数并得到明确确认；查询类可直接执行。退款未说明金额时按原单全额；用户说了金额（如「退 1 分」）则用该金额，且不超过原单与上限。
 5. **幂等与单号**：`out_order_no` / `out_refund_no` 由 Skill 生成（前缀 `OX` + 时间戳），避免与用户业务单号冲突；回传给用户。
 6. **不落敏感信息**：私钥、完整证书、SM4 密钥不进入对话与质检明文；工具结果做脱敏。
 
@@ -63,8 +63,8 @@ connector_id: lakala-open
 
 ### A. 下单 → 查支付（MVP 必验）
 
-1. `counter_order_create`（小额、`support_refund=1`）
-2. 向用户返回 `counter_url`、`out_order_no`、`pay_order_no`
+1. 先确认金额与环境，再 `counter_order_create`（小额、`support_refund=1`）
+2. 交付必须给出可点击的 `counter_url`，并带上 `out_order_no`、`pay_order_no`、金额。下单成功不等于支付成功，主动提示查单
 3. 说明测试环境微信可能无法完成真实支付（平台文档已注明）
 4. `counter_order_query` 解释 `order_status`（0 待支付 / 2 成功 / 7 已关闭等）
 

@@ -1478,8 +1478,9 @@ export function AiAgentConfigPanel({
                 </p>
               ) : formProvider === 'ox_open' ? (
                 <p className="text-xs text-muted-foreground">
-                  在 OneTap 创建应用并开通 OxAgent 后，将 oxak_ Key 填到此处；对话走
-                  /api/v1/agents/chat。
+                  在 OneTap 创建应用并开通 OxAgent 后，将 oxak_ Key 与 API 根地址（须含
+                  /onetap，如 https://host/onetap）填到此处；对话走
+                  {'{根地址}'}/api/v1/agents/chat。
                 </p>
               ) : null}
               <div className="grid grid-cols-1 gap-4 rounded-md border bg-muted/20 p-3">

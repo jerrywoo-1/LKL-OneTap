@@ -22,6 +22,7 @@ connector_id: lakala-open
 ## 何时使用本 Skill
 
 - 用户问「怎么调开放平台」「凭证配好了怎么测」「签名失败」
+- 用户贴异步通知报文要验签 → `lakala-notify-verify`（本 Skill 不代收通知、不回显密钥）
 - 需要对照接口文档（RAG 域 `api-doc` / `onboarding`）讲解字段
 - 帮用户判断该切换到哪个**产品组 Skill**
 

@@ -27,6 +27,12 @@ export function maskSecret(value: string | null | undefined): string | null {
   const s = String(value).trim();
   if (!s) return null;
   if (s.length <= 8) return MASK_PLACEHOLDER;
+  // 保留 oxak_ / oxsk_ 前缀，避免脱敏后变成 oxak****… 导致前端误判「不以 oxak_ 开头」
+  const known = s.match(/^(oxak_|oxsk_)/i);
+  if (known) {
+    const prefix = known[1];
+    return `${prefix}****${s.slice(-4)}`;
+  }
   return `${s.slice(0, 4)}****${s.slice(-4)}`;
 }
 

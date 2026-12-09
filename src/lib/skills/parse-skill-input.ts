@@ -300,7 +300,39 @@ export function extractContextHintsFromMessage(
     if (nt) out.taskType = nt;
   }
 
+  if (contextKeys.has('account_type') && !out.account_type) {
+    const account = parseAccountTypeFromText(text);
+    if (account) out.account_type = account;
+  }
+  if (contextKeys.has('trans_type') && !out.trans_type) {
+    const trans = parseTransTypeFromText(text);
+    if (trans) out.trans_type = trans;
+  }
+  if (tool.params?.refund_amount && !out.refund_amount) {
+    const amount = parseAmountFenFromText(text, 1_000_000);
+    if (typeof amount === 'number') out.refund_amount = String(amount);
+  }
+
   return out;
+}
+
+/** 扫码 account_type：未提及则不填，由组参兜底为 ALIPAY */
+export function parseAccountTypeFromText(message: string): string | undefined {
+  const text = String(message || '');
+  if (/云闪付|银联二维码|uqrcodepay/i.test(text)) return 'UQRCODEPAY';
+  if (/微信|wechat|wxpay/i.test(text)) return 'WECHAT';
+  if (/支付宝|alipay/i.test(text)) return 'ALIPAY';
+  return undefined;
+}
+
+/** 扫码 trans_type：未提及则不填，由组参兜底为 41 */
+export function parseTransTypeFromText(message: string): string | undefined {
+  const text = String(message || '');
+  if (/小程序/.test(text)) return '71';
+  if (/jsapi|公众号|生活号/i.test(text)) return '51';
+  if (/\bAPP\b|app支付/i.test(text)) return '61';
+  if (/主扫|native|预下单|二维码|收款码/i.test(text)) return '41';
+  return undefined;
 }
 
 /**

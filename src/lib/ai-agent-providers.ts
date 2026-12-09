@@ -4,6 +4,7 @@ import {
   getDefaultModelProviderId,
   parseAllowedModelProviderIds,
 } from '@/lib/ai-model-provider-ids';
+import { isMaskedSecretPlaceholder } from '@/lib/secret-mask';
 
 export type AiAgentProvider = 'coze' | 'lakala' | 'openai_rag' | 'ox_open';
 
@@ -168,9 +169,9 @@ export const AI_AGENT_PROVIDER_SCHEMAS: Record<
         label: 'OneTap API 根地址',
         type: 'text',
         required: false,
-        placeholder: 'https://ai.example.com 或同仓 http://localhost:5001',
+        placeholder: 'https://ai.example.com/onetap 或 http://localhost:5002/onetap',
         description:
-          '必填其一：本字段或环境变量 OX_AGENT_BASE_URL。仅走 HTTP Open API，不再支持进程内捷径',
+          '必填其一：本字段或 OX_AGENT_BASE_URL。须含 OneTap 挂载前缀（默认 /onetap），仅走 HTTP Open API',
       },
       {
         key: 'agent_id',
@@ -252,6 +253,8 @@ export function validateAgentConfig(
   if (provider === 'ox_open') {
     const key = String(config.api_key || '').trim();
     if (!key) return '请填写「API Key」';
+    // 列表/编辑回传的是脱敏值（如 oxak****fd3c），真值在库内；测连服务端会 merge 回明文
+    if (isMaskedSecretPlaceholder(key)) return null;
     if (!key.startsWith('oxak_')) {
       return 'API Key 须以 oxak_ 开头（OneTap APP & Keys）';
     }

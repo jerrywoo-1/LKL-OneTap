@@ -25,7 +25,7 @@ import {
   mcpServersForKind,
 } from '@/lib/open-api/mcp-servers';
 import { AI_KIND_META, type AiCapabilityKind } from '@/lib/platform-ai-nav';
-import { apiPath } from '@/lib/app-base-path';
+import { apiPath, browserPublicSiteBase } from '@/lib/app-base-path';
 
 type AppKey = {
   id: number;
@@ -74,8 +74,7 @@ export function PlatformMcpServersPanel({
 }: PlatformMcpServersPanelProps) {
   const kindMeta = AI_KIND_META[kind];
   const servers = useMemo(() => mcpServersForKind(kind), [kind]);
-  const origin =
-    typeof window !== 'undefined' ? window.location.origin : 'https://your-host';
+  const origin = browserPublicSiteBase();
 
   const [appsLoading, setAppsLoading] = useState(false);
   const [apps, setApps] = useState<AppRow[]>([]);
@@ -376,7 +375,7 @@ export function PlatformMcpServersPanel({
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-xs font-medium text-muted-foreground">
-                    Cursor MCP 配置
+                    MCP 客户端配置示例
                   </p>
                   <Button
                     type="button"

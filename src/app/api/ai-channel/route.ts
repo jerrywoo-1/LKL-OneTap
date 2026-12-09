@@ -571,49 +571,52 @@ export async function PATCH(request: NextRequest) {
           parseOxOpenChannelConfig,
           resolveOxOpenBaseUrl,
         } = await import('@/lib/onetap-remote-client');
-        const { authenticateAgentApiKey } = await import(
-          '@/lib/agents/agent-apps-store'
-        );
-        const { listEntitlementsForAgentApp } = await import(
-          '@/lib/agents/agent-apps-store'
-        );
         const cfg = parseOxOpenChannelConfig(config_values);
-        if (!cfg.api_key.startsWith('oxak_')) {
+        if (!cfg.api_key) {
           return NextResponse.json({
             success: false,
             message: '请填写 oxak_ 开头的 API Key',
           });
         }
-        const baseUrl = resolveOxOpenBaseUrl(cfg);
-        if (baseUrl) {
-          const res = await fetch(`${baseUrl}/api/v1/agents`, {
-            headers: { Authorization: `Bearer ${cfg.api_key}` },
-          });
-          if (!res.ok) {
-            const t = await res.text().catch(() => '');
-            return NextResponse.json({
-              success: false,
-              message: `OneTap 校验失败（HTTP ${res.status}）：${t.slice(0, 120)}`,
-            });
-          }
-          const j = (await res.json()) as { data?: unknown[] };
-          const n = Array.isArray(j.data) ? j.data.length : 0;
-          return NextResponse.json({
-            success: true,
-            message: `Open API 连通成功，当前 Key 已开通 ${n} 个 OxAgent`,
-          });
-        }
-        const auth = await authenticateAgentApiKey(cfg.api_key);
-        if (!auth) {
+        if (!cfg.api_key.startsWith('oxak_')) {
           return NextResponse.json({
             success: false,
-            message: 'API Key 无效、已禁用或应用未启用',
+            message:
+              '请填写 oxak_ 开头的 API Key（若表单仍是脱敏占位，请重新粘贴完整 Key，或刷新后重试测连）',
           });
         }
-        const ents = await listEntitlementsForAgentApp(auth.app.id);
+        const baseUrl = resolveOxOpenBaseUrl(cfg);
+        if (!baseUrl) {
+          return NextResponse.json({
+            success: false,
+            message:
+              '请填写 OneTap API 根地址（须含挂载前缀，如 https://host/onetap），或设置 OX_AGENT_BASE_URL。测连与真实对话均走 HTTP，不再支持同仓进程内捷径。',
+          });
+        }
+        const { looksMissingAppBasePath } = await import('@/lib/app-base-path');
+        const res = await fetch(`${baseUrl}/api/v1/agents`, {
+          headers: { Authorization: `Bearer ${cfg.api_key}` },
+        });
+        if (!res.ok) {
+          const t = await res.text().catch(() => '');
+          const hint =
+            (res.status === 404 || /<!doctype html/i.test(t)) &&
+            looksMissingAppBasePath(baseUrl)
+              ? '；若 OneTap 挂在 /onetap 下，根地址请写成 https://<host>/onetap（不要只填域名）'
+              : '';
+          return NextResponse.json({
+            success: false,
+            message: `OneTap 校验失败（HTTP ${res.status}）：${t.slice(0, 120)}${hint}`,
+          });
+        }
+        const j = (await res.json()) as { data?: unknown[] };
+        const n = Array.isArray(j.data) ? j.data.length : 0;
+        const baseHint = looksMissingAppBasePath(baseUrl)
+          ? '（警告：根地址像缺少 /onetap，对话时也可能 404）'
+          : '';
         return NextResponse.json({
           success: true,
-          message: `Key 有效（同仓 Open API），已开通 ${ents.length} 个 OxAgent`,
+          message: `Open API 连通成功，当前 Key 已开通 ${n} 个 OxAgent${baseHint}`,
         });
       } catch (error) {
         return NextResponse.json({

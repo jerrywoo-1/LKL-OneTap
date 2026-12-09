@@ -1,0 +1,26 @@
+# 拉卡拉异步通知验签 — 指导类（不代收通知、不出站写操作）
+spec_version: '0.1'
+id: lakala-notify-verify
+version: 0.1.0
+display_name: 异步通知验签
+description: >-
+  对照开放平台文档核对异步通知报文字段与验签清单。
+  不代收通知，不回显密钥或证书原文。下单成功不等于支付成功。
+category: 渠道能力
+provider: 拉卡拉
+profile: agent_guidance
+connectors:
+  - lakala-open
+knowledge_domains:
+  - api-doc
+  - onboarding
+rag_mode: on_demand
+help_suggestions:
+  - 这笔通知报文签名失败怎么查？
+  - 帮我看一下这条支付通知该对哪些字段
+  - 下单成功了但没收到异步通知怎么办？
+runtime:
+  env: test
+  executor: none
+  max_amount_fen: 100
+tools: []

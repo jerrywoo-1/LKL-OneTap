@@ -432,7 +432,19 @@ export async function buildParamsFromToolDef(options: {
     }
     if (source.type === 'context') {
       const key = (source.contextKey || name) as keyof SkillContext;
-      const ctxVal = context?.[key];
+      const bag = context as Record<string, unknown> | null | undefined;
+      let ctxVal = context?.[key];
+      if (name === 'refund_amount') {
+        const spoken = bag?.refund_amount;
+        if (spoken !== undefined && spoken !== null && String(spoken) !== '') {
+          ctxVal = spoken as SkillContext[keyof SkillContext];
+        } else if (ctxVal === undefined || ctxVal === null || ctxVal === '') {
+          const original = bag?.total_amount;
+          if (original !== undefined && original !== null && String(original) !== '') {
+            ctxVal = original as SkillContext[keyof SkillContext];
+          }
+        }
+      }
       if (ctxVal !== undefined && ctxVal !== null && ctxVal !== '') {
         // refund_amount 等常要字符串
         if (name === 'refund_amount' || name === 'total_amount') {

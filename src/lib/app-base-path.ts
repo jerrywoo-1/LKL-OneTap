@@ -43,3 +43,45 @@ export function stripAppBasePath(pathname: string): string {
 export function appCookiePath(): string {
   return APP_BASE_PATH || '/';
 }
+
+/**
+ * 对外 Open API / MCP / curl 用的站点根 = Origin + 挂载前缀。
+ * 开发者平台渠道「OneTap API 根地址」应填这个值（例如 https://host/onetap），
+ * 再拼接 /api/v1/agents/chat。
+ */
+export function publicSiteBase(origin?: string): string {
+  const o = String(origin || '')
+    .trim()
+    .replace(/\/+$/, '');
+  if (!o) return APP_BASE_PATH || '';
+  return `${o}${APP_BASE_PATH}`;
+}
+
+/** 浏览器当前页面对外 API 根（含 /onetap）。SSR 回退占位。 */
+export function browserPublicSiteBase(): string {
+  if (typeof window === 'undefined') {
+    return publicSiteBase('https://<host>');
+  }
+  return publicSiteBase(window.location.origin);
+}
+
+/**
+ * 是否像「只填了 Origin、漏了默认挂载前缀」。
+ * 用于测连/报错提示；不在跨仓客户端里自动改写对方 base（对方 APP_BASE_PATH 可能不同）。
+ */
+export function looksMissingAppBasePath(baseUrl: string): boolean {
+  if (!APP_BASE_PATH) return false;
+  const u = String(baseUrl || '')
+    .trim()
+    .replace(/\/+$/, '');
+  if (!u) return false;
+  if (u.endsWith(APP_BASE_PATH) || u.includes(`${APP_BASE_PATH}/`)) {
+    return false;
+  }
+  try {
+    const parsed = new URL(u);
+    return parsed.pathname === '' || parsed.pathname === '/';
+  } catch {
+    return !u.includes(APP_BASE_PATH);
+  }
+}

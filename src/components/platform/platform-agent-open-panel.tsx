@@ -56,7 +56,8 @@ import {
   CollapsibleTrigger,
 } from '@/components/ui/collapsible';
 import { cn } from '@/lib/utils';
-import { apiPath } from '@/lib/app-base-path';
+import { apiPath, browserPublicSiteBase } from '@/lib/app-base-path';
+import { OpenApiEndpointBanner } from '@/components/platform/open-api-endpoint-banner';
 
 type UserExpertLite = {
   id: string;
@@ -138,8 +139,8 @@ async function copyText(text: string) {
 }
 
 function originBase() {
-  if (typeof window === 'undefined') return 'https://<host>';
-  return window.location.origin;
+  // 必须含挂载前缀（默认 /onetap），否则外部 curl 会打到错误路径
+  return browserPublicSiteBase();
 }
 
 /**
@@ -897,6 +898,10 @@ export function PlatformAgentOpenPanel({
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
+              <OpenApiEndpointBanner
+                path="/api/v1/agents/chat"
+                hint="站内试跑不经过此地址；外部渠道只填根地址，用 oxak_ 鉴权。根地址已含 /onetap。"
+              />
               {appsLoading ? (
                 <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -1022,7 +1027,8 @@ export function PlatformAgentOpenPanel({
               <div>
                 <CardTitle className="text-base">curl 示例</CardTitle>
                 <CardDescription>
-                  POST /api/v1/agents/chat · Authorization: Bearer oxak_…
+                  完整 URL 已含站点前缀（默认 /onetap）；开发者平台 base_url
+                  须填同一根地址，勿只填域名 Origin。
                 </CardDescription>
               </div>
               <Button
@@ -1043,7 +1049,7 @@ export function PlatformAgentOpenPanel({
           </Card>
 
           <p className="text-xs text-muted-foreground rounded-md border border-dashed px-3 py-2">
-            需要 Cursor 等 MCP 客户端时，请前往侧栏「MCP Servers」查看端点与配置。
+            需要 MCP 客户端接入时，请前往侧栏「MCP Servers」查看端点与配置。
             <Button
               type="button"
               variant="link"

@@ -2,7 +2,7 @@
 # 工具定义即原「API 配置」：主扫/被扫/查单/关单/撤销/退款均在本包内。
 spec_version: '0.1'
 id: lakala-scanpay
-version: 0.1.0
+version: 0.2.0
 display_name: 聚合扫码
 description: >-
   产品组 Skill：经拉卡拉开放平台连接器 完成主扫预下单、被扫付款、交易查询、关单、撤销、退款。
@@ -17,6 +17,7 @@ knowledge_domains:
 rag_mode: on_demand
 help_suggestions:
   - 帮我下一笔 1 分的支付宝主扫测试单
+  - 帮我下一笔 1 分的微信主扫测试单
   - 用付款码被扫收款 1 分
   - 查一下刚才那笔扫码交易
   - 把刚才未支付的主扫单关了
@@ -30,7 +31,7 @@ runtime:
   env: test
   executor: platform_debug
   max_amount_fen: 100
-  credentials_source: platform_debug_settings
+  credentials_source: user_default
 
 docs:
   - name: 聚合主扫
@@ -71,8 +72,8 @@ tools:
       merchant_no: { type: debug }
       term_no: { type: debug }
       out_trade_no: { type: generate, generate: out_trade_no }
-      account_type: { type: fixed, value: ALIPAY }
-      trans_type: { type: fixed, value: '41' }
+      account_type: { type: context, contextKey: account_type }
+      trans_type: { type: context, contextKey: trans_type }
       total_amount: { type: generate, generate: total_amount_default }
       location_info:
         type: fixed
@@ -212,7 +213,7 @@ tools:
       merchant_no: { type: debug }
       term_no: { type: debug }
       out_trade_no: { type: generate, generate: out_trade_no }
-      refund_amount: { type: context, contextKey: total_amount }
+      refund_amount: { type: context, contextKey: refund_amount }
       refund_reason: { type: fixed, value: OxAgent扫码体验退款 }
       origin_out_trade_no: { type: context, contextKey: out_trade_no }
       origin_trade_no: { type: context, contextKey: trade_no, optional: true }

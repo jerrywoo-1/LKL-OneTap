@@ -7,13 +7,35 @@ Skill 交易型能力仍走 `/api/v1/skills/…`（`oxsk_`）。
 
 请求日志记录调用方式（HTTP / MCP / 控制台）与回答阶段 token 用量（依赖模型网关是否返回 usage；拿不到则为空）。
 
+## 重要：Base URL 必须含挂载前缀
+
+OneTap 默认挂在 **`/onetap`**（`NEXT_PUBLIC_BASE_PATH`）。  
+开发者平台渠道「OneTap API 根地址」或环境变量 `OX_AGENT_BASE_URL` 应填：
+
+```text
+https://<host>/onetap
+# 本地示例
+http://localhost:5002/onetap
+```
+
+完整 Chat 地址 = 根地址 + `/api/v1/agents/chat`，例如：
+
+```text
+https://<host>/onetap/api/v1/agents/chat
+```
+
+**不要**只填 `https://<host>`：会 404 或打到同域名其他项目。  
+站内「开放 → Playground」试聊走登录态 `/api/agent-apps/{id}/chat`，**不验证** `oxak_` 与外部 base，试聊成功 ≠ 外部已配通。
+
 ## 主推：会话式 Chat（SSE）
 
 ```http
-POST /api/v1/agents/chat
+POST /onetap/api/v1/agents/chat
 Authorization: Bearer oxak_…
 Accept: text/event-stream
 ```
+
+（下表路径均相对于站点根；带默认前缀时前面还有 `/onetap`。）
 
 ```json
 {
@@ -50,12 +72,13 @@ Accept: text/event-stream
 
 1. 创建 OxAgent Open 应用并保存 `oxak_` Key  
 2. 开通至少一个已启用的 OxAgent  
-3. `POST /api/v1/agents/chat`，多轮带回 `session_id`  
-4. Agent / Cursor 可改用 MCP：`/api/v1/agents/mcp`
+3. 开发者平台配置 `base_url` = `https://<host>/onetap` + Key  
+4. `POST {base}/api/v1/agents/chat`，多轮带回 `session_id`  
+5. 也可经 MCP 接入：`{base}/api/v1/agents/mcp`
 
 ## 契约一览
 
-| 方法 | 路径 | 说明 |
+| 方法 | 路径（相对站点根） | 说明 |
 |------|------|------|
 | POST | `/api/v1/agents/chat` | **主推** SSE 会话 |
 | GET | `/api/v1/agents` | 当前 Key 已开通目录 |
@@ -69,7 +92,7 @@ Accept: text/event-stream
 {
   "mcpServers": {
     "ox-agents": {
-      "url": "https://<host>/api/v1/agents/mcp",
+      "url": "https://<host>/onetap/api/v1/agents/mcp",
       "headers": {
         "Authorization": "Bearer oxak_你的密钥"
       }

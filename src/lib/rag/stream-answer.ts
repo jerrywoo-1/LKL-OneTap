@@ -14,7 +14,7 @@ import {
 import {
   buildScenarioLockedAppendix,
   buildVerbatimBlocks,
-  formatHitCitation,
+  formatReferenceFooter,
   isGuideDocQuery,
   isScenarioOrIntegrationQuery,
   pickGuideHitsForSummarize,
@@ -130,7 +130,7 @@ function buildSystemPrompt(
     '3. API 参数类资料：请求参数用 Markdown 列表，每个字段独占一行。',
     '4. 禁止滥用加粗：默认不要用 **；字段名用行内代码 `field`，不要整句/逐词加粗。',
     '5. 资料没有的内容写「资料未覆盖」，不要编造；但资料已收录的路径/ID 禁止说「未收录/找不到」。',
-    '6. 文末用「参考：」列出知识标题；若资料含原文链接，写成可点击 Markdown 链接，禁止输出 u: 开头的内部 ID。',
+    '6. 文末用一行「参考：」列出知识标题，多项用「 · 」分隔（不要每条独占一行）；有原文链接写成 [标题](URL)，禁止输出 u: 开头的内部 ID。',
     '7. 若用户使用「它/这个接口」等指代，默认延续对话中最近讨论的接口，不要突然换题。',
     '8. 若用户问你能做什么：用自然语言介绍能力即可，不要突然输出某个接口的完整参数表。',
     '9. 若用户在问报错/原因/排查：直接解释可能原因与核对项；除非用户明确要参数，否则不要粘贴完整请求参数列表。',
@@ -283,7 +283,7 @@ async function streamGuideSummarizedAnswer(params: {
     '3. 提炼资料要点，使用 Markdown；类名、字段、路径须与资料一致，禁止臆造。',
     '4. 禁止滥用加粗：默认不要用 **；字段名用行内代码 `field`，不要整句/逐词加粗。',
     '5. 代码仅在资料有完整示例且与问题相关时给出，最多 1 段短示例。',
-    '6. 文末「参考：」写知识标题；有「来源:」URL 时写成 [标题](URL)，禁止输出 u: 内部 ID。',
+    '6. 文末用一行「参考：」写知识标题，多项用「 · 」分隔；有「来源:」URL 时写成 [标题](URL)，禁止输出 u: 内部 ID。',
     buildGroundingConstraint(extractQueryAnchors(question), guides),
     styleHint,
     ...layers.filter((l) => !l.startsWith('【人设】')),
@@ -364,11 +364,9 @@ async function streamGuideSummarizedAnswer(params: {
     messages,
   });
   await pipeOpenAiSseToEnqueue(upstream, enqueue);
-  const refs = guides
-    .map((h) => formatHitCitation(h).referenceLine)
-    .filter((line) => !/参考：u:/i.test(line));
-  if (refs.length > 0) {
-    enqueue({ content: `\n\n${refs.join('\n')}`, append: true });
+  const footer = formatReferenceFooter(guides);
+  if (footer) {
+    enqueue({ content: `\n\n${footer}`, append: true });
   }
 }
 
@@ -379,15 +377,48 @@ function appendGuideCitations(
   const body = text.trim();
   if (!body) return body;
   if (/参考：\s*\[/.test(body) || /https?:\/\//i.test(body.split('参考：')[1] || '')) {
-    // 已有可点链接则去掉可能混入的 u: 行
-    return body.replace(/\n?参考：\s*`?u:[a-f0-9]+`?/gi, '').trim();
+    // 已有可点链接则去掉可能混入的 u: 行；并把多行「参考：」收成一行
+    const cleaned = body.replace(/\n?参考：\s*`?u:[a-f0-9]+`?/gi, '').trim();
+    return compactReferenceLines(cleaned);
   }
-  const refs = guides
-    .map((h) => formatHitCitation(h).referenceLine)
-    .filter((line) => line && !/参考：`?u:/i.test(line));
-  if (refs.length === 0) return body.replace(/\n?参考：\s*`?u:[a-f0-9]+`?/gi, '').trim();
+  const footer = formatReferenceFooter(guides);
   const cleaned = body.replace(/\n?参考：\s*.+$/gim, '').trim();
-  return `${cleaned}\n\n${refs.join('\n')}`;
+  if (!footer) return cleaned;
+  return `${cleaned}\n\n${footer}`;
+}
+
+/** 把连续多行「参考：xxx」收成单行「参考：a · b」 */
+function compactReferenceLines(text: string): string {
+  const lines = text.split('\n');
+  const out: string[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!/^参考[：:]/.test(line.trim())) {
+      out.push(line);
+      i += 1;
+      continue;
+    }
+    const parts: string[] = [];
+    while (i < lines.length) {
+      const cur = lines[i].trim();
+      if (!cur) {
+        // 参考块内空行：若下一行仍是参考则跳过，否则结束
+        const next = lines[i + 1]?.trim() || '';
+        if (/^参考[：:]/.test(next)) {
+          i += 1;
+          continue;
+        }
+        break;
+      }
+      if (!/^参考[：:]/.test(cur)) break;
+      const body = cur.replace(/^参考[：:]\s*/, '').trim();
+      if (body && !parts.includes(body)) parts.push(body);
+      i += 1;
+    }
+    if (parts.length > 0) out.push(`参考：${parts.join(' · ')}`);
+  }
+  return out.join('\n').trim();
 }
 
 async function pipeOpenAiSseToEnqueue(

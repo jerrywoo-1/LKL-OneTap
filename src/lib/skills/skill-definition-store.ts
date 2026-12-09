@@ -14,6 +14,7 @@ import {
   resolveSkillConnectorPolicy,
   resolveSkillConnectors,
   seedCounterCheckoutDefinition,
+  seedLakalaNotifyVerifyDefinition,
   seedLakalaOpenInvokeDefinition,
   seedLakalaScanpayDefinition,
   seedLakalaSettleDefinition,
@@ -668,6 +669,12 @@ async function ensureSeeded(): Promise<Record<string, SkillDefinition>> {
       }
     }
   }
+
+  await upsertBuiltinGuidanceSeed(
+    map,
+    'lakala-notify-verify',
+    seedLakalaNotifyVerifyDefinition
+  );
 
   // 拉卡拉开放平台薄调用指引
   {

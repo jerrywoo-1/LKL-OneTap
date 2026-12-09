@@ -1,6 +1,8 @@
 /**
  * 开发者平台 → OneTap Ox：经 oxak_ Key 走 Open API（HTTP）。
- * 须配置渠道 base_url 或环境变量 OX_AGENT_BASE_URL（同仓验证可填本机 Origin，如 http://localhost:5001）。
+ * 须配置渠道 base_url 或环境变量 OX_AGENT_BASE_URL。
+ * 根地址须含 OneTap 挂载前缀（默认 https://host/onetap 或 http://localhost:5002/onetap），
+ * 客户端会再拼 /api/v1/agents/chat。
  */
 import type { HistoryItem } from '@/lib/rag/resolve-followup';
 import {
@@ -83,7 +85,7 @@ export function onetapRemoteMisconfigMessage(
 export function oxOpenMissingBaseUrlMessage(): string {
   return (
     '未配置 OneTap API 根地址：请在渠道「OneTap API 根地址」填写，或设置环境变量 OX_AGENT_BASE_URL' +
-    '（同仓验证可填本机 Origin，例如 http://localhost:5001）。进程内捷径已关闭。'
+    '（须含挂载前缀，例如 http://localhost:5002/onetap 或 https://host/onetap）。进程内捷径已关闭。'
   );
 }
 

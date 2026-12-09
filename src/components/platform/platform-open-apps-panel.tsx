@@ -154,7 +154,7 @@ export function PlatformOpenAppsPanel({ onGotoPlayground }: Props) {
 
   const [authOpen, setAuthOpen] = useState(false);
   const [authBundle, setAuthBundle] = useState<OpenBundle | null>(null);
-  const [authTab, setAuthTab] = useState<'skill' | 'agent'>('skill');
+  const [authTab, setAuthTab] = useState<'skill' | 'agent'>('agent');
   const [userSkills, setUserSkills] = useState<UserSkillLite[]>([]);
   const [userExperts, setUserExperts] = useState<UserExpertLite[]>([]);
   const [entitledSkills, setEntitledSkills] = useState<string[]>([]);
@@ -734,23 +734,23 @@ export function PlatformOpenAppsPanel({ onGotoPlayground }: Props) {
                             )}
                           />
                           <KeyRound className="h-3.5 w-3.5" />
-                          API Keys · Skill {skillActive} / 专家 {agentActive}
+                          API Keys · 专家 {agentActive} / Skill {skillActive}
                         </button>
                       </CollapsibleTrigger>
                       <CollapsibleContent className="space-y-3 pt-2">
                         {(
                           [
                             {
-                              kind: 'skill' as const,
-                              label: 'Skill（oxsk_）',
-                              appId: bundle.skill_app_id,
-                              keys: bundle.skill_keys,
-                            },
-                            {
                               kind: 'agent' as const,
                               label: '专家（oxak_）',
                               appId: bundle.agent_app_id,
                               keys: bundle.agent_keys,
+                            },
+                            {
+                              kind: 'skill' as const,
+                              label: 'Skill（oxsk_）',
+                              appId: bundle.skill_app_id,
+                              keys: bundle.skill_keys,
                             },
                           ] as const
                         ).map((block) => (
@@ -1016,27 +1016,9 @@ export function PlatformOpenAppsPanel({ onGotoPlayground }: Props) {
             <DialogTitle>请保存 API Key</DialogTitle>
           </DialogHeader>
           <p className="text-sm text-muted-foreground">
-            明文仅展示一次。Skill 接口用 oxsk_，专家接口用 oxak_。
+            明文仅展示一次。专家接口用 oxak_，Skill 接口用 oxsk_。
           </p>
           <div className="space-y-3">
-            {revealedKeys?.skill ? (
-              <div className="space-y-1">
-                <p className="text-xs font-medium">Skill Key</p>
-                <div className="flex items-center gap-2">
-                  <code className="flex-1 break-all rounded-md bg-muted px-2 py-2 text-xs">
-                    {revealedKeys.skill}
-                  </code>
-                  <Button
-                    type="button"
-                    size="icon"
-                    variant="outline"
-                    onClick={() => void copyText(revealedKeys.skill!)}
-                  >
-                    <Copy className="h-4 w-4" />
-                  </Button>
-                </div>
-              </div>
-            ) : null}
             {revealedKeys?.agent ? (
               <div className="space-y-1">
                 <p className="text-xs font-medium">专家 Key</p>
@@ -1049,6 +1031,24 @@ export function PlatformOpenAppsPanel({ onGotoPlayground }: Props) {
                     size="icon"
                     variant="outline"
                     onClick={() => void copyText(revealedKeys.agent!)}
+                  >
+                    <Copy className="h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+            {revealedKeys?.skill ? (
+              <div className="space-y-1">
+                <p className="text-xs font-medium">Skill Key</p>
+                <div className="flex items-center gap-2">
+                  <code className="flex-1 break-all rounded-md bg-muted px-2 py-2 text-xs">
+                    {revealedKeys.skill}
+                  </code>
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="outline"
+                    onClick={() => void copyText(revealedKeys.skill!)}
                   >
                     <Copy className="h-4 w-4" />
                   </Button>
@@ -1082,8 +1082,8 @@ export function PlatformOpenAppsPanel({ onGotoPlayground }: Props) {
             <div className="inline-flex rounded-lg border bg-muted/40 p-0.5">
               {(
                 [
-                  { id: 'skill' as const, label: 'Skill', Icon: Sparkles },
                   { id: 'agent' as const, label: '专家', Icon: Bot },
+                  { id: 'skill' as const, label: 'Skill', Icon: Sparkles },
                 ] as const
               ).map((tab) => (
                 <button

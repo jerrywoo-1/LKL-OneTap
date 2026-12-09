@@ -29,6 +29,114 @@ type AiMessageMarkdownProps = {
 const URL_ANCHOR_CLASS =
   'text-primary underline underline-offset-2 break-all hover:decoration-2';
 
+function isReferenceHeader(line: string): boolean {
+  return /^参考[：:]\s*/.test(line.trim());
+}
+
+/** 把粘在段末的「参考：」拆成独立块，便于收成脚注 */
+function normalizeReferenceBlocks(text: string): string {
+  let t = text
+    .replace(/([^\n\s])([ \t]*)(参考[：:])(\s*)$/gm, '$1\n\n$3$4')
+    .replace(/([。！？；.!?;])([ \t]*)(参考[：:])(\s*)\n/g, '$1\n\n$3$4\n');
+  // 段末「。参考：[a](u)[b](u)」→ 正文 / 参考行（链接之间补分隔）
+  t = t.replace(
+    /([^\n]*?)([。！？.!?]?)[ \t]*(参考[：:])[ \t]*((\[[^\]]+\]\([^)]+\)\s*){1,})$/gm,
+    (_m, head: string, punct: string, label: string, links: string) => {
+      const body = `${head}${punct || ''}`.trimEnd();
+      const joined = links
+        .trim()
+        .replace(/\)\s*\[/g, ') · [')
+        .trim();
+      return body ? `${body}\n\n${label}${joined}` : `${label}${joined}`;
+    }
+  );
+  return t;
+}
+
+function renderReferenceFooter(
+  key: number,
+  refBodies: string[],
+  parseInlineFn: (line: string) => React.ReactNode
+): React.ReactNode {
+  return (
+    <div
+      key={key}
+      className="mt-3 border-t border-border/50 pt-2 text-[12px] leading-snug text-muted-foreground"
+    >
+      <span className="mr-1.5 font-medium text-muted-foreground/75">参考</span>
+      <span className="inline">
+        {refBodies.map((body, idx) => (
+          <React.Fragment key={idx}>
+            {idx > 0 ? (
+              <span className="mx-1 text-muted-foreground/40" aria-hidden>
+                ·
+              </span>
+            ) : null}
+            <span
+              className={cn(
+                '[&_a]:text-[12px] [&_a]:font-normal [&_a]:leading-snug [&_a]:break-words',
+                '[&_a]:underline [&_a]:decoration-primary/30 [&_a]:underline-offset-2',
+                '[&_a]:hover:decoration-primary/70'
+              )}
+            >
+              {parseInlineFn(body)}
+            </span>
+          </React.Fragment>
+        ))}
+      </span>
+    </div>
+  );
+}
+
+function stripReferencePrefix(line: string): string {
+  return line.trim().replace(/^参考[：:]\s*/, '');
+}
+
+function looksLikeReferenceBullet(line: string): boolean {
+  const m = line.trim().match(/^[-*]\s+(.+)$/);
+  if (!m) return false;
+  const body = m[1].trim();
+  if (!body || body === '-') return false;
+  return true;
+}
+
+/** 参考块续行：链接 / 短标题；避免吞掉后面正文段落 */
+function looksLikeReferenceContinuation(line: string): boolean {
+  const t = line.trim();
+  if (!t) return false;
+  if (isReferenceHeader(t)) return true;
+  if (looksLikeReferenceBullet(t)) return true;
+  if (/^\[[^\]]+\]\([^)]*\)?/.test(t) || /^https?:\/\//i.test(t)) return true;
+  if (/^#{1,3}\s/.test(t) || /^```/.test(t) || /^>/.test(t)) return false;
+  if (/[。！？；]$/.test(t)) return false;
+  // 避免把下一条消息头像字母等噪声收进来
+  if (/^[A-Za-z0-9]$/.test(t)) return false;
+  return t.length > 0 && t.length <= 96;
+}
+
+/** 拼回被换行打断的 Markdown 链接：`[文](http…` + `/path)` */
+function joinBrokenMdLinks(parts: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    let cur = parts[i].trim();
+    while (
+      i + 1 < parts.length &&
+      /\[[^\]]+\]\([^)]*$/.test(cur) &&
+      !/\)\s*$/.test(cur)
+    ) {
+      i += 1;
+      cur = `${cur}${parts[i].trim()}`;
+    }
+    // 历史消息偶发缺协议：`[原文](o.lakala.com/...)` → 补 https://
+    cur = cur.replace(
+      /\]\((?!https?:\/\/|skill:\/\/|\/)((?:[\w-]+\.)+[\w.-]+\/[^)\s]*)\)/gi,
+      '](https://$1)'
+    );
+    if (cur) out.push(cur);
+  }
+  return out;
+}
+
 /** 表格：超过此数据行数则默认折叠 */
 const TABLE_COLLAPSE_ROWS = 6;
 /** 表格收起时预览行数 */
@@ -824,6 +932,48 @@ function parseMarkdownToElements(
       continue;
     }
 
+    // 文末引用：收成紧凑脚注，避免每条「参考：」占正文行高
+    if (isReferenceHeader(line)) {
+      flushList();
+      const rawParts: string[] = [];
+      const pushRaw = (raw: string) => {
+        const cleaned = raw.replace(/^[-*]\s+/, '').trim();
+        if (!cleaned || cleaned === '-') return;
+        for (const part of cleaned.split(/\s*·\s*/)) {
+          const t = part.trim();
+          if (t) rawParts.push(t);
+        }
+      };
+      pushRaw(stripReferencePrefix(line));
+      while (i + 1 < lines.length) {
+        const next = lines[i + 1];
+        if (!next.trim()) {
+          const after = lines[i + 2]?.trim() || '';
+          if (looksLikeReferenceContinuation(after)) {
+            i += 1;
+            continue;
+          }
+          break;
+        }
+        if (!looksLikeReferenceContinuation(next)) break;
+        i += 1;
+        pushRaw(
+          isReferenceHeader(next)
+            ? stripReferencePrefix(next)
+            : next.trim().replace(/^[-*]\s+/, '')
+        );
+      }
+      const refBodies = joinBrokenMdLinks(rawParts).filter(
+        (body, idx, arr) => body && arr.indexOf(body) === idx
+      );
+      if (refBodies.length === 0) {
+        // 空「参考：」不单独占位
+        continue;
+      }
+      elements.push(renderReferenceFooter(key++, refBodies, parseInlineFn));
+      continue;
+    }
+
     flushList();
     pushParagraph(line);
   }
@@ -889,7 +1039,9 @@ export function AiMessageMarkdown({
     const seenCardIds = new Set<string>();
     // 流式中不恢复，避免边生成边抖动；完成后修复塌缩换行
     // 流式中也做结构修复，避免标题/表格整段粘连到结束才突然重排
-    const source = demoteExcessiveBold(restoreCollapsedMarkdown(content));
+    const source = normalizeReferenceBlocks(
+      demoteExcessiveBold(restoreCollapsedMarkdown(content))
+    );
     return parseMarkdownToElements(source, isStreaming, {
       origin,
       skillId,

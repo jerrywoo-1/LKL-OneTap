@@ -36,7 +36,8 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
-import { apiPath } from '@/lib/app-base-path';
+import { apiPath, browserPublicSiteBase } from '@/lib/app-base-path';
+import { OpenApiEndpointBanner } from '@/components/platform/open-api-endpoint-banner';
 
 type CatalogTool = {
   id: string;
@@ -277,8 +278,7 @@ export function SkillOpenPlayground({ onGotoApps, onGotoMcp }: Props) {
     });
   }, [playableCatalog]);
 
-  const origin =
-    typeof window !== 'undefined' ? window.location.origin : 'https://your-host';
+  const origin = browserPublicSiteBase();
 
   const curlSample = useMemo(() => {
     const keyHint = activeKeyPrefix ? `${activeKeyPrefix}…` : 'oxsk_xxx';
@@ -413,7 +413,11 @@ export function SkillOpenPlayground({ onGotoApps, onGotoMcp }: Props) {
             </Button>
           </div>
         </CardHeader>
-        <CardContent>
+        <CardContent className="space-y-4">
+          <OpenApiEndpointBanner
+            path="/api/v1/skills/chat"
+            hint="外部用 oxsk_ 调根地址下的固定路径；站内 Playground 走登录态，不暴露明文 Key。"
+          />
           <div className="grid gap-4 lg:grid-cols-2">
             <div className="min-w-0">
               <Tabs value={tab} onValueChange={setTab}>
@@ -465,7 +469,7 @@ export function SkillOpenPlayground({ onGotoApps, onGotoMcp }: Props) {
                     <li>多轮带回同一 <code className="rounded bg-muted px-1">session_id</code>。</li>
                     <li>写操作若需确认，再发一条「确认」即可。</li>
                     <li>
-                      若走 MCP / Cursor，请到侧栏「MCP Servers」查看端点与配置（同一 APP & Keys）。
+                      若走 MCP，请到侧栏「MCP Servers」查看端点与配置（同一 APP & Keys）。
                       {onGotoMcp ? (
                         <button
                           type="button"
@@ -807,7 +811,7 @@ export function SkillOpenPlayground({ onGotoApps, onGotoMcp }: Props) {
                 {curlSample}
               </pre>
               <div className="rounded-md border border-dashed px-3 py-3 text-xs text-muted-foreground">
-                MCP 端点、工具清单与 Cursor 配置已迁至「MCP Servers」。
+                MCP 端点、工具清单与客户端配置已迁至「MCP Servers」。
                 {onGotoMcp ? (
                   <button
                     type="button"

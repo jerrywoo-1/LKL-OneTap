@@ -30,7 +30,8 @@ export function PlatformOpenApiPanel({
   onSectionChange,
   onKindChange,
 }: PlatformOpenApiPanelProps) {
-  const [surface, setSurface] = useState<AiCapabilityKind>(kindProp || 'skill');
+  /** 开放区默认专家面（与工具轨、Ox Open 主推一致） */
+  const [surface, setSurface] = useState<AiCapabilityKind>(kindProp || 'agent');
   const meta = sectionMeta(section === 'catalog' ? 'apps' : section);
   const surfaceKind = kindProp || surface;
 
@@ -60,7 +61,7 @@ export function PlatformOpenApiPanel({
   }
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-4">
+    <div className="mx-auto w-full min-w-0 max-w-6xl space-y-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 space-y-1">
           <h1 className="text-xl font-semibold tracking-tight">{meta.label}</h1>
@@ -73,8 +74,8 @@ export function PlatformOpenApiPanel({
         >
           {(
             [
-              { id: 'skill' as const, label: 'Skill', Icon: Sparkles },
               { id: 'agent' as const, label: '专家', Icon: Bot },
+              { id: 'skill' as const, label: 'Skill', Icon: Sparkles },
             ] as const
           ).map((tab) => {
             const active = surfaceKind === tab.id;
@@ -101,7 +102,7 @@ export function PlatformOpenApiPanel({
       </div>
 
       <p className="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">
-        应用已统一；此处仅切换调用面。Skill 用 oxsk_，专家用 oxak_（同一开放应用下各有一把）。
+        应用已统一；此处仅切换调用面。专家用 oxak_，Skill 用 oxsk_（同一开放应用下各有一把）。
       </p>
 
       {surfaceKind === 'agent' ? (

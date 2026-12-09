@@ -546,7 +546,9 @@ export function PlatformSkillsPanel({
   return (
     <div
       className={
-        hideHeader ? 'w-full space-y-6' : 'mx-auto w-full max-w-6xl space-y-6'
+        hideHeader
+          ? 'w-full min-w-0 space-y-6'
+          : 'mx-auto w-full min-w-0 max-w-6xl space-y-6'
       }
     >
       {!hideHeader ? (
@@ -778,9 +780,9 @@ export function PlatformSkillsPanel({
       ) : null}
 
       {section === 'logs' ? (
-        <Card>
+        <Card className="min-w-0 overflow-hidden">
           <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 space-y-0">
-            <div>
+            <div className="min-w-0">
               <CardTitle className="text-base">请求日志</CardTitle>
               <CardDescription>按应用查看对客 Skill Invoke / Confirm 历史</CardDescription>
             </div>
@@ -830,81 +832,120 @@ export function PlatformSkillsPanel({
                 暂无请求日志。用 API Key 调用 Invoke 后将显示于此。
               </div>
             ) : (
-              <div className="space-y-3">
-                <div className="rounded-md border overflow-x-auto">
-                  <Table>
+              <div className="min-w-0 space-y-3">
+                <div className="min-w-0 overflow-hidden rounded-md border">
+                  <Table className="w-full table-fixed">
                     <TableHeader>
                       <TableRow>
-                        <TableHead>时间</TableHead>
-                        <TableHead>应用</TableHead>
-                        <TableHead>方式</TableHead>
-                        <TableHead>Skill / 工具</TableHead>
+                        <TableHead className="w-[9rem]">时间</TableHead>
+                        <TableHead className="w-[6.5rem]">应用</TableHead>
+                        <TableHead className="w-[3.5rem]">方式</TableHead>
+                        <TableHead className="w-[28%]">Skill / 工具</TableHead>
                         <TableHead>状态</TableHead>
-                        <TableHead>Tokens</TableHead>
-                        <TableHead>耗时</TableHead>
+                        <TableHead className="w-[4rem]">Tokens</TableHead>
+                        <TableHead className="w-[4.5rem]">耗时</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {logs.map((row) => (
-                        <TableRow key={row.id}>
-                          <TableCell className="text-xs whitespace-nowrap">
-                            {row.created_at}
-                          </TableCell>
-                          <TableCell className="text-xs">
-                            <div className="font-medium">
-                              {row.app_name ||
-                                apps.find((a) => a.id === row.app_id)?.name ||
-                                `应用`}
-                            </div>
-                            <div className="font-mono text-[10px] text-muted-foreground">
-                              {row.app_code ||
-                                apps.find((a) => a.id === row.app_id)?.app_id ||
-                                `#${row.app_id}`}
-                            </div>
-                          </TableCell>
-                          <TableCell className="text-xs">
-                            {formatOpenInvocationVia(row.via)}
-                          </TableCell>
-                          <TableCell className="text-xs">
-                            <div className="font-mono">{row.skill_id}</div>
-                            <div className="text-muted-foreground">
-                              {row.tool_id} · {row.api_id}
-                            </div>
-                          </TableCell>
-                          <TableCell>
-                            <Badge
-                              variant="secondary"
-                              className={
-                                row.ok
-                                  ? 'bg-emerald-500/15 text-emerald-700'
-                                  : row.status === 'needs_confirm'
-                                    ? 'bg-amber-500/15 text-amber-800'
-                                    : undefined
-                              }
-                            >
-                              {row.status}
-                              {row.code ? ` · ${row.code}` : ''}
-                            </Badge>
-                            {row.message ? (
-                              <p className="mt-0.5 text-[10px] text-muted-foreground line-clamp-1">
-                                {row.message}
-                              </p>
-                            ) : null}
-                          </TableCell>
-                          <TableCell className="tabular-nums text-xs">
-                            {row.total_tokens != null ? (
-                              <span title={`prompt ${row.prompt_tokens ?? '—'} · completion ${row.completion_tokens ?? '—'}`}>
-                                {row.total_tokens}
-                              </span>
-                            ) : (
-                              '—'
-                            )}
-                          </TableCell>
-                          <TableCell className="tabular-nums text-xs">
-                            {row.duration_ms != null ? `${row.duration_ms}ms` : '—'}
-                          </TableCell>
-                        </TableRow>
-                      ))}
+                      {logs.map((row) => {
+                        const appName =
+                          row.app_name ||
+                          apps.find((a) => a.id === row.app_id)?.name ||
+                          '应用';
+                        const appCode =
+                          row.app_code ||
+                          apps.find((a) => a.id === row.app_id)?.app_id ||
+                          `#${row.app_id}`;
+                        const toolLine = [row.tool_id, row.api_id]
+                          .filter(Boolean)
+                          .join(' · ');
+                        return (
+                          <TableRow key={row.id}>
+                            <TableCell className="truncate text-xs tabular-nums">
+                              {row.created_at}
+                            </TableCell>
+                            <TableCell className="min-w-0 text-xs">
+                              <div
+                                className="truncate font-medium"
+                                title={appName}
+                              >
+                                {appName}
+                              </div>
+                              <div
+                                className="truncate font-mono text-[10px] text-muted-foreground"
+                                title={String(appCode)}
+                              >
+                                {appCode}
+                              </div>
+                            </TableCell>
+                            <TableCell className="truncate text-xs">
+                              {formatOpenInvocationVia(row.via)}
+                            </TableCell>
+                            <TableCell className="min-w-0 text-xs">
+                              <div
+                                className="truncate font-mono"
+                                title={row.skill_id || undefined}
+                              >
+                                {row.skill_id || '—'}
+                              </div>
+                              {toolLine ? (
+                                <div
+                                  className="truncate text-muted-foreground"
+                                  title={toolLine}
+                                >
+                                  {toolLine}
+                                </div>
+                              ) : null}
+                            </TableCell>
+                            <TableCell className="min-w-0">
+                              <div className="flex min-w-0 flex-col gap-0.5">
+                                <Badge
+                                  variant="secondary"
+                                  className={
+                                    row.ok
+                                      ? 'w-fit max-w-full truncate bg-emerald-500/15 text-emerald-700'
+                                      : row.status === 'needs_confirm'
+                                        ? 'w-fit max-w-full truncate bg-amber-500/15 text-amber-800'
+                                        : 'w-fit max-w-full truncate'
+                                  }
+                                  title={
+                                    row.code
+                                      ? `${row.status} · ${row.code}`
+                                      : row.status
+                                  }
+                                >
+                                  {row.status}
+                                  {row.code ? ` · ${row.code}` : ''}
+                                </Badge>
+                                {row.message ? (
+                                  <p
+                                    className="truncate text-[10px] text-muted-foreground"
+                                    title={row.message}
+                                  >
+                                    {row.message}
+                                  </p>
+                                ) : null}
+                              </div>
+                            </TableCell>
+                            <TableCell className="tabular-nums text-xs">
+                              {row.total_tokens != null ? (
+                                <span
+                                  title={`prompt ${row.prompt_tokens ?? '—'} · completion ${row.completion_tokens ?? '—'}`}
+                                >
+                                  {row.total_tokens}
+                                </span>
+                              ) : (
+                                '—'
+                              )}
+                            </TableCell>
+                            <TableCell className="tabular-nums text-xs">
+                              {row.duration_ms != null
+                                ? `${row.duration_ms}ms`
+                                : '—'}
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
                     </TableBody>
                   </Table>
                 </div>

@@ -800,7 +800,7 @@ export function seedCounterCheckoutDefinition(): SkillDefinition {
     kind: 'assembled',
     template: 'counter-checkout',
     source: 'imported_package',
-    version: '0.2.0',
+    version: '0.3.0',
     logo: '',
     enabled: true,
     published: false,
@@ -835,7 +835,7 @@ export function seedCounterCheckoutDefinition(): SkillDefinition {
         api_id: 'counter_order_create',
         api_path: '/api/v3/ccss/counter/order/special_create',
         side_effect: 'write',
-        require_confirm: false,
+        require_confirm: true,
         triggers: [
           '下一笔',
           '来一笔',
@@ -918,7 +918,7 @@ export function seedCounterCheckoutDefinition(): SkillDefinition {
           out_refund_no: { type: 'generate', generate: 'out_refund_no' },
           refund_amount: {
             type: 'context',
-            contextKey: 'total_amount',
+            contextKey: 'refund_amount',
           },
           refund_reason: { type: 'fixed', value: 'OxAgent收银台体验退款' },
           origin_out_order_no: {
@@ -1221,11 +1221,12 @@ export function seedLakalaScanpayDefinition(): SkillDefinition {
     rag_mode: 'on_demand',
     kind: 'assembled',
     source: 'imported_package',
-    version: '0.1.0',
+    version: '0.2.0',
     logo: '',
     enabled: true,
     published: false,
     env: 'test',
+    credentials_source: 'user_default',
     max_amount_fen: 100,
     agent: {
       runtime: 'workflow',
@@ -1237,7 +1238,7 @@ export function seedLakalaScanpayDefinition(): SkillDefinition {
       'connector_id: lakala-open',
       '',
       '【产品组】聚合扫码（labs 主扫/被扫）。',
-      '【主扫】默认 account_type=ALIPAY、trans_type=41（NATIVE）；返回 qr_code。',
+      '【主扫】account_type 跟用户原话：微信=WECHAT，支付宝=ALIPAY，云闪付=UQRCODEPAY；未说明默认 ALIPAY。trans_type 未说明用 41（NATIVE），小程序 71，公众号/JSAPI 51。必须把 qr_code 展示给用户。',
       '【被扫】必须提供 auth_code（付款码）；支付中可查单，超时可撤销。',
       '【约束】测试环境；金额 ≤ max_amount_fen；写操作需确认；location_info 必送。',
       '【边界】收银台 URL 用 counter-checkout；对账用 recon-download-center。',
@@ -1270,8 +1271,8 @@ export function seedLakalaScanpayDefinition(): SkillDefinition {
           merchant_no: { type: 'debug' },
           term_no: { type: 'debug' },
           out_trade_no: { type: 'generate', generate: 'out_trade_no' },
-          account_type: { type: 'fixed', value: 'ALIPAY' },
-          trans_type: { type: 'fixed', value: '41' },
+          account_type: { type: 'context', contextKey: 'account_type' },
+          trans_type: { type: 'context', contextKey: 'trans_type' },
           total_amount: { type: 'generate', generate: 'total_amount_default' },
           location_info: { type: 'fixed', value: locationInfo },
           subject: { type: 'fixed', value: 'OxAgent扫码体验单' },
@@ -1413,7 +1414,7 @@ export function seedLakalaScanpayDefinition(): SkillDefinition {
           out_trade_no: { type: 'generate', generate: 'out_trade_no' },
           refund_amount: {
             type: 'context',
-            contextKey: 'total_amount',
+            contextKey: 'refund_amount',
           },
           refund_reason: { type: 'fixed', value: 'OxAgent扫码体验退款' },
           origin_out_trade_no: {
@@ -1926,6 +1927,37 @@ function guidanceSkillBase(
   };
 }
 
+/** 异步通知验签：只对照报文和清单，不代收、不出站 */
+export function seedLakalaNotifyVerifyDefinition(): SkillDefinition {
+  return guidanceSkillBase({
+    id: 'lakala-notify-verify',
+    displayName: '异步通知验签',
+    description:
+      '对照开放平台文档核对异步通知报文字段与验签清单。不代收通知，不回显密钥。下单成功不等于支付成功。',
+    category: '渠道能力',
+    provider: '拉卡拉',
+    connectors: ['lakala-open'],
+    knowledge_domains: ['api-doc', 'onboarding'],
+    rag_mode: 'on_demand',
+    help_suggestions: [
+      '这笔通知报文签名失败怎么查？',
+      '帮我看一下这条支付通知该对哪些字段',
+      '下单成功了但没收到异步通知怎么办？',
+    ],
+    instructions: [
+      'connector_id: lakala-open',
+      '',
+      '你是拉卡拉开放平台异步通知验签助手。',
+      '不代收通知，不发起支付或退款，不回显私钥、证书或完整签名原文。',
+      '下单成功不等于支付成功；没有通知或查单结果时不要说已经支付成功。',
+      '有报文时按文档对齐订单号、金额、状态，字段名保持原文。',
+      '验签失败按顺序核对：证书与环境是否一致、body 是否被改写、notify_url 是否按文档应答。',
+      '资料未覆盖处写「资料未覆盖」。要查单时引导改用 counter-checkout 或 lakala-scanpay。',
+      '密钥问题引导去「工具 → 连接器 → 拉卡拉开放平台」。',
+    ].join('\n'),
+  });
+}
+
 /** 拉卡拉开放平台薄调用 / 联调指引（非业务闭环） */
 export function seedLakalaOpenInvokeDefinition(): SkillDefinition {
   return guidanceSkillBase({
@@ -1955,6 +1987,7 @@ export function seedLakalaOpenInvokeDefinition(): SkillDefinition {
       '- 收银台收单 → counter-checkout',
       '不要假装本 Skill 能自动跑完对账或支付闭环。',
       '问文档/字段时按需检索 api-doc、onboarding；密钥问题引导去「工具 → 连接器 → 拉卡拉开放平台」。测/产由凭证组合的开发参数 env 决定。',
+      '用户贴异步通知报文要验签时，改用 lakala-notify-verify；不要在本 Skill 里回显密钥或假装已验签。',
     ].join('\n'),
   });
 }

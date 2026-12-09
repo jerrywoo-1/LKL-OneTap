@@ -38,11 +38,19 @@ function restoreGluedHeadings(text: string): string {
 
   t = t.replace(
     /(^|[^#\n])(#{1,3})(?!#)([^\s#])/gm,
-    (_m, pre: string, hashes: string, next: string) =>
-      `${pre}\n\n${hashes} ${next}`
+    (m, pre: string, hashes: string, next: string) => {
+      // 勿把 URL hash 当成标题：https://host/#/path 、host#section
+      if (/[A-Za-z0-9/._~-]/.test(pre) && /[A-Za-z0-9/_-]/.test(next)) {
+        return m;
+      }
+      return `${pre}\n\n${hashes} ${next}`;
+    }
   );
 
-  t = t.replace(/(^|[^#\n])(#{1,3})(?!#)[ \t]+/gm, '$1\n\n$2 ');
+  t = t.replace(/(^|[^#\n])(#{1,3})(?!#)[ \t]+/gm, (m, pre: string, hashes: string) => {
+    if (/[A-Za-z0-9/._~-]/.test(pre)) return m;
+    return `${pre}\n\n${hashes} `;
+  });
   t = t.replace(/(#{1,3})[ \t]{2,}/g, '$1 ');
   return t;
 }

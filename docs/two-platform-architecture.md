@@ -112,7 +112,7 @@
 ## 7. 开发者如何调用 OneTap Ox
 
 1. **OneTap**：开放 → OxAgents → APP & Keys，新建应用（如「开发者平台」），保存 `oxak_`；**entitlement 只开通应对开发者暴露的 OxAgent**。  
-2. **开发者平台**：系统设置 → Agent 渠道 → 新建 **「OneTap Ox（Open API）」**（`ox_open`），填入 `oxak_`；**必须**填写 OneTap Origin（或环境变量 `OX_AGENT_BASE_URL`）。同仓验证可填本机 Origin（如 `http://localhost:5001`），**不再支持**空 base 进程内捷径。  
+2. **开发者平台**：系统设置 → Agent 渠道 → 新建 **「OneTap Ox（Open API）」**（`ox_open`），填入 `oxak_`；**必须**填写 OneTap API 根地址（或环境变量 `OX_AGENT_BASE_URL`），**须含挂载前缀**（如 `http://localhost:5002/onetap` / `https://host/onetap`），**不再支持**空 base 进程内捷径。  
 3. **对话**：站内助手选该渠道 → `smart-chat` 走 HTTP `/api/v1/agents/chat`（Key + entitlement）；也可直接 HTTP / MCP。  
 4. **调试执行**：走 OneTap Skill；试跑凭证与对客凭证均在 OneTap 维护（见 §7.1），**不读**开发者平台调试参数。  
 5. **文档更新**：开发者发布 API → OneTap `api-doc` 重索引。  

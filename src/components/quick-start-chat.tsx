@@ -3227,10 +3227,10 @@ export function QuickStartChat({
               type="button"
               variant="ghost"
               className={cn(
-                'tap-once-btn h-8 min-w-0 flex-1 justify-start gap-2 rounded-lg px-2.5 text-sm font-medium',
-                messages.length === 0
-                  ? 'bg-muted text-foreground'
-                  : 'text-foreground'
+                // 始终带底色：原先仅 messages.length===0 时才有 bg-muted，切到有消息会话后像「底色丢失」
+                'tap-once-btn h-8 min-w-0 flex-1 justify-start gap-2 rounded-lg bg-muted px-2.5 text-sm font-medium text-foreground hover:bg-muted/80',
+                messages.length === 0 &&
+                  'bg-primary/10 text-primary hover:bg-primary/15'
               )}
               onClick={handleNewSession}
               disabled={isLoading}

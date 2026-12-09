@@ -132,7 +132,7 @@
 
 | 项 | 约定 |
 |----|------|
-| Base | `OX_AGENT_BASE_URL` 或渠道 `base_url`（如 `https://ai.example.com`） |
+| Base | `OX_AGENT_BASE_URL` 或渠道 `base_url`（须含前缀，如 `https://ai.example.com/onetap`） |
 | 鉴权 | `Authorization: Bearer oxak_…`（Agent）/ `oxsk_…`（Skill） |
 | 主接口 | `POST /api/v1/agents/chat`（SSE）、`GET /api/v1/agents`；Skill 见 `docs/skill-open-api.md` |
 | 本仓实现 | `src/lib/onetap-remote-client.ts`；**禁止**空 base 进程内捷径 |

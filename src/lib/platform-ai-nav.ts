@@ -13,7 +13,8 @@ export type AiSectionKey = (typeof AI_SECTION_KEYS)[number];
 export type AiSkillSection = AiSectionKey;
 
 /** 能力类型：Skill 交易编排 / OxAgent 知识问答（后端契约仍分域） */
-export const AI_CAPABILITY_KINDS = ['skill', 'agent'] as const;
+/** 开放区能力面顺序：专家优先（与工具轨、Ox Open 主推一致） */
+export const AI_CAPABILITY_KINDS = ['agent', 'skill'] as const;
 export type AiCapabilityKind = (typeof AI_CAPABILITY_KINDS)[number];
 
 /** 对接区子页（不含能力市场；顺序：密钥 → 试跑 → MCP → 日志） */
@@ -60,16 +61,16 @@ export const AI_MARKET_ITEMS: ReadonlyArray<{
   pathSegment: 'skills' | 'agents';
 }> = [
   {
-    kind: 'skill',
-    label: '技能',
-    description: '自然语言组参并发起开放平台请求',
-    pathSegment: 'skills',
-  },
-  {
     kind: 'agent',
     label: '专家',
     description: '知识库问答（SSE）',
     pathSegment: 'agents',
+  },
+  {
+    kind: 'skill',
+    label: '技能',
+    description: '自然语言组参并发起开放平台请求',
+    pathSegment: 'skills',
   },
 ];
 
@@ -134,7 +135,7 @@ export type AiNavGroupKey = (typeof AI_NAV_GROUPS)[number]['key'];
 export type AiNavGroupKeyLegacy = AiNavGroupKey | 'skills' | 'agents' | 'open';
 
 export const DEFAULT_AI_NAV_GROUP: AiNavGroupKey = 'market';
-export const DEFAULT_AI_CAPABILITY_KIND: AiCapabilityKind = 'skill';
+export const DEFAULT_AI_CAPABILITY_KIND: AiCapabilityKind = 'agent';
 export const DEFAULT_AI_SKILL_SECTION: AiSectionKey = 'catalog';
 export const DEFAULT_AI_SECTION: AiSectionKey = 'catalog';
 
