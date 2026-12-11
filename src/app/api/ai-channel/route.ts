@@ -83,6 +83,84 @@ function labelByCode(code: string): { channel_name: string; remark: string } | u
   return AI_CHANNEL_LABEL_DEFAULTS.find((r) => r.channel_code === code);
 }
 
+/** 运营已移除的 Agent channel_code；种子初始化不再种回 */
+const AGENT_REMOVED_CONFIG_KEY = 'ox_ai_channel_removed';
+
+async function ensureSystemConfigForAgentRemoved(): Promise<void> {
+  const conn = await getMysqlConnection();
+  try {
+    await conn.execute(`
+      CREATE TABLE IF NOT EXISTS system_config (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        config_key VARCHAR(100) NOT NULL UNIQUE,
+        config_value MEDIUMTEXT,
+        config_type VARCHAR(50) DEFAULT 'text',
+        description VARCHAR(255),
+        is_encrypted BOOLEAN DEFAULT FALSE,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_config_key (config_key)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+  } finally {
+    conn.release();
+  }
+}
+
+async function loadAgentRemovedIds(): Promise<string[]> {
+  await ensureSystemConfigForAgentRemoved();
+  const conn = await getMysqlConnection();
+  try {
+    const [rows] = await conn.execute<RowDataPacket[]>(
+      'SELECT config_value FROM system_config WHERE config_key = ? LIMIT 1',
+      [AGENT_REMOVED_CONFIG_KEY]
+    );
+    const raw = rows?.[0]?.config_value;
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(String(raw)) as { ids?: unknown };
+      if (!Array.isArray(parsed?.ids)) return [];
+      return parsed.ids.map((id) => String(id || '').trim()).filter(Boolean);
+    } catch {
+      return [];
+    }
+  } finally {
+    conn.release();
+  }
+}
+
+async function saveAgentRemovedIds(ids: string[]): Promise<void> {
+  await ensureSystemConfigForAgentRemoved();
+  const unique = [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
+  const conn = await getMysqlConnection();
+  try {
+    await conn.execute(
+      `INSERT INTO system_config (config_key, config_value, config_type, description, is_encrypted)
+       VALUES (?, ?, 'json', ?, 0)
+       ON DUPLICATE KEY UPDATE config_value = VALUES(config_value), updated_at = CURRENT_TIMESTAMP`,
+      [
+        AGENT_REMOVED_CONFIG_KEY,
+        JSON.stringify({ ids: unique }),
+        '已移除的 AI Agent channel_code（含种子墓碑）',
+      ]
+    );
+  } finally {
+    conn.release();
+  }
+}
+
+async function markAgentRemoved(channelCode: string): Promise<void> {
+  const ids = await loadAgentRemovedIds();
+  if (ids.includes(channelCode)) return;
+  await saveAgentRemovedIds([...ids, channelCode]);
+}
+
+async function clearAgentRemoved(channelCode: string): Promise<void> {
+  const ids = await loadAgentRemovedIds();
+  if (!ids.includes(channelCode)) return;
+  await saveAgentRemovedIds(ids.filter((id) => id !== channelCode));
+}
+
 // 默认配置（数据库不可用时使用）
 /** 初始化种子：home_ai 由管理员在「AI Agent」中新建；此处仅保留 doc_ai 占位 */
 const DEFAULT_CHANNELS: AIChannelConfig[] = [
@@ -126,7 +204,9 @@ async function initAIChannelTable(): Promise<{ success: boolean; message: string
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='AI渠道配置表'
       `);
 
+    const removed = new Set(await loadAgentRemovedIds());
     for (const channel of DEFAULT_CHANNELS) {
+      if (removed.has(channel.channel_code)) continue;
       await conn.execute(
         `INSERT INTO ai_channel_config (channel_code, channel_name, channel_type, provider, is_enabled, is_default, priority, config_values, remark) 
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) 
@@ -169,10 +249,19 @@ export async function GET(request: NextRequest) {
     
     const channels = await listAiChannels(channelType || undefined);
     const sanitized = channels.map((ch) => sanitizeChannelForResponse(ch));
+    const removed = await loadAgentRemovedIds();
+    const present = new Set(channels.map((ch) => ch.channel_code));
+    const restorable = DEFAULT_CHANNELS.filter(
+      (seed) => removed.includes(seed.channel_code) && !present.has(seed.channel_code)
+    ).map((seed) => ({
+      channel_code: seed.channel_code,
+      channel_name: seed.channel_name,
+    }));
 
     return NextResponse.json({
       success: true,
       data: sanitized,
+      restorable,
       providerSchemas: AI_AGENT_PROVIDER_SCHEMAS,
       providers: AI_AGENT_PROVIDER_META,
       schemas: AI_AGENT_PROVIDER_SCHEMAS,
@@ -184,6 +273,7 @@ export async function GET(request: NextRequest) {
       data: DEFAULT_CHANNELS.map((ch) =>
         sanitizeChannelForResponse({ ...ch, provider: 'lakala' })
       ),
+      restorable: [],
       providerSchemas: AI_AGENT_PROVIDER_SCHEMAS,
       providers: AI_AGENT_PROVIDER_META,
       schemas: AI_AGENT_PROVIDER_SCHEMAS,
@@ -286,11 +376,67 @@ export async function POST(request: NextRequest) {
         if (!rows[0]) {
           return NextResponse.json({ success: false, message: 'Agent 不存在' }, { status: 404 });
         }
+        // 写墓碑，避免 init 种子再次种回（与连接器 / Skill 一致）
+        await markAgentRemoved(channel_code);
         await conn.execute('DELETE FROM ai_channel_config WHERE channel_code = ?', [channel_code]);
       } finally {
         conn.release();
       }
-      return NextResponse.json({ success: true, message: '已删除' });
+      return NextResponse.json({
+        success: true,
+        message: '已移除（不会自动种回；系统种子可稍后恢复）',
+      });
+    }
+
+    if (op === 'restore') {
+      const channel_code = String(body.channel_code || '').trim();
+      if (!channel_code) {
+        return NextResponse.json({ success: false, message: '缺少 channel_code' }, { status: 400 });
+      }
+      const seed = DEFAULT_CHANNELS.find((row) => row.channel_code === channel_code);
+      if (!seed) {
+        return NextResponse.json(
+          { success: false, message: '该 Agent 不是系统种子，无法从预置恢复' },
+          { status: 400 }
+        );
+      }
+      await clearAgentRemoved(channel_code);
+      const existing = await getAiChannelByCode(channel_code);
+      if (existing) {
+        return NextResponse.json({
+          success: true,
+          message: '已从预置恢复',
+          data: sanitizeChannelForResponse(existing),
+        });
+      }
+      const conn = await getMysqlConnection();
+      try {
+        await conn.execute(
+          `INSERT INTO ai_channel_config (channel_code, channel_name, channel_type, provider, is_enabled, is_default, priority, config_values, remark)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            seed.channel_code,
+            seed.channel_name,
+            seed.channel_type,
+            seed.channel_code === 'lakala_ai' || seed.channel_code.startsWith('lakala_')
+              ? 'lakala'
+              : 'coze',
+            seed.is_enabled ? 1 : 0,
+            seed.is_default ? 1 : 0,
+            seed.priority,
+            JSON.stringify(seed.config_values),
+            seed.remark,
+          ]
+        );
+      } finally {
+        conn.release();
+      }
+      const restored = await getAiChannelByCode(channel_code);
+      return NextResponse.json({
+        success: true,
+        message: '已从预置恢复',
+        data: restored ? sanitizeChannelForResponse(restored) : null,
+      });
     }
 
     if (op === 'update_meta') {

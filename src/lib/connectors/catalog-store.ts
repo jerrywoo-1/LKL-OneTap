@@ -54,6 +54,87 @@ type CatalogRow = RowDataPacket & {
 
 let ensurePromise: Promise<void> | null = null;
 
+/** 运营已移除的连接器 id；seed 不再种回（含系统预置） */
+const CONNECTOR_REMOVED_CONFIG_KEY = 'ox_connector_catalog_removed';
+
+async function ensureSystemConfigTableForRemoved(): Promise<void> {
+  const conn = await getMysqlConnection();
+  try {
+    await conn.execute(`
+      CREATE TABLE IF NOT EXISTS system_config (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        config_key VARCHAR(100) NOT NULL UNIQUE,
+        config_value MEDIUMTEXT,
+        config_type VARCHAR(50) DEFAULT 'text',
+        description VARCHAR(255),
+        is_encrypted BOOLEAN DEFAULT FALSE,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_config_key (config_key)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+  } finally {
+    conn.release();
+  }
+}
+
+async function loadConnectorRemovedIds(): Promise<string[]> {
+  await ensureSystemConfigTableForRemoved();
+  const conn = await getMysqlConnection();
+  try {
+    const [rows] = await conn.execute<RowDataPacket[]>(
+      'SELECT config_value FROM system_config WHERE config_key = ? LIMIT 1',
+      [CONNECTOR_REMOVED_CONFIG_KEY]
+    );
+    const raw = rows?.[0]?.config_value;
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(String(raw)) as { ids?: unknown };
+      if (!Array.isArray(parsed?.ids)) return [];
+      return parsed.ids
+        .map((id) => String(id || '').trim())
+        .filter((id) => Boolean(id) && isConnectorId(id));
+    } catch {
+      return [];
+    }
+  } finally {
+    conn.release();
+  }
+}
+
+async function saveConnectorRemovedIds(ids: string[]): Promise<void> {
+  await ensureSystemConfigTableForRemoved();
+  const unique = [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
+  const conn = await getMysqlConnection();
+  try {
+    await conn.execute(
+      `INSERT INTO system_config (config_key, config_value, config_type, description, is_encrypted)
+       VALUES (?, ?, 'json', ?, 0)
+       ON DUPLICATE KEY UPDATE config_value = VALUES(config_value), updated_at = CURRENT_TIMESTAMP`,
+      [
+        CONNECTOR_REMOVED_CONFIG_KEY,
+        JSON.stringify({ ids: unique }),
+        '已移除的连接器目录 id（含系统预置墓碑）',
+      ]
+    );
+  } finally {
+    conn.release();
+  }
+}
+
+async function markConnectorRemoved(id: string): Promise<void> {
+  const ids = await loadConnectorRemovedIds();
+  if (ids.includes(id)) return;
+  await saveConnectorRemovedIds([...ids, id]);
+}
+
+async function clearConnectorRemoved(id: string): Promise<void> {
+  const ids = await loadConnectorRemovedIds();
+  if (!ids.includes(id)) return;
+  await saveConnectorRemovedIds(ids.filter((x) => x !== id));
+}
+
+
 const SHUIDI_AUTH: ConnectorAuthField[] = [
   {
     key: 'api_key',
@@ -207,6 +288,31 @@ function keyApplyOf(id: string): string | null {
 
 function categoryOf(id: string): string | null {
   return normalizeConnectorCategory(CONNECTOR_SEED_CATEGORIES[id]);
+}
+
+function seedInsertParams(
+  seed: SeedRow
+): Array<string | number | null> {
+  return [
+    seed.id,
+    seed.name,
+    seed.summary,
+    seed.kind,
+    seed.adapter,
+    seed.transport_label,
+    seed.endpoint_url,
+    seed.key_apply_url,
+    seed.category,
+    seed.provider,
+    seed.stdio ? JSON.stringify(seed.stdio) : null,
+    JSON.stringify(seed.auth_fields),
+    seed.default_capabilities.length
+      ? JSON.stringify(seed.default_capabilities)
+      : null,
+    seed.is_system ? 1 : 0,
+    seed.is_published ? 1 : 0,
+    seed.sort_order,
+  ];
 }
 
 function providerOf(id: string): string | null {
@@ -725,6 +831,7 @@ async function syncTextinOfficialAuth(
 }
 
 async function seedIfEmpty(): Promise<void> {
+  const removed = new Set(await loadConnectorRemovedIds());
   const conn = await getMysqlConnection();
   try {
     const [rows] = await conn.execute<RowDataPacket[]>(
@@ -733,31 +840,13 @@ async function seedIfEmpty(): Promise<void> {
     const count = Number((rows?.[0] as { c?: number } | undefined)?.c || 0);
     if (count > 0) {
       for (const seed of SEEDS) {
+        if (removed.has(seed.id)) continue;
         await conn.execute(
           `INSERT IGNORE INTO ox_connector_catalog
            (id, name, summary, kind, adapter, transport_label, endpoint_url, key_apply_url, category, provider, stdio_json,
             auth_fields_json, default_capabilities_json, is_system, is_published, sort_order)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [
-            seed.id,
-            seed.name,
-            seed.summary,
-            seed.kind,
-            seed.adapter,
-            seed.transport_label,
-            seed.endpoint_url,
-            seed.key_apply_url,
-            seed.category,
-            seed.provider,
-            seed.stdio ? JSON.stringify(seed.stdio) : null,
-            JSON.stringify(seed.auth_fields),
-            seed.default_capabilities.length
-              ? JSON.stringify(seed.default_capabilities)
-              : null,
-            seed.is_system ? 1 : 0,
-            seed.is_published ? 1 : 0,
-            seed.sort_order,
-          ]
+          seedInsertParams(seed)
         );
       }
       await syncSeedKeyApplyUrls(conn);
@@ -768,31 +857,13 @@ async function seedIfEmpty(): Promise<void> {
       return;
     }
     for (const seed of SEEDS) {
+      if (removed.has(seed.id)) continue;
       await conn.execute(
         `INSERT INTO ox_connector_catalog
          (id, name, summary, kind, adapter, transport_label, endpoint_url, key_apply_url, category, provider, stdio_json,
           auth_fields_json, default_capabilities_json, is_system, is_published, sort_order)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          seed.id,
-          seed.name,
-          seed.summary,
-          seed.kind,
-          seed.adapter,
-          seed.transport_label,
-          seed.endpoint_url,
-          seed.key_apply_url,
-          seed.category,
-          seed.provider,
-          seed.stdio ? JSON.stringify(seed.stdio) : null,
-          JSON.stringify(seed.auth_fields),
-          seed.default_capabilities.length
-            ? JSON.stringify(seed.default_capabilities)
-            : null,
-          seed.is_system ? 1 : 0,
-          seed.is_published ? 1 : 0,
-          seed.sort_order,
-        ]
+        seedInsertParams(seed)
       );
     }
   } finally {
@@ -979,6 +1050,7 @@ export async function createRemoteMcpConnector(input: {
   const category = normalizeConnectorCategory(input.category);
   const provider = normalizeConnectorProvider(input.provider);
 
+  await clearConnectorRemoved(input.id);
   const conn = await getMysqlConnection();
   try {
     const [exists] = await conn.execute<RowDataPacket[]>(
@@ -1186,13 +1258,57 @@ export async function countUsedConnectorCategories(): Promise<
 export async function deleteConnectorCatalog(id: string): Promise<void> {
   const current = await getConnectorCatalog(id);
   if (!current) throw new Error('连接器不存在');
-  if (current.isSystem) throw new Error('系统连接器不能删除，可改为下架');
+  // 系统预置也可移除：写墓碑，避免 seedIfEmpty 再次种回
+  await markConnectorRemoved(id);
   const conn = await getMysqlConnection();
   try {
     await conn.execute('DELETE FROM ox_connector_catalog WHERE id = ?', [id]);
   } finally {
     conn.release();
   }
+}
+
+/** 代码种子里可恢复、且当前已在墓碑中的预置连接器 */
+export async function listRestorableConnectorSeeds(): Promise<
+  Array<{ id: string; name: string }>
+> {
+  await ensureConnectorCatalogTables();
+  const removed = await loadConnectorRemovedIds();
+  if (removed.length === 0) return [];
+  const removedSet = new Set(removed);
+  return SEEDS.filter((seed) => removedSet.has(seed.id)).map((seed) => ({
+    id: seed.id,
+    name: seed.name,
+  }));
+}
+
+/** 从代码种子恢复已移除的连接器（清墓碑并 INSERT） */
+export async function restoreConnectorCatalogSeed(id: string): Promise<ConnectorCatalogRecord> {
+  if (!isConnectorId(id)) throw new Error('未知连接器');
+  const seed = SEEDS.find((row) => row.id === id);
+  if (!seed) throw new Error('该 id 不是系统预置连接器，无法从种子恢复');
+
+  await ensureConnectorCatalogTables();
+  await clearConnectorRemoved(id);
+
+  const existing = await getConnectorCatalog(id);
+  if (existing) return existing;
+
+  const conn = await getMysqlConnection();
+  try {
+    await conn.execute(
+      `INSERT INTO ox_connector_catalog
+       (id, name, summary, kind, adapter, transport_label, endpoint_url, key_apply_url, category, provider, stdio_json,
+        auth_fields_json, default_capabilities_json, is_system, is_published, sort_order)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      seedInsertParams(seed)
+    );
+  } finally {
+    conn.release();
+  }
+  const restored = await getConnectorCatalog(id);
+  if (!restored) throw new Error('恢复失败');
+  return restored;
 }
 
 export function secretKeysOf(record: ConnectorCatalogRecord): string[] {

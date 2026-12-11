@@ -17,6 +17,7 @@ import {
   isWorkbuddyHostedUrl,
   resolveSkillHtmlFromCatalog,
 } from '@/lib/skills/package-html-link';
+import { prettyPrintJsonFenceBody } from '@/lib/pretty-print-json-fence';
 import { cn } from '@/lib/utils';
 
 type AiMessageMarkdownProps = {
@@ -688,14 +689,16 @@ function renderChatCodeBlock(
   lang: string,
   options?: { streaming?: boolean }
 ) {
-  const { language, title } = mapMarkdownCodeLanguage(lang);
-  const lineCount = Math.max(1, code.split('\n').length);
-  const charCount = code.length;
   const streaming = Boolean(options?.streaming);
+  // 仅闭合围栏做 JSON 美化；流式未闭合保持原文，避免边生成边抖动
+  const displayCode = streaming ? code : prettyPrintJsonFenceBody(code, lang);
+  const { language, title } = mapMarkdownCodeLanguage(lang);
+  const lineCount = Math.max(1, displayCode.split('\n').length);
+  const charCount = displayCode.length;
   const blockTitle = streaming ? `${title} · 生成中…` : title;
   const block = (
     <CodeBlock
-      code={code}
+      code={displayCode}
       language={language}
       title={blockTitle}
       className="w-full"

@@ -6,8 +6,10 @@ import {
   getSkillDefinition,
   listEnabledSkillOptions,
   listPublishedSkillCatalog,
+  listRestorableSkillSeeds,
   listSkillDefinitions,
   patchSkillDefinition,
+  restoreSkillDefinition,
 } from '@/lib/skills/skill-definition-store';
 import { filterByAgentSkillScope } from '@/lib/ai-agent-skill-scope';
 import { resolveAgentSkillScopeForChannel } from '@/lib/ai-agent-skill-scope-server';
@@ -216,6 +218,7 @@ export async function GET(request: NextRequest) {
       page: 1,
       pageSize: 20,
     });
+    const restorable = await listRestorableSkillSeeds();
     return NextResponse.json({
       success: true,
       data: {
@@ -224,6 +227,7 @@ export async function GET(request: NextRequest) {
         total: paged.total,
         page: paged.page,
         pageSize: paged.pageSize,
+        restorable,
       },
     });
   } catch (error) {
@@ -279,9 +283,36 @@ export async function POST(request: NextRequest) {
       }
       try {
         await deleteSkillDefinition(skillId);
-        return NextResponse.json({ success: true });
+        return NextResponse.json({
+          success: true,
+          message: '已移除（不会自动种回；系统预置可稍后恢复）',
+        });
       } catch (e) {
-        const msg = e instanceof Error ? e.message : '删除失败';
+        const msg = e instanceof Error ? e.message : '移除失败';
+        return NextResponse.json({ success: false, message: msg }, { status: 400 });
+      }
+    }
+
+    if (action === 'restore') {
+      const skillId = typeof body.skillId === 'string' ? body.skillId : '';
+      if (!skillId) {
+        return NextResponse.json({ success: false, message: '缺少 skillId' }, { status: 400 });
+      }
+      try {
+        const restored = await restoreSkillDefinition(skillId);
+        if (!restored) {
+          return NextResponse.json(
+            { success: false, message: '恢复失败：种子未写入' },
+            { status: 400 }
+          );
+        }
+        return NextResponse.json({
+          success: true,
+          data: restored,
+          message: '已从预置恢复',
+        });
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : '恢复失败';
         return NextResponse.json({ success: false, message: msg }, { status: 400 });
       }
     }

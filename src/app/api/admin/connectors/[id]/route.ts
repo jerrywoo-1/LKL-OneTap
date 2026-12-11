@@ -124,11 +124,14 @@ export async function DELETE(
       return NextResponse.json({ success: false, message: '未知连接器' }, { status: 404 });
     }
     await deleteConnectorCatalog(id);
-    return NextResponse.json({ success: true, message: '已删除' });
+    return NextResponse.json({
+      success: true,
+      message: '已移除（不会自动种回；系统预置可稍后恢复）',
+    });
   } catch (error) {
     console.error('[admin/connectors/id DELETE]', error);
     return NextResponse.json(
-      { success: false, message: publicErrorMessage(error, '删除失败') },
+      { success: false, message: publicErrorMessage(error, '移除失败') },
       { status: 400 }
     );
   }

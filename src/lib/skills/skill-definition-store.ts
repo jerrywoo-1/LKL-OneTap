@@ -1933,15 +1933,68 @@ export async function deleteSkillDefinition(skillId: string): Promise<boolean> {
   const map = await ensureSeeded();
   const def = map[skillId];
   if (!def) return false;
-  if (def.kind === 'template' || def.kind === 'artifact') {
-    throw new Error('系统预置 Skill 不可删除，可停用');
-  }
-  // 写入墓碑，避免 ensureSeeded 再次把内置/仓库种子种回来
+  // 写入墓碑（含 artifact/template 系统预置），避免 ensureSeeded 再次种回
   markSkillRemoved(skillId);
   delete map[skillId];
   await writeRawMap(map);
   await deleteSkillPackage(skillId);
   return true;
+}
+
+/** 代码/仓库种子里已知、且已在墓碑中的 Skill */
+export async function listRestorableSkillSeeds(): Promise<
+  Array<{ id: string; displayName: string }>
+> {
+  await ensureSeeded();
+  const removed = [...storeRemovedIds];
+  if (removed.length === 0) return [];
+  const catalog = listBuiltinSkillSeedCatalog();
+  return catalog.filter((row) => removed.includes(row.id));
+}
+
+/**
+ * 从预置种子恢复已移除的 Skill：清墓碑后再次 ensureSeeded。
+ */
+export async function restoreSkillDefinition(
+  skillId: string
+): Promise<SkillDefinition | null> {
+  const catalog = listBuiltinSkillSeedCatalog();
+  if (!catalog.some((row) => row.id === skillId)) {
+    throw new Error('该 id 不是系统预置 Skill，无法从种子恢复');
+  }
+  // 先读库对齐墓碑，再清除并落盘，最后 ensureSeeded 种回
+  const map = await ensureSeeded();
+  clearSkillRemoved(skillId);
+  await writeRawMap(map);
+  const next = await ensureSeeded();
+  return next[skillId] || null;
+}
+
+/** 内置种子一览（用于恢复列表；与 ensureSeeded 覆盖范围对齐） */
+function listBuiltinSkillSeedCatalog(): Array<{ id: string; displayName: string }> {
+  return [
+    seedCounterCheckoutDefinition(),
+    seedLakalaOpenInvokeDefinition(),
+    seedReconDownloadCenterDefinition(),
+    seedLakalaScanpayDefinition(),
+    seedLakalaSettleDefinition(),
+    seedLakalaSplitDefinition(),
+    seedLedgerOrderSplitDefinition(),
+    seedLedgerBalanceSplitDefinition(),
+    seedLedgerOnboardingDefinition(),
+    seedSpreadsheetHtmlReportDefinition(),
+    seedSpreadsheetQaDefinition(),
+    seedSpreadsheetCompareReportDefinition(),
+    seedLinkReaderDefinition(),
+    seedMerchantDueDiligenceDefinition(),
+    seedMerchantLicenseOcrDefinition(),
+    seedChannelAlipayDemoDefinition(),
+    seedChannelUnionpayDemoDefinition(),
+    seedMerchantRiskScreenDefinition(),
+    seedYeepayYopGuideDefinition(),
+    seedSpecialIndustryPreReviewDefinition(),
+    seedLakalaNotifyVerifyDefinition(),
+  ].map((def) => ({ id: def.id, displayName: def.displayName }));
 }
 
 function parseParamExample(example: unknown): unknown {

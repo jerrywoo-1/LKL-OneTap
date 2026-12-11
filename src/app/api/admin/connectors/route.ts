@@ -5,7 +5,9 @@ import { publicErrorMessage } from '@/lib/api-error-response';
 import {
   createRemoteMcpConnector,
   listConnectorCatalog,
+  listRestorableConnectorSeeds,
   normalizeAuthFields,
+  restoreConnectorCatalogSeed,
 } from '@/lib/connectors/catalog-store';
 
 export const runtime = 'nodejs';
@@ -25,6 +27,11 @@ const createSchema = z.object({
   sort_order: z.number().int().optional(),
 });
 
+const restoreSchema = z.object({
+  action: z.literal('restore'),
+  id: z.string().trim().min(2).max(64),
+});
+
 export async function GET() {
   try {
     await requireAdmin();
@@ -32,8 +39,11 @@ export async function GET() {
     return handleAuthError(error);
   }
   try {
-    const data = await listConnectorCatalog();
-    return NextResponse.json({ success: true, data });
+    const [data, restorable] = await Promise.all([
+      listConnectorCatalog(),
+      listRestorableConnectorSeeds(),
+    ]);
+    return NextResponse.json({ success: true, data, restorable });
   } catch (error) {
     console.error('[admin/connectors GET]', error);
     return NextResponse.json(
@@ -51,6 +61,15 @@ export async function POST(request: NextRequest) {
   }
   try {
     const body = await request.json();
+    const restoreParsed = restoreSchema.safeParse(body);
+    if (restoreParsed.success) {
+      const data = await restoreConnectorCatalogSeed(restoreParsed.data.id);
+      return NextResponse.json({
+        success: true,
+        data,
+        message: '已从预置恢复',
+      });
+    }
     const parsed = createSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(

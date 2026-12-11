@@ -476,14 +476,14 @@ export function SkillDetailPanel({ skillId, onBack }: Props) {
       });
       const data = await res.json();
       if (!data.success) {
-        toast.error(data.message || '删除失败');
+        toast.error(data.message || '移除失败');
         return;
       }
-      toast.success('已删除');
+      toast.success(data.message || '已移除');
       setDeleteOpen(false);
       onBack();
     } catch {
-      toast.error('删除失败');
+      toast.error('移除失败');
     } finally {
       setDeleting(false);
     }
@@ -623,7 +623,8 @@ export function SkillDetailPanel({ skillId, onBack }: Props) {
   const isPackageSkill = isImported || hasPackage;
   /** 仅遗留无包组装保留「定义」可编辑；标准包工具改 skill.yaml */
   const showDefinitionTab = !isGuidance && !isPackageSkill;
-  const canDelete = def.kind === 'assembled';
+  /** 统一可移除（含系统预置 artifact）；写墓碑后不会自动种回 */
+  const canDelete = true;
   /** 仅拉卡拉编排包可单工具冒烟；指导/MCP 类走对话验证 */
   const canTry =
     def.tools.length > 0 &&
@@ -732,7 +733,7 @@ export function SkillDetailPanel({ skillId, onBack }: Props) {
               onClick={() => setDeleteOpen(true)}
             >
               <Trash2 className="mr-1.5 h-3.5 w-3.5" />
-              删除
+              移除
             </Button>
           ) : null}
           <Button type="button" size="sm" disabled={saving} onClick={() => void save()}>
@@ -1604,9 +1605,9 @@ export function SkillDetailPanel({ skillId, onBack }: Props) {
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>确认删除 Skills？</AlertDialogTitle>
+            <AlertDialogTitle>确认移除 Skills？</AlertDialogTitle>
             <AlertDialogDescription>
-              将永久删除 Skills「{def.displayName}」（{def.id}），此操作不可恢复。
+              将移除 Skills「{def.displayName}」（{def.id}）。移除后不会自动种回；系统预置可在列表「从预置恢复」。仅临时隐藏请改用停用/下架。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -1622,7 +1623,7 @@ export function SkillDetailPanel({ skillId, onBack }: Props) {
               {deleting ? (
                 <Loader2 className="mr-1 h-4 w-4 animate-spin" />
               ) : null}
-              确认删除
+              确认移除
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

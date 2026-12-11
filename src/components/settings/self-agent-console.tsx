@@ -406,8 +406,8 @@ export function SelfAgentConsole({
           title={surface === 'settings' ? 'Agent 渠道' : '场景专家（SubAgent）'}
           description={
             surface === 'settings'
-              ? '扣子 / 拉卡拉 / OneTap Ox（Open API）。调用 OneTap 请填 oxak_ Key，不要在此运营场景专家本体。'
-              : '仅管理本平台场景专家 / SubAgent（人设、模型、知识、技能）。外部系统用 Open API 渠道调用。'
+              ? '扣子 / 拉卡拉 / OneTap Ox（Open API）。调用 OneTap 请填 oxak_ Key，不要在此运营场景专家本体。可移除（不会自动种回），系统种子可「从预置恢复」；仅临时隐藏请用禁用。'
+              : '仅管理本平台场景专家 / SubAgent（人设、模型、知识、技能）。外部系统用 Open API 渠道调用。可移除（不会自动种回），系统种子可「从预置恢复」；仅临时隐藏请用禁用。'
           }
           icon={
             <MessageSquare className="h-5 w-5 text-blue-600 dark:text-blue-400" />

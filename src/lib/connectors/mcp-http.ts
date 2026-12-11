@@ -24,18 +24,30 @@ export type RemoteMcpSession = {
 
 const PROTOCOL_CANDIDATES = ['2025-03-26', '2024-11-05'];
 
-/** 天眼查等网关对 `/mcp/` 尾斜杠直接 404，统一去掉 pathname 尾部 `/` */
+/** 仅这些主机对 `/mcp/` 尾斜杠不兼容（如天眼查）；水滴等需要保留尾 `/` */
+const STRIP_TRAILING_SLASH_HOSTS = new Set(['mcp.tianyancha.com']);
+
+/**
+ * 归一化远程 MCP URL。
+ * 默认保留 pathname 尾斜杠（水滴 `…/mcp/` 去斜杠会 307）；
+ * 仅对已知不兼容尾斜杠的网关去掉。
+ */
 export function normalizeRemoteMcpUrl(raw: string): string {
   const trimmed = String(raw || '').trim();
   if (!trimmed) return trimmed;
   try {
     const url = new URL(trimmed);
-    if (url.pathname.length > 1 && url.pathname.endsWith('/')) {
+    const host = url.hostname.toLowerCase();
+    if (
+      STRIP_TRAILING_SLASH_HOSTS.has(host) &&
+      url.pathname.length > 1 &&
+      url.pathname.endsWith('/')
+    ) {
       url.pathname = url.pathname.replace(/\/+$/, '');
     }
     return url.toString();
   } catch {
-    return trimmed.replace(/\/+$/, '');
+    return trimmed;
   }
 }
 
@@ -196,28 +208,36 @@ export async function connectRemoteMcp(options: {
           },
         },
       });
-      if (!init.sessionId) {
-        throw new Error(
-          'MCP initialize 未返回 Mcp-Session-Id；请确认端点为官方 Streamable HTTP 地址（天眼查应为 https://mcp.tianyancha.com/mcp）'
-        );
-      }
+      // 天眼查等会回 Mcp-Session-Id；水滴等可无 Session 仍能 tools/list
+      const sessionId = init.sessionId;
       await postRpc({
         url: endpointUrl,
         authHeaders,
-        sessionId: init.sessionId,
+        sessionId,
         timeoutMs,
         body: { jsonrpc: '2.0', method: 'notifications/initialized' },
       }).catch(() => null);
 
       let nextId = 2;
-      const sessionId = init.sessionId;
-      const listed = await postRpc({
-        url: endpointUrl,
-        authHeaders,
-        sessionId,
-        timeoutMs,
-        body: { jsonrpc: '2.0', id: nextId++, method: 'tools/list', params: {} },
-      });
+      let listed;
+      try {
+        listed = await postRpc({
+          url: endpointUrl,
+          authHeaders,
+          sessionId,
+          timeoutMs,
+          body: { jsonrpc: '2.0', id: nextId++, method: 'tools/list', params: {} },
+        });
+      } catch (listError) {
+        const detail =
+          listError instanceof Error ? listError.message : String(listError);
+        if (!sessionId) {
+          throw new Error(
+            `MCP initialize 未返回 Mcp-Session-Id，且 tools/list 失败（${endpointUrl}）：${detail}`
+          );
+        }
+        throw listError;
+      }
       const tools = toolsFromResult(listed.message?.result);
       const listedNames = new Set(tools.map((tool) => tool.name));
 

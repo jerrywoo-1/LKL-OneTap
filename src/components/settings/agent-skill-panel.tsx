@@ -1,10 +1,9 @@
 'use client';
 
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
 import {
   Card,
@@ -21,6 +20,16 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import {
   Dialog,
   DialogContent,
@@ -45,21 +54,18 @@ import {
 import { cn } from '@/lib/utils';
 import type { SkillDefinition } from '@/lib/skills/skill-definition';
 import {
-  ChevronDown,
   Loader2,
   RefreshCw,
   Search,
   Sparkles,
   Tags,
-  SlidersHorizontal,
   Settings2,
   History,
+  RotateCcw,
   Upload,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { SkillLogo } from '@/components/chat/skill-logo';
-import { SkillCategoryField } from '@/components/settings/skill-category-field';
-import { IsvProviderField } from '@/components/settings/isv-provider-field';
 import { SkillPackageBrowser } from '@/components/settings/skill-package-browser';
 import { TaxonomyCategoryManageDialog } from '@/components/settings/taxonomy-category-manage-dialog';
 import type { SkillPackageFileNode } from '@/lib/skills/skill-package-storage';
@@ -132,8 +138,15 @@ const SKILL_LIST_PAGE_SIZE_DEFAULT = 20;
 
 export function AgentSkillPanel({ onOpenSkillDetail }: AgentSkillPanelProps = {}) {
   const [loading, setLoading] = useState(true);
-  const [savingId, setSavingId] = useState<string | null>(null);
   const [skills, setSkills] = useState<SkillAdminRow[]>([]);
+  const [restorable, setRestorable] = useState<
+    Array<{ id: string; displayName: string }>
+  >([]);
+  const [restoreTarget, setRestoreTarget] = useState<{
+    id: string;
+    displayName: string;
+  } | null>(null);
+  const [restoreBusy, setRestoreBusy] = useState(false);
   const [recent, setRecent] = useState<InvocationRow[]>([]);
   const [invPage, setInvPage] = useState(1);
   const [invPageSize, setInvPageSize] = useState(20);
@@ -253,8 +266,6 @@ export function AgentSkillPanel({ onOpenSkillDetail }: AgentSkillPanelProps = {}
     }
   }, []);
 
-  const [quickConfigId, setQuickConfigId] = useState<string | null>(null);
-
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -267,12 +278,40 @@ export function AgentSkillPanel({ onOpenSkillDetail }: AgentSkillPanelProps = {}
         return;
       }
       setSkills((data.data?.skills || []) as SkillAdminRow[]);
+      setRestorable(
+        (data.data?.restorable || []) as Array<{ id: string; displayName: string }>
+      );
     } catch {
       setError('加载 Skills 管理数据失败');
     } finally {
       setLoading(false);
     }
   }, []);
+
+  const confirmRestore = async () => {
+    if (!restoreTarget) return;
+    setRestoreBusy(true);
+    try {
+      const res = await fetch(apiPath('/api/skills'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'restore', skillId: restoreTarget.id }),
+      });
+      const data = await res.json();
+      if (!data.success) {
+        toast.error(data.message || '恢复失败');
+        return;
+      }
+      toast.success(data.message || '已从预置恢复');
+      setRestoreTarget(null);
+      await load();
+    } catch {
+      toast.error('恢复失败');
+    } finally {
+      setRestoreBusy(false);
+    }
+  };
 
   const loadInvocations = useCallback(
     async (opts?: { page?: number }) => {
@@ -359,35 +398,6 @@ export function AgentSkillPanel({ onOpenSkillDetail }: AgentSkillPanelProps = {}
       hasDelivery,
     };
   }, [skills, invSkillFilter]);
-
-  const patchSkill = async (
-    skillId: string,
-    patch: Record<string, unknown>,
-    successMsg?: string
-  ) => {
-    setSavingId(skillId);
-    try {
-      const res = await fetch(apiPath('/api/skills'), {
-        method: 'PATCH',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ skillId, ...patch }),
-      });
-      const data = await res.json();
-      if (!data.success) {
-        toast.error(data.message || '保存失败');
-        return;
-      }
-      toast.success(successMsg || '已保存');
-      await load();
-    } catch {
-      toast.error('保存失败');
-    } finally {
-      setSavingId(null);
-    }
-  };
-
-
 
   const openSkillDetail = (row: SkillAdminRow) => {
     if (onOpenSkillDetail) {
@@ -509,6 +519,29 @@ export function AgentSkillPanel({ onOpenSkillDetail }: AgentSkillPanelProps = {}
                   <Tags className="h-3.5 w-3.5 mr-1.5" />
                   分类管理
                 </Button>
+                {restorable.length > 0 ? (
+                  <Select
+                    onValueChange={(id) => {
+                      const hit = restorable.find((item) => item.id === id);
+                      if (hit) setRestoreTarget(hit);
+                    }}
+                  >
+                    <SelectTrigger className="h-8 w-auto min-w-[9rem] gap-1 text-xs">
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <SelectValue placeholder="从预置恢复" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {restorable.map((item) => (
+                        <SelectItem key={item.id} value={item.id}>
+                          {item.displayName}
+                          <span className="ml-1 font-mono text-[10px] text-muted-foreground">
+                            {item.id}
+                          </span>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                ) : null}
                 <Button type="button" size="sm" variant="secondary" onClick={openImport}>
                   <Upload className="h-3.5 w-3.5 mr-1.5" />
                   上传包
@@ -542,7 +575,8 @@ export function AgentSkillPanel({ onOpenSkillDetail }: AgentSkillPanelProps = {}
               <CardTitle className="text-base">Skills 列表</CardTitle>
               <CardDescription>
                 统一标准包规范：工具与剧本在 skill.yaml / SKILL.md；连接器声明
-                connectors。拉卡拉等仅为连接器之一。「对话可选 / 对客上架」见快捷配置。
+                connectors。拉卡拉等仅为连接器之一。「对话可选 / 对客上架」见快捷配置。预置
+                Skill 可移除（不会自动种回），也可「从预置恢复」；仅临时隐藏请停用/下架。
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
@@ -618,273 +652,114 @@ export function AgentSkillPanel({ onOpenSkillDetail }: AgentSkillPanelProps = {}
                 </div>
               </div>
 
-              {skills.length === 0 ? (
-                <p className="text-sm text-muted-foreground py-8 text-center border border-dashed rounded-lg">
-                  暂无 Skills，请「上传包」导入标准 Skill（含 skill.yaml + connectors）
-                </p>
-              ) : filteredSkills.length === 0 ? (
-                <p className="rounded-lg border border-dashed py-8 text-center text-sm text-muted-foreground">
-                  无匹配 Skills，请调整搜索或筛选条件。
-                </p>
-              ) : (
-                <>
-                <div className="overflow-x-auto rounded-lg border bg-card">
-                  <Table className="table-fixed w-full">
-                    <TableHeader>
+              <div className="overflow-x-auto rounded-lg border bg-card">
+                <Table className="min-w-[640px]">
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="min-w-[220px]">Skills</TableHead>
+                      <TableHead className="w-[100px]">分类</TableHead>
+                      <TableHead className="w-[88px]">状态</TableHead>
+                      <TableHead className="min-w-[140px]">备注</TableHead>
+                      <TableHead className="w-[88px] text-right">操作</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {loading ? (
                       <TableRow>
-                        <TableHead className="w-[42%]">Skills</TableHead>
-                        <TableHead className="w-[100px]">分类</TableHead>
-                        <TableHead className="w-[100px]">提供商</TableHead>
-                        <TableHead className="w-[110px]">类型</TableHead>
-                        <TableHead className="w-[120px] text-right">操作</TableHead>
+                        <TableCell
+                          colSpan={5}
+                          className="h-24 text-center text-muted-foreground"
+                        >
+                          加载中…
+                        </TableCell>
                       </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {pagedSkills.map((skill) => {
-                        const busy = savingId === skill.id;
-                        const quickOpen = quickConfigId === skill.id;
-                        return (
-                          <Fragment key={skill.id}>
-                            <TableRow>
-                              <TableCell className="max-w-0 align-top">
-                                <div className="min-w-0 flex items-start gap-2.5">
-                                  <SkillLogo
-                                    logo={skill.definition?.logo}
-                                    displayName={skill.displayName}
-                                    id={skill.id}
-                                    sizeClassName="h-9 w-9 shrink-0"
-                                  />
-                                  <div className="min-w-0 flex-1 overflow-hidden space-y-0.5">
-                                    <div className="font-medium text-sm flex flex-wrap items-center gap-1.5">
-                                      <span className="truncate max-w-full">
-                                        {skill.displayName}
-                                      </span>
-                                      <Badge
-                                        variant="secondary"
-                                        className={cn(
-                                          'font-normal shrink-0',
-                                          skill.config.enabled
-                                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                                            : 'bg-slate-500/15 text-slate-600'
-                                        )}
-                                      >
-                                        {skill.config.enabled
-                                          ? '对话可选'
-                                          : '对话关闭'}
-                                      </Badge>
-                                      {skill.config.published ? (
-                                        <Badge
-                                          variant="secondary"
-                                          className="font-normal shrink-0 bg-sky-500/15 text-sky-700 dark:text-sky-300"
-                                        >
-                                          已上架
-                                        </Badge>
-                                      ) : null}
-                                    </div>
-                                    <p className="text-xs text-muted-foreground font-mono truncate">
-                                      {skill.id}
-                                    </p>
-                                    {skill.description ? (
-                                      <p
-                                        className="text-xs text-muted-foreground truncate"
-                                        title={skill.description}
-                                      >
-                                        {skill.description}
-                                      </p>
-                                    ) : null}
-                                  </div>
-                                </div>
-                              </TableCell>
-                              <TableCell className="align-top">
-                                <span className="text-xs text-muted-foreground">
-                                  {normalizeSkillCategory(skill.category) || '—'}
+                    ) : skills.length === 0 ? (
+                      <TableRow>
+                        <TableCell
+                          colSpan={5}
+                          className="h-24 text-center text-muted-foreground"
+                        >
+                          暂无 Skills，请「上传包」或「从预置恢复」
+                        </TableCell>
+                      </TableRow>
+                    ) : filteredSkills.length === 0 ? (
+                      <TableRow>
+                        <TableCell
+                          colSpan={5}
+                          className="h-24 text-center text-muted-foreground"
+                        >
+                          无匹配 Skills，请调整搜索或筛选
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      pagedSkills.map((skill) => (
+                        <TableRow
+                          key={skill.id}
+                          className={!skill.config.enabled ? 'opacity-60' : undefined}
+                        >
+                          <TableCell className="align-middle">
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <SkillLogo
+                                logo={skill.definition?.logo}
+                                displayName={skill.displayName}
+                                id={skill.id}
+                                sizeClassName="h-8 w-8 shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <span className="font-medium text-foreground">
+                                  {skill.displayName}
                                 </span>
-                              </TableCell>
-                              <TableCell className="align-top">
-                                <span className="text-xs text-muted-foreground">
-                                  {skill.provider?.trim() ||
-                                    skill.definition?.provider?.trim() ||
-                                    '—'}
-                                </span>
-                              </TableCell>
-                              <TableCell>
-                                <div className="flex flex-col gap-1">
-                                  <Badge
-                                    variant="outline"
-                                    className="font-normal w-fit"
-                                  >
-                                    {skill.kind === 'artifact'
-                                      ? '产物型'
-                                      : skill.kind === 'template'
-                                        ? '内置模板'
-                                        : skill.source === 'imported_package' ||
-                                            skill.has_package
-                                          ? '标准包'
-                                          : '编排'}
-                                  </Badge>
-                                  {(skill.tools?.length ?? 0) === 0 ? (
-                                    <Badge
-                                      variant="secondary"
-                                      className="font-normal w-fit text-[10px]"
-                                    >
-                                      指导类
-                                    </Badge>
-                                  ) : null}
-                                  {skill.version ? (
-                                    <span className="text-[10px] text-muted-foreground font-mono">
-                                      v{skill.version}
-                                    </span>
-                                  ) : (
-                                    <span className="text-[10px] text-muted-foreground">
-                                      仅测试环境
-                                    </span>
-                                  )}
-                                </div>
-                              </TableCell>
-                              <TableCell className="text-right">
-                                <div className="inline-flex flex-nowrap items-center justify-end gap-0.5">
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
-                                      <Button
-                                        type="button"
-                                        size="icon"
-                                        variant={quickOpen ? 'secondary' : 'ghost'}
-                                        className="h-8 w-8"
-                                        onClick={() =>
-                                          setQuickConfigId(
-                                            quickOpen ? null : skill.id
-                                          )
-                                        }
-                                        aria-label="快捷配置"
-                                        aria-expanded={quickOpen}
-                                      >
-                                        <SlidersHorizontal className="h-3.5 w-3.5" />
-                                      </Button>
-                                    </TooltipTrigger>
-                                    <TooltipContent side="top">
-                                      快捷配置
-                                    </TooltipContent>
-                                  </Tooltip>
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
-                                      <Button
-                                        type="button"
-                                        size="icon"
-                                        variant="ghost"
-                                        className="h-8 w-8"
-                                        onClick={() => openSkillDetail(skill)}
-                                        aria-label={
-                                          skill.source === 'imported_package' ||
-                                          skill.has_package
-                                            ? '查看详情'
-                                            : '打开详情'
-                                        }
-                                      >
-                                        <Settings2 className="h-3.5 w-3.5" />
-                                      </Button>
-                                    </TooltipTrigger>
-                                    <TooltipContent side="top">
-                                      {skill.source === 'imported_package' ||
-                                      skill.has_package
-                                        ? '查看详情'
-                                        : '打开详情'}
-                                    </TooltipContent>
-                                  </Tooltip>
-                                </div>
-                              </TableCell>
-                            </TableRow>
-                            {quickOpen ? (
-                              <TableRow className="bg-muted/30 hover:bg-muted/30">
-                                <TableCell colSpan={5} className="p-3">
-                                  <div className="flex flex-wrap items-end gap-4">
-                                    <div className="flex items-center gap-2">
-                                      <Switch
-                                        id={`skill-en-${skill.id}`}
-                                        checked={skill.config.enabled}
-                                        disabled={busy}
-                                        onCheckedChange={(checked) =>
-                                          void patchSkill(
-                                            skill.id,
-                                            { enabled: checked },
-                                            checked
-                                              ? '已设为对话可选'
-                                              : '已关闭对话可选'
-                                          )
-                                        }
-                                      />
-                                      <Label
-                                        htmlFor={`skill-en-${skill.id}`}
-                                        className="text-sm font-normal"
-                                      >
-                                        对话可选
-                                      </Label>
-                                    </div>
-                                    <div className="flex items-center gap-2">
-                                      <Switch
-                                        id={`skill-pub-${skill.id}`}
-                                        checked={Boolean(skill.config.published)}
-                                        disabled={busy}
-                                        onCheckedChange={(checked) =>
-                                          void patchSkill(
-                                            skill.id,
-                                            { published: checked },
-                                            checked
-                                              ? '已上架到 AI服务'
-                                              : '已从 AI服务 下架'
-                                          )
-                                        }
-                                      />
-                                      <Label
-                                        htmlFor={`skill-pub-${skill.id}`}
-                                        className="text-sm font-normal"
-                                      >
-                                        对客上架
-                                      </Label>
-                                    </div>
-                                    <div className="min-w-[200px] flex-1 space-y-1.5 sm:max-w-xs">
-                                      <Label
-                                        htmlFor={`skill-cat-${skill.id}`}
-                                        className="text-xs text-muted-foreground"
-                                      >
-                                        工具页分类
-                                      </Label>
-                                      <SkillCategoryField
-                                        id={`skill-cat-${skill.id}`}
-                                        value={skill.category || ''}
-                                        options={categoryOptions}
-                                        disabled={busy}
-                                        onChange={(next) => {
-                                          void patchSkill(
-                                            skill.id,
-                                            {
-                                              category: next.trim() || null,
-                                            },
-                                            '分类已更新'
-                                          );
-                                        }}
-                                      />
-                                    </div>
-                                    <Button
-                                      type="button"
-                                      size="sm"
-                                      variant="ghost"
-                                      className="ml-auto"
-                                      onClick={() => setQuickConfigId(null)}
-                                    >
-                                      <ChevronDown className="mr-1 h-3.5 w-3.5 rotate-180" />
-                                      收起
-                                    </Button>
-                                  </div>
-                                </TableCell>
-                              </TableRow>
-                            ) : null}
-                          </Fragment>
-                        );
-                      })}
-                    </TableBody>
-                  </Table>
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-muted-foreground">
+                                <p className="truncate font-mono text-[11px] text-muted-foreground">
+                                  {skill.id}
+                                </p>
+                              </div>
+                            </div>
+                          </TableCell>
+                          <TableCell className="align-middle text-sm text-muted-foreground whitespace-nowrap">
+                            {normalizeSkillCategory(skill.category) || '—'}
+                          </TableCell>
+                          <TableCell className="align-middle">
+                            {skill.config.enabled ? (
+                              <span className="text-xs text-emerald-600">
+                                {skill.config.published ? '可选·已上架' : '对话可选'}
+                              </span>
+                            ) : (
+                              <span className="text-xs text-muted-foreground">停用</span>
+                            )}
+                          </TableCell>
+                          <TableCell className="align-middle max-w-[180px]">
+                            <span
+                              className="line-clamp-1 text-xs text-muted-foreground"
+                              title={skill.description || ''}
+                            >
+                              {skill.description || '—'}
+                            </span>
+                          </TableCell>
+                          <TableCell className="align-middle text-right">
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Button
+                                  type="button"
+                                  size="icon"
+                                  variant="ghost"
+                                  className="h-8 w-8"
+                                  aria-label="打开详情"
+                                  onClick={() => openSkillDetail(skill)}
+                                >
+                                  <Settings2 className="h-3.5 w-3.5" />
+                                </Button>
+                              </TooltipTrigger>
+                              <TooltipContent side="top">详情</TooltipContent>
+                            </Tooltip>
+                          </TableCell>
+                        </TableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+              {!loading && filteredSkills.length > 0 ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                   <span>
                     共 {filteredSkills.length} 条
                     {filteredSkills.length !== skills.length
@@ -917,8 +792,7 @@ export function AgentSkillPanel({ onOpenSkillDetail }: AgentSkillPanelProps = {}
                     </Button>
                   </div>
                 </div>
-                </>
-              )}
+              ) : null}
             </CardContent>
           </Card>
         </TabsContent>
@@ -1267,6 +1141,37 @@ export function AgentSkillPanel({ onOpenSkillDetail }: AgentSkillPanelProps = {}
         </DialogContent>
       </Dialog>
 
+      <AlertDialog
+        open={Boolean(restoreTarget)}
+        onOpenChange={(open) => {
+          if (!open && !restoreBusy) setRestoreTarget(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>从预置恢复 Skills？</AlertDialogTitle>
+            <AlertDialogDescription>
+              将按代码种子恢复「{restoreTarget?.displayName || ''}」（
+              {restoreTarget?.id || ''}）。移除墓碑后重新写入目录。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={restoreBusy}>取消</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={restoreBusy}
+              onClick={(e) => {
+                e.preventDefault();
+                void confirmRestore();
+              }}
+            >
+              {restoreBusy ? (
+                <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+              ) : null}
+              确认恢复
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

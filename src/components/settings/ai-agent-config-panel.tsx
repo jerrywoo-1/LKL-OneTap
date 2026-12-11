@@ -15,6 +15,16 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -58,9 +68,11 @@ import {
   MessageSquare,
   Pencil,
   Plus,
+  Loader2,
   Power,
   PowerOff,
   RefreshCw,
+  RotateCcw,
   Star,
   Trash2,
   Zap,
@@ -191,6 +203,15 @@ export function AiAgentConfigPanel({
   );
 
   const [channels, setChannels] = useState<AIChannelConfig[]>([]);
+  const [restorable, setRestorable] = useState<
+    Array<{ channel_code: string; channel_name: string }>
+  >([]);
+  const [removeTarget, setRemoveTarget] = useState<AIChannelConfig | null>(null);
+  const [restoreTarget, setRestoreTarget] = useState<{
+    channel_code: string;
+    channel_name: string;
+  } | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
   const [schemas, setSchemas] = useState<ProviderSchemas | null>(null);
   const [modelOptions, setModelOptions] = useState<ModelOption[]>([]);
   const [skillPickOptions, setSkillPickOptions] = useState<SkillPickOption[]>([]);
@@ -288,6 +309,12 @@ export function AiAgentConfigPanel({
       const data = await res.json();
       if (data.success) {
         setChannels((data.data || []) as AIChannelConfig[]);
+        setRestorable(
+          (data.restorable || []) as Array<{
+            channel_code: string;
+            channel_name: string;
+          }>
+        );
         setSchemas(data.providerSchemas || null);
       }
       await Promise.all([loadModels(), loadSkills()]);
@@ -631,25 +658,60 @@ export function AiAgentConfigPanel({
     }
   };
 
-  const deleteAgent = async (channelCode: string) => {
-    if (!confirm('确定删除该 Agent？')) return;
+  const confirmRemoveAgent = async () => {
+    if (!removeTarget) return;
+    setConfirmBusy(true);
     setMessage(null);
     try {
       const res = await fetch(apiPath('/api/ai-channel'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ op: 'delete', channel_code: channelCode }),
+        body: JSON.stringify({
+          op: 'delete',
+          channel_code: removeTarget.channel_code,
+        }),
       });
       const data = await res.json();
       if (data.success) {
-        setMessage({ type: 'success', text: '已删除' });
-        if (editingCode === channelCode) setFormOpen(false);
+        setMessage({ type: 'success', text: data.message || '已移除' });
+        if (editingCode === removeTarget.channel_code) setFormOpen(false);
+        setRemoveTarget(null);
         await load();
       } else {
-        setMessage({ type: 'error', text: data.message || '删除失败' });
+        setMessage({ type: 'error', text: data.message || '移除失败' });
       }
     } catch {
-      setMessage({ type: 'error', text: '删除失败' });
+      setMessage({ type: 'error', text: '移除失败' });
+    } finally {
+      setConfirmBusy(false);
+    }
+  };
+
+  const confirmRestoreAgent = async () => {
+    if (!restoreTarget) return;
+    setConfirmBusy(true);
+    setMessage(null);
+    try {
+      const res = await fetch(apiPath('/api/ai-channel'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          op: 'restore',
+          channel_code: restoreTarget.channel_code,
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setMessage({ type: 'success', text: data.message || '已从预置恢复' });
+        setRestoreTarget(null);
+        await load();
+      } else {
+        setMessage({ type: 'error', text: data.message || '恢复失败' });
+      }
+    } catch {
+      setMessage({ type: 'error', text: '恢复失败' });
+    } finally {
+      setConfirmBusy(false);
     }
   };
 
@@ -984,13 +1046,13 @@ export function AiAgentConfigPanel({
                   size="icon"
                   variant="ghost"
                   className="h-8 w-8 text-destructive hover:text-destructive"
-                  aria-label="删除"
-                  onClick={() => deleteAgent(channel.channel_code)}
+                  aria-label="移除"
+                  onClick={() => setRemoveTarget(channel)}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent side="top">删除</TooltipContent>
+              <TooltipContent side="top">移除</TooltipContent>
             </Tooltip>
           </div>
         </TableCell>
@@ -1013,6 +1075,29 @@ export function AiAgentConfigPanel({
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {restorable.length > 0 ? (
+                <Select
+                  onValueChange={(code) => {
+                    const hit = restorable.find((item) => item.channel_code === code);
+                    if (hit) setRestoreTarget(hit);
+                  }}
+                >
+                  <SelectTrigger className="h-8 w-auto min-w-[9rem] gap-1 text-xs">
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <SelectValue placeholder="从预置恢复" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {restorable.map((item) => (
+                      <SelectItem key={item.channel_code} value={item.channel_code}>
+                        {item.channel_name}
+                        <span className="ml-1 font-mono text-[10px] text-muted-foreground">
+                          {item.channel_code}
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : null}
               {providerChoices.length > 0 ? (
                 <Button size="sm" onClick={openCreateForm} disabled={loading}>
                   <Plus className="h-4 w-4 mr-1" />
@@ -1511,6 +1596,72 @@ export function AiAgentConfigPanel({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <AlertDialog
+        open={Boolean(removeTarget)}
+        onOpenChange={(open) => {
+          if (!open && !confirmBusy) setRemoveTarget(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>确认移除 Agent？</AlertDialogTitle>
+            <AlertDialogDescription>
+              {removeTarget?.is_default
+                ? `将移除默认 Agent「${removeTarget.channel_name}」（${removeTarget.channel_code}）。移除后不会自动种回；系统种子可稍后「从预置恢复」。仅临时隐藏请改用禁用。`
+                : `将移除 Agent「${removeTarget?.channel_name || ''}」（${removeTarget?.channel_code || ''}）。移除后不会自动种回；仅临时隐藏请改用禁用。`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={confirmBusy}>取消</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={confirmBusy}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={(e) => {
+                e.preventDefault();
+                void confirmRemoveAgent();
+              }}
+            >
+              {confirmBusy ? (
+                <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+              ) : null}
+              确认移除
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={Boolean(restoreTarget)}
+        onOpenChange={(open) => {
+          if (!open && !confirmBusy) setRestoreTarget(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>从预置恢复 Agent？</AlertDialogTitle>
+            <AlertDialogDescription>
+              将按代码种子恢复「{restoreTarget?.channel_name || ''}」（
+              {restoreTarget?.channel_code || ''}）。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={confirmBusy}>取消</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={confirmBusy}
+              onClick={(e) => {
+                e.preventDefault();
+                void confirmRestoreAgent();
+              }}
+            >
+              {confirmBusy ? (
+                <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+              ) : null}
+              确认恢复
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   );
 }

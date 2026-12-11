@@ -8,12 +8,31 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { ChevronDown, Loader2, Pencil, Plus, Search, Tags, Trash2 } from 'lucide-react';
+import {
+  ChevronDown,
+  Loader2,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Search,
+  Tags,
+  Trash2,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import {
   Dialog,
   DialogContent,
@@ -39,6 +58,11 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { Textarea } from '@/components/ui/textarea';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import { ConnectorLogo } from '@/components/platform/connector-logo';
 import { IsvProviderField } from '@/components/settings/isv-provider-field';
 import { TaxonomyCategoryManageDialog } from '@/components/settings/taxonomy-category-manage-dialog';
@@ -583,6 +607,17 @@ function AuthFieldsEditor({
 
 export function ConnectorAdminPanel() {
   const [rows, setRows] = useState<ConnectorCatalogRecord[]>([]);
+  const [restorable, setRestorable] = useState<Array<{ id: string; name: string }>>(
+    []
+  );
+  const [removeTarget, setRemoveTarget] = useState<ConnectorCatalogRecord | null>(
+    null
+  );
+  const [restoreTarget, setRestoreTarget] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [createOpen, setCreateOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
@@ -695,11 +730,13 @@ export function ConnectorAdminPanel() {
         success?: boolean;
         message?: string;
         data?: ConnectorCatalogRecord[];
+        restorable?: Array<{ id: string; name: string }>;
       };
       if (!response.ok || !json.success) {
         throw new Error(json.message || '加载失败');
       }
       setRows(json.data || []);
+      setRestorable(json.restorable || []);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '加载失败');
     } finally {
@@ -895,48 +932,81 @@ export function ConnectorAdminPanel() {
     }
   }
 
-  async function remove(row: ConnectorCatalogRecord) {
-    if (row.isSystem) {
-      toast.error('系统预置连接器不能删除，可在编辑中下架');
-      return;
-    }
-    if (!window.confirm(`确定删除连接器「${row.name}」？`)) return;
+  async function confirmRemove() {
+    if (!removeTarget) return;
+    setConfirmBusy(true);
     try {
-      const response = await fetch(apiPath(`/api/admin/connectors/${row.id}`), {
-        method: 'DELETE',
-        credentials: 'include',
-      });
+      const response = await fetch(
+        apiPath(`/api/admin/connectors/${removeTarget.id}`),
+        { method: 'DELETE', credentials: 'include' }
+      );
       const json = (await response.json()) as { success?: boolean; message?: string };
-      if (!response.ok || !json.success) throw new Error(json.message || '删除失败');
-      toast.success('已删除');
+      if (!response.ok || !json.success) throw new Error(json.message || '移除失败');
+      toast.success(json.message || '已移除');
+      setRemoveTarget(null);
       await load();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : '删除失败');
+      toast.error(error instanceof Error ? error.message : '移除失败');
+    } finally {
+      setConfirmBusy(false);
     }
   }
 
-  function renderRowActions(row: ConnectorCatalogRecord, compact = false) {
+  async function confirmRestore() {
+    if (!restoreTarget) return;
+    setConfirmBusy(true);
+    try {
+      const response = await fetch(apiPath('/api/admin/connectors'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'restore', id: restoreTarget.id }),
+      });
+      const json = (await response.json()) as { success?: boolean; message?: string };
+      if (!response.ok || !json.success) throw new Error(json.message || '恢复失败');
+      toast.success(json.message || '已从预置恢复');
+      setRestoreTarget(null);
+      await load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '恢复失败');
+    } finally {
+      setConfirmBusy(false);
+    }
+  }
+
+  function renderRowActions(row: ConnectorCatalogRecord) {
     return (
-      <div
-        className={
-          compact
-            ? 'flex flex-wrap items-center gap-1'
-            : 'flex justify-end gap-1'
-        }
-      >
-        <Button type="button" size="icon" variant="ghost" onClick={() => openEdit(row)}>
-          <Pencil className="h-4 w-4" />
-        </Button>
-        {!row.isSystem ? (
-          <Button
-            type="button"
-            size="icon"
-            variant="ghost"
-            onClick={() => void remove(row)}
-          >
-            <Trash2 className="h-4 w-4" />
-          </Button>
-        ) : null}
+      <div className="inline-flex items-center justify-end gap-0.5">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              className="h-8 w-8"
+              aria-label="编辑"
+              onClick={() => openEdit(row)}
+            >
+              <Pencil className="h-3.5 w-3.5" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="top">编辑</TooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              className="h-8 w-8 text-destructive hover:text-destructive"
+              aria-label="移除"
+              onClick={() => setRemoveTarget(row)}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="top">移除</TooltipContent>
+        </Tooltip>
       </div>
     );
   }
@@ -949,7 +1019,7 @@ export function ConnectorAdminPanel() {
             <CardTitle className="text-base">连接器目录</CardTitle>
             <CardDescription className="max-w-3xl">
               运营上架后，用户在「工具 → 连接器」开通并填写密钥。新增仅支持提供方托管的远程
-              MCP（https 端点固定，用户不能自填地址）。
+              MCP（https 端点固定，用户不能自填地址）。预置项可移除（写墓碑、不会自动种回），也可从预置恢复；仅临时隐藏请用下架。
             </CardDescription>
           </div>
           <div className="flex w-full shrink-0 flex-wrap gap-2 sm:w-auto sm:justify-end">
@@ -962,6 +1032,29 @@ export function ConnectorAdminPanel() {
               <Tags className="mr-1 h-4 w-4" />
               分类管理
             </Button>
+            {restorable.length > 0 ? (
+              <Select
+                onValueChange={(id) => {
+                  const hit = restorable.find((item) => item.id === id);
+                  if (hit) setRestoreTarget(hit);
+                }}
+              >
+                <SelectTrigger className="h-8 w-auto min-w-[9rem] gap-1 text-xs">
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <SelectValue placeholder="从预置恢复" />
+                </SelectTrigger>
+                <SelectContent>
+                  {restorable.map((item) => (
+                    <SelectItem key={item.id} value={item.id}>
+                      {item.name}
+                      <span className="ml-1 font-mono text-[10px] text-muted-foreground">
+                        {item.id}
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            ) : null}
             <Button type="button" size="sm" onClick={() => setCreateOpen(true)}>
               <Plus className="mr-1 h-4 w-4" />
               新增远程 MCP
@@ -1030,204 +1123,208 @@ export function ConnectorAdminPanel() {
             </div>
           </div>
 
-          {loading ? (
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              加载目录…
-            </div>
-          ) : rows.length === 0 ? (
-            <p className="text-sm text-muted-foreground">暂无连接器。</p>
-          ) : filteredRows.length === 0 ? (
-            <p className="rounded-lg border border-dashed py-8 text-center text-sm text-muted-foreground">
-              无匹配连接器，请调整搜索或筛选条件。
-            </p>
-          ) : (
-            <>
-              {/* 窄屏：卡片列表，避免宽表横向挤压 */}
-              <div className="space-y-3 md:hidden">
-                {pagedRows.map((row) => (
-                  <div
-                    key={row.id}
-                    className="rounded-lg border bg-background/60 p-3 space-y-3"
-                  >
-                    <div className="flex items-start gap-3">
-                      <ConnectorLogo
-                        logoUrl={row.logoUrl}
-                        name={row.name}
-                        size="md"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                          <span className="font-medium leading-tight">{row.name}</span>
-                          <span className="break-all font-mono text-[11px] text-muted-foreground">
-                            {row.id}
-                          </span>
-                          <Badge
-                            variant={row.isPublished ? 'default' : 'outline'}
-                            className="text-[10px]"
-                          >
-                            {row.isPublished ? '已上架' : '未上架'}
-                          </Badge>
-                          {row.isSystem ? (
-                            <Badge
-                              variant="secondary"
-                              className="text-[10px]"
-                              title="内置预置连接器，不可删除，可下架"
-                            >
-                              系统预置
-                            </Badge>
-                          ) : null}
-                        </div>
-                        <p className="mt-1 line-clamp-3 text-xs text-muted-foreground">
-                          {row.summary}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
-                      <div>
-                        <span className="text-foreground/70">分类</span>
-                        <div className="mt-0.5 text-foreground">
-                          {row.category || '—'}
-                        </div>
-                      </div>
-                      <div>
-                        <span className="text-foreground/70">提供商</span>
-                        <div className="mt-0.5 text-foreground">
-                          {row.provider || '—'}
-                        </div>
-                      </div>
-                      <div>
-                        <span className="text-foreground/70">排序</span>
-                        <div className="mt-0.5 text-foreground">{row.sortOrder}</div>
-                      </div>
-                      <div className="col-span-2">
-                        <span className="text-foreground/70">适配器</span>
-                        <div className="mt-0.5 text-foreground">
-                          {row.transportLabel}
-                          <span className="ml-1.5 font-mono text-[11px] text-muted-foreground">
-                            {row.adapter}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                    <div className="border-t pt-2">{renderRowActions(row, true)}</div>
-                  </div>
-                ))}
-              </div>
-
-              {/* 桌面：可横向滚动的表格，列宽收敛 */}
-              <div className="hidden md:block overflow-x-auto -mx-1 px-1">
-                <Table className="min-w-[800px]">
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead className="min-w-[220px]">连接器</TableHead>
-                      <TableHead className="w-[88px]">分类</TableHead>
-                      <TableHead className="w-[88px]">提供商</TableHead>
-                      <TableHead className="w-[120px]">适配器</TableHead>
-                      <TableHead className="w-[110px]">状态</TableHead>
-                      <TableHead className="w-[64px]">排序</TableHead>
-                      <TableHead className="w-[88px] text-right">操作</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {pagedRows.map((row) => (
-                      <TableRow key={row.id}>
-                        <TableCell className="align-top">
-                          <div className="flex items-start gap-3">
-                            <ConnectorLogo
-                              logoUrl={row.logoUrl}
-                              name={row.name}
-                              size="md"
-                            />
-                            <div className="min-w-0 max-w-[360px]">
-                              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                                <span className="font-medium">{row.name}</span>
-                                <span className="break-all font-mono text-[11px] text-muted-foreground">
-                                  {row.id}
-                                </span>
-                              </div>
-                              <div className="mt-1 line-clamp-2 text-xs text-muted-foreground">
-                                {row.summary}
-                              </div>
+          <div className="overflow-x-auto rounded-lg border bg-card">
+            <Table className="min-w-[640px]">
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="min-w-[220px]">连接器</TableHead>
+                  <TableHead className="w-[100px]">分类</TableHead>
+                  <TableHead className="w-[72px]">状态</TableHead>
+                  <TableHead className="min-w-[140px]">备注</TableHead>
+                  <TableHead className="w-[100px] text-right">操作</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {loading ? (
+                  <TableRow>
+                    <TableCell
+                      colSpan={5}
+                      className="h-24 text-center text-muted-foreground"
+                    >
+                      加载中…
+                    </TableCell>
+                  </TableRow>
+                ) : rows.length === 0 ? (
+                  <TableRow>
+                    <TableCell
+                      colSpan={5}
+                      className="h-24 text-center text-muted-foreground"
+                    >
+                      暂无连接器，可新增远程 MCP 或从预置恢复
+                    </TableCell>
+                  </TableRow>
+                ) : filteredRows.length === 0 ? (
+                  <TableRow>
+                    <TableCell
+                      colSpan={5}
+                      className="h-24 text-center text-muted-foreground"
+                    >
+                      无匹配连接器，请调整搜索或筛选
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  pagedRows.map((row) => (
+                    <TableRow
+                      key={row.id}
+                      className={!row.isPublished ? 'opacity-60' : undefined}
+                    >
+                      <TableCell className="align-middle">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <ConnectorLogo
+                            logoUrl={row.logoUrl}
+                            name={row.name}
+                            size="sm"
+                          />
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-medium text-foreground">
+                                {row.name}
+                              </span>
+                              {row.isSystem ? (
+                                <Badge
+                                  variant="outline"
+                                  className="h-5 px-1.5 text-[10px] font-normal"
+                                >
+                                  预置
+                                </Badge>
+                              ) : null}
                             </div>
+                            <p className="truncate font-mono text-[11px] text-muted-foreground">
+                              {row.id}
+                            </p>
                           </div>
-                        </TableCell>
-                        <TableCell className="align-top text-sm text-muted-foreground whitespace-nowrap">
-                          {row.category || '—'}
-                        </TableCell>
-                        <TableCell className="align-top text-sm text-muted-foreground whitespace-nowrap">
-                          {row.provider || '—'}
-                        </TableCell>
-                        <TableCell className="align-top text-sm">
-                          <div className="leading-tight">{row.transportLabel}</div>
-                          <div className="break-all text-xs text-muted-foreground">
-                            {row.adapter}
-                          </div>
-                        </TableCell>
-                        <TableCell className="align-top">
-                          <div className="flex flex-wrap gap-1">
-                            <Badge variant={row.isPublished ? 'default' : 'outline'}>
-                              {row.isPublished ? '已上架' : '未上架'}
-                            </Badge>
-                            {row.isSystem ? (
-                              <Badge
-                                variant="secondary"
-                                title="内置预置连接器，不可删除，可下架"
-                              >
-                                系统预置
-                              </Badge>
-                            ) : null}
-                          </div>
-                        </TableCell>
-                        <TableCell className="align-top text-sm tabular-nums">
-                          {row.sortOrder}
-                        </TableCell>
-                        <TableCell className="align-top text-right">
-                          {renderRowActions(row)}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+                        </div>
+                      </TableCell>
+                      <TableCell className="align-middle text-sm text-muted-foreground whitespace-nowrap">
+                        {row.category || '—'}
+                      </TableCell>
+                      <TableCell className="align-middle">
+                        {row.isPublished ? (
+                          <span className="text-xs text-emerald-600">已上架</span>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">未上架</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="align-middle max-w-[180px]">
+                        <span
+                          className="line-clamp-1 text-xs text-muted-foreground"
+                          title={row.summary || ''}
+                        >
+                          {row.summary || '—'}
+                        </span>
+                      </TableCell>
+                      <TableCell className="align-middle text-right">
+                        {renderRowActions(row)}
+                      </TableCell>
+                    </TableRow>
+                  ))
+                )}
+              </TableBody>
+            </Table>
+          </div>
+          {!loading && filteredRows.length > 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span>
+                共 {filteredRows.length} 条
+                {filteredRows.length !== rows.length
+                  ? `（全量 ${rows.length}）`
+                  : ''}{' '}
+                · 第 {Math.min(listPage, listTotalPages)}/{listTotalPages} 页
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7"
+                  disabled={listPage <= 1}
+                  onClick={() => setListPage((p) => Math.max(1, p - 1))}
+                >
+                  上一页
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7"
+                  disabled={listPage >= listTotalPages}
+                  onClick={() =>
+                    setListPage((p) => Math.min(listTotalPages, p + 1))
+                  }
+                >
+                  下一页
+                </Button>
               </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-muted-foreground">
-                <span>
-                  共 {filteredRows.length} 条
-                  {filteredRows.length !== rows.length
-                    ? `（全量 ${rows.length}）`
-                    : ''}{' '}
-                  · 第 {Math.min(listPage, listTotalPages)}/{listTotalPages} 页
-                </span>
-                <div className="flex items-center gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="h-7"
-                    disabled={listPage <= 1}
-                    onClick={() => setListPage((p) => Math.max(1, p - 1))}
-                  >
-                    上一页
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="h-7"
-                    disabled={listPage >= listTotalPages}
-                    onClick={() =>
-                      setListPage((p) => Math.min(listTotalPages, p + 1))
-                    }
-                  >
-                    下一页
-                  </Button>
-                </div>
-              </div>
-            </>
-          )}
+            </div>
+          ) : null}
         </CardContent>
       </Card>
+
+      <AlertDialog
+        open={Boolean(removeTarget)}
+        onOpenChange={(open) => {
+          if (!open && !confirmBusy) setRemoveTarget(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>确认移除连接器？</AlertDialogTitle>
+            <AlertDialogDescription>
+              {removeTarget?.isSystem
+                ? `将移除系统预置「${removeTarget.name}」（${removeTarget.id}）。移除后不会自动种回，可稍后「从预置恢复」。仅临时隐藏请改用下架。`
+                : `将移除连接器「${removeTarget?.name || ''}」（${removeTarget?.id || ''}）。`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={confirmBusy}>取消</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={confirmBusy}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={(e) => {
+                e.preventDefault();
+                void confirmRemove();
+              }}
+            >
+              {confirmBusy ? (
+                <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+              ) : null}
+              确认移除
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={Boolean(restoreTarget)}
+        onOpenChange={(open) => {
+          if (!open && !confirmBusy) setRestoreTarget(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>从预置恢复连接器？</AlertDialogTitle>
+            <AlertDialogDescription>
+              将按代码种子恢复「{restoreTarget?.name || ''}」（
+              {restoreTarget?.id || ''}），写入连接器目录（默认同种子上架状态）。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={confirmBusy}>取消</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={confirmBusy}
+              onClick={(e) => {
+                e.preventDefault();
+                void confirmRestore();
+              }}
+            >
+              {confirmBusy ? (
+                <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+              ) : null}
+              确认恢复
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <TaxonomyCategoryManageDialog
         open={categoryManageOpen}
