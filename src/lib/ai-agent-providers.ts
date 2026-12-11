@@ -125,7 +125,7 @@ export const AI_AGENT_PROVIDER_SCHEMAS: Record<
         placeholder:
           '例：你是拉卡拉开放平台对接顾问，面向景区/SaaS 商户，语气专业简洁。',
         description:
-          '可选。影响模型叙事与引导语语气；不改变知识库原文中的字段/路径',
+          '可选。只管语气与角色叙事；字段/路径防幻觉、以及「示例代码 vs 参数表」等作答形态由系统按用户意图分支，人设改不了这些硬规则',
       },
       {
         key: 'system_prompt_extra',
@@ -136,7 +136,7 @@ export const AI_AGENT_PROVIDER_SCHEMAS: Record<
         placeholder:
           '例：回答先给结论再展开；涉及支付结果以异步通知为准，并提醒主动查询。',
         description:
-          '可选。叠在系统硬性规则之后，不能覆盖「禁止改写字段/URL」等底线',
+          '可选。叠在系统硬性规则之后：不能覆盖「禁止臆造字段/URL」；也不能靠这里强迫模型改走参数表或示例代码（由意图规则决定）',
       },
       {
         key: 'answer_style',

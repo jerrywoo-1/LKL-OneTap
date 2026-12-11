@@ -33,6 +33,61 @@ function isReferenceHeader(line: string): boolean {
   return /^参考[：:]\s*/.test(line.trim());
 }
 
+/** 历史气泡：上游 HTML/CSS 错误页曾整段写入，渲染前收成短提示 */
+function scrubLeakedHttpHtmlBodies(text: string): string {
+  return text.replace(
+    /(HTTP\s+\d{3})\s*:\s*((?:<!doctype[\s\S]{0,2400})|(?:[\s\S]{0,80}[\.#][a-zA-Z][\w-]*\s*\{[\s\S]{30,2400}?))(?=\n(?:###|任务进度|步骤失败|改道|操作失败|改道失败)|$)/gi,
+    '$1（上游 HTML 错误页已省略）'
+  );
+}
+
+/**
+ * 把粘在正文同行的 ```lang{...}``` 拆成标准围栏（开闭各自独占一行），
+ * 以便 parseMarkdownToElements 能进 CodeBlock。
+ */
+export function expandInlineCodeFences(text: string): string {
+  if (!text.includes('```')) return text;
+  let out = '';
+  let i = 0;
+  while (i < text.length) {
+    const open = text.indexOf('```', i);
+    if (open < 0) {
+      out += text.slice(i);
+      break;
+    }
+    out += text.slice(i, open);
+    const afterOpen = open + 3;
+    const close = text.indexOf('```', afterOpen);
+    if (close < 0) {
+      out += text.slice(open);
+      break;
+    }
+
+    let langEnd = afterOpen;
+    while (langEnd < close && /[a-zA-Z0-9_+-]/.test(text[langEnd]!)) {
+      langEnd += 1;
+    }
+    const lang = text.slice(afterOpen, langEnd);
+    let body = text.slice(langEnd, close);
+    // 标准围栏常见：lang 后紧跟换行；粘连围栏常见：lang 后直接是 { 或内容
+    if (body.startsWith('\r\n')) body = body.slice(2);
+    else if (body.startsWith('\n')) body = body.slice(1);
+    else body = body.replace(/^\s+/, '');
+
+    const leadNl = out.length > 0 && !out.endsWith('\n') ? '\n' : '';
+    const bodyNl = body.endsWith('\n') ? '' : '\n';
+    const afterClose = close + 3;
+    const trailNl =
+      afterClose < text.length && text[afterClose] !== '\n' && text[afterClose] !== '\r'
+        ? '\n'
+        : '';
+
+    out += `${leadNl}\`\`\`${lang}\n${body}${bodyNl}\`\`\`${trailNl}`;
+    i = afterClose;
+  }
+  return out;
+}
+
 /** 把粘在段末的「参考：」拆成独立块，便于收成脚注 */
 function normalizeReferenceBlocks(text: string): string {
   let t = text
@@ -1039,8 +1094,12 @@ export function AiMessageMarkdown({
     const seenCardIds = new Set<string>();
     // 流式中不恢复，避免边生成边抖动；完成后修复塌缩换行
     // 流式中也做结构修复，避免标题/表格整段粘连到结束才突然重排
-    const source = normalizeReferenceBlocks(
-      demoteExcessiveBold(restoreCollapsedMarkdown(content))
+    const source = expandInlineCodeFences(
+      normalizeReferenceBlocks(
+        scrubLeakedHttpHtmlBodies(
+          demoteExcessiveBold(restoreCollapsedMarkdown(content))
+        )
+      )
     );
     return parseMarkdownToElements(source, isStreaming, {
       origin,

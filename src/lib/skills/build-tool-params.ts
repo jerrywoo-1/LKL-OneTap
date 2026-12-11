@@ -36,6 +36,19 @@ function genOutRefundNo(): string {
   return `OXR${Date.now()}${Math.floor(Math.random() * 900 + 100)}`;
 }
 
+/** 分账/开通类商户流水号。按字段名给前缀，避免和收银单号混用。 */
+function genBizSerial(name: string): string {
+  const n = name.toLowerCase();
+  const prefix = n.includes('cancel')
+    ? 'CAN'
+    : n.includes('fallback')
+      ? 'FB'
+      : n.includes('separate')
+        ? 'SEP'
+        : 'REQ';
+  return `${prefix}${Date.now()}${Math.floor(Math.random() * 900 + 100)}`;
+}
+
 function maybeAsArray(value: unknown, asArray?: boolean): unknown {
   if (!asArray || value === undefined || value === null || value === '') {
     return value;
@@ -423,6 +436,8 @@ export async function buildParamsFromToolDef(options: {
         params[name] = maybeAsArray(nowPlusMinutes(30), source.asArray);
       } else if (g === 'total_amount_default') {
         params[name] = maybeAsArray(1, source.asArray);
+      } else if (g === 'biz_serial') {
+        params[name] = maybeAsArray(genBizSerial(name), source.asArray);
       } else if (g === 'today_yyyymmdd') {
         params[name] = yyyyMMddToday();
       } else if (name === 'out_trade_no' || name === 'out_order_no') {
@@ -657,6 +672,15 @@ export async function buildParamsFromToolDef(options: {
     delete params[f];
   }
   delete params.vpos_id;
+  delete params.__userMessage;
+
+  if (
+    (params.orgCode == null || String(params.orgCode).trim() === '') &&
+    /orgCode/.test(Object.keys(tool.params || {}).join(','))
+  ) {
+    const org = resolveCredentialParamValue('orgCode', credentials.paramMap);
+    if (org) params.orgCode = org;
+  }
 
   // 金额闸
   for (const key of ['total_amount', 'refund_amount']) {

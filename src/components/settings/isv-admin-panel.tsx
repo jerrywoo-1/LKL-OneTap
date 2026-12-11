@@ -357,7 +357,7 @@ export function IsvAdminPanel() {
               </div>
             </div>
             <p className="text-[11px] text-muted-foreground">
-              支持 PNG / JPG / WebP / SVG，不超过 512KB
+              支持 PNG / JPG / WebP / SVG，原稿不超过 5MB，上传后自动压缩
             </p>
           </div>
         ) : (

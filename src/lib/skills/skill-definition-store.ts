@@ -19,6 +19,9 @@ import {
   seedLakalaScanpayDefinition,
   seedLakalaSettleDefinition,
   seedLakalaSplitDefinition,
+  seedLedgerOrderSplitDefinition,
+  seedLedgerBalanceSplitDefinition,
+  seedLedgerOnboardingDefinition,
   seedReconDownloadCenterDefinition,
   seedSpreadsheetHtmlReportDefinition,
   seedSpreadsheetQaDefinition,
@@ -165,6 +168,8 @@ function normalizeTool(raw: unknown): SkillToolDefinition | null {
       'out_refund_no',
       'order_efficient_time',
       'total_amount_default',
+      'today_yyyymmdd',
+      'biz_serial',
     ] as const;
     let generate =
       typeof p.generate === 'string' &&
@@ -713,6 +718,18 @@ async function ensureSeeded(): Promise<Record<string, SkillDefinition>> {
       id: 'lakala-split' as const,
       seedFn: seedLakalaSplitDefinition,
     },
+    {
+      id: 'ledger-order-split' as const,
+      seedFn: seedLedgerOrderSplitDefinition,
+    },
+    {
+      id: 'ledger-balance-split' as const,
+      seedFn: seedLedgerBalanceSplitDefinition,
+    },
+    {
+      id: 'ledger-onboarding' as const,
+      seedFn: seedLedgerOnboardingDefinition,
+    },
   ]) {
     const mdInstructions = await loadSkillMdInstructions(item.id);
     if (!map[item.id]) {
@@ -771,6 +788,13 @@ async function ensureSeeded(): Promise<Record<string, SkillDefinition>> {
       }
       if (seed.instructions && seed.instructions !== cur.instructions) {
         next = { ...next, instructions: seed.instructions };
+        dirty = true;
+      }
+      if (
+        seed.credentials_source &&
+        cur.credentials_source !== seed.credentials_source
+      ) {
+        next = { ...next, credentials_source: seed.credentials_source };
         dirty = true;
       }
       if (dirty) {
@@ -1193,6 +1217,9 @@ async function ensureSeeded(): Promise<Record<string, SkillDefinition>> {
     'recon-download-center',
     'lakala-settle',
     'lakala-split',
+    'ledger-order-split',
+    'ledger-balance-split',
+    'ledger-onboarding',
   ] as const) {
     const cur = map[id];
     if (!cur) continue;

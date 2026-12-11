@@ -20,8 +20,22 @@ type ParamLike = {
   type?: string;
   required?: boolean;
   description?: string;
+  example?: unknown;
   children?: unknown;
 };
+
+function formatExampleValue(example: unknown): string {
+  if (example === null || example === undefined) return '';
+  if (typeof example === 'string') return example.trim();
+  if (typeof example === 'number' || typeof example === 'boolean') {
+    return String(example);
+  }
+  try {
+    return JSON.stringify(example);
+  } catch {
+    return String(example);
+  }
+}
 
 function formatParamLines(items: unknown[], indent = 0, max = 200): string[] {
   const pad = '  '.repeat(indent);
@@ -37,8 +51,13 @@ function formatParamLines(items: unknown[], indent = 0, max = 200): string[] {
     const req = p.required ? '必填' : '选填';
     const type = p.type ? String(p.type) : '';
     const desc = p.description ? String(p.description) : '';
+    const exampleText = formatExampleValue(p.example);
+    const exampleSuffix = exampleText ? ` 示例: ${exampleText}` : '';
     lines.push(
-      `${pad}- \`${name}\`${type ? ` (${type})` : ''} [${req}] ${desc}`.replace(/\s+$/, '')
+      `${pad}- \`${name}\`${type ? ` (${type})` : ''} [${req}] ${desc}${exampleSuffix}`.replace(
+        /\s+$/,
+        ''
+      )
     );
     const children = asArray(p.children);
     if (children.length > 0) {
@@ -53,6 +72,60 @@ function formatParams(raw: unknown, label: string): string {
   if (items.length === 0) return '';
   const body = formatParamLines(items).join('\n');
   return body ? `## ${label}\n${body}` : '';
+}
+
+/** 从参数树拼一份请求示例 JSON（仅含带 example 或可递归的子对象） */
+function buildRequestExampleObject(
+  items: unknown[],
+  depth = 0
+): Record<string, unknown> | null {
+  if (depth > 6) return null;
+  const out: Record<string, unknown> = {};
+  let filled = false;
+  for (const item of items) {
+    const p = item as ParamLike;
+    const name = String(p.name || '').trim();
+    if (!name) continue;
+    const children = asArray(p.children);
+    if (children.length > 0) {
+      const childObj = buildRequestExampleObject(children, depth + 1);
+      if (childObj && Object.keys(childObj).length > 0) {
+        out[name] = childObj;
+        filled = true;
+        continue;
+      }
+    }
+    if (p.example !== undefined && p.example !== null && p.example !== '') {
+      out[name] = p.example;
+      filled = true;
+    }
+  }
+  return filled ? out : null;
+}
+
+function formatJsonExampleSection(label: string, value: unknown): string {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'object' && !Array.isArray(value) && Object.keys(value as object).length === 0) {
+    return '';
+  }
+  if (typeof value === 'string' && !value.trim()) return '';
+  let body: string;
+  try {
+    body =
+      typeof value === 'string'
+        ? (() => {
+            try {
+              return JSON.stringify(JSON.parse(value), null, 2);
+            } catch {
+              return value.trim();
+            }
+          })()
+        : JSON.stringify(value, null, 2);
+  } catch {
+    return '';
+  }
+  if (!body) return '';
+  return `## ${label}\n\`\`\`json\n${body}\n\`\`\``;
 }
 
 function formatNotes(raw: unknown): string {
@@ -91,6 +164,8 @@ export function apiConfigBaseId(sourceRef: string | null | undefined): string {
 /**
  * 一 API 一条知识（便于管理）。
  * 正文用 ## 分节，检索时再虚拟分节打分，不落库多行。
+ * 含字段 example / 响应示例时会写入「请求示例」「响应示例」；
+ * 已入库旧块需重新从 API 档案同步/重建知识，新字段才会进检索。
  */
 export function buildChunkFromApiConfig(row: LklApiConfigRow): {
   source_id: string;
@@ -123,10 +198,16 @@ export function buildChunkFromApiConfig(row: LklApiConfigRow): {
     .filter(Boolean)
     .join('\n');
 
+  const requestExampleFromParams = buildRequestExampleObject(
+    asArray(row.request_params)
+  );
+
   const parts = [
     overview,
     formatParams(row.request_params, '请求参数'),
+    formatJsonExampleSection('请求示例', requestExampleFromParams),
     formatParams(row.response_fields, '响应字段'),
+    formatJsonExampleSection('响应示例', row.response_example),
     formatErrors(row.error_codes),
     formatNotes(row.notes),
   ].filter(Boolean);
@@ -140,6 +221,8 @@ export function buildChunkFromApiConfig(row: LklApiConfigRow): {
     category,
     categoryLabel,
     '请求参数',
+    '请求示例',
+    '响应示例',
     '使用说明',
   ]
     .filter(Boolean)

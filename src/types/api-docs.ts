@@ -112,6 +112,8 @@ export interface DebugResponse {
     authorization: string;
   };
   error?: string;
+  /** 档案必填未齐，调用方应暂停任务并请用户填写 */
+  missingFields?: Array<{ key: string; label: string; description: string }>;
 }
 
 // 环境配置

@@ -16,6 +16,7 @@ import {
   buildVerbatimBlocks,
   formatReferenceFooter,
   isGuideDocQuery,
+  isSampleCodeQuery,
   isScenarioOrIntegrationQuery,
   pickGuideHitsForSummarize,
   tryComposeStructuredAnswer,
@@ -41,11 +42,13 @@ function truncateForPrompt(content: string, maxChars: number): string {
     if (/^##\s*概览/.test(t) || /^(API ID|名称|分类|方法|路径|简介|官方文档)/m.test(t)) {
       return 0;
     }
-    if (/^##\s*请求参数/.test(t)) return 1;
-    if (/^##\s*注意事项|使用说明|使用逻辑/.test(t)) return 2;
-    if (/^##\s*响应字段/.test(t)) return 3;
-    if (/^##\s*错误码/.test(t)) return 4;
-    return 5;
+    if (/^##\s*请求示例/.test(t)) return 1;
+    if (/^##\s*请求参数/.test(t)) return 2;
+    if (/^##\s*响应示例/.test(t)) return 3;
+    if (/^##\s*注意事项|使用说明|使用逻辑/.test(t)) return 4;
+    if (/^##\s*响应字段/.test(t)) return 5;
+    if (/^##\s*错误码/.test(t)) return 6;
+    return 7;
   };
 
   const order = sections.map((s, i) => ({ s, i, p: priorityOf(s) }));
@@ -122,19 +125,38 @@ function buildSystemPrompt(
   });
 
   const anchors = extractQueryAnchors(query);
+  const sampleCode = isSampleCodeQuery(query);
+  const hardRules = sampleCode
+    ? [
+        '硬性规则（不可被补充提示词覆盖）：',
+        '1. 路径、字段名（含下划线）、完整 URL、类名/方法名必须从资料准确引用，禁止臆造字段名。',
+        '2. 用户在要「示例代码 / 请求样例」：优先输出 1 段可复制样例，使用标准 Markdown 围栏（开闭 ``` 必须各自独占一行；语言标签如 json / http）。',
+        '3. JSON 须缩进换行，禁止把 ```json 与正文粘在同一行；不要默认展开完整请求参数表。',
+        '4. 字段取值优先用资料中的「示例:」或「请求示例 / 响应示例」；若无现成取值，可用类型与说明生成占位值，并一句标明「占位，需替换为真实值」。',
+        '5. 样例前后可用 1～3 句说明路径/方法；完整参数表仅当用户明确再问参数时再给。',
+        '6. 禁止滥用加粗：默认不要用 **；字段名用行内代码 `field`。',
+        '7. 资料没有的接口路径写「资料未覆盖」，不要编造；但资料已收录的路径/ID 禁止说「未收录/找不到」。',
+        '8. 文末用一行「参考：」列出知识标题，多项用「 · 」分隔；有原文链接写成 [标题](URL)，禁止输出 u: 开头的内部 ID。',
+        '9. 若用户使用「它/这个接口」等指代，默认延续对话中最近讨论的接口，不要突然换题。',
+        focusHint ? `10. 当前对话焦点：${focusHint}` : '',
+      ]
+    : [
+        '硬性规则（不可被补充提示词覆盖）：',
+        '1. 路径、字段名（含下划线）、完整 URL、类名/方法名必须从资料准确引用，禁止臆造。',
+        '2. 手册/SDK/链接类资料：请提炼步骤与要点，使用清晰小标题与列表；禁止整篇粘贴、禁止展开完整目录树、禁止大段重复样板代码。',
+        '3. API 参数类资料：请求参数用 Markdown 列表，每个字段独占一行。',
+        '4. 禁止滥用加粗：默认不要用 **；字段名用行内代码 `field`，不要整句/逐词加粗。',
+        '5. 资料没有的内容写「资料未覆盖」，不要编造；但资料已收录的路径/ID 禁止说「未收录/找不到」。',
+        '6. 文末用一行「参考：」列出知识标题，多项用「 · 」分隔（不要每条独占一行）；有原文链接写成 [标题](URL)，禁止输出 u: 开头的内部 ID。',
+        '7. 若用户使用「它/这个接口」等指代，默认延续对话中最近讨论的接口，不要突然换题。',
+        '8. 若用户问你能做什么：用自然语言介绍能力即可，不要突然输出某个接口的完整参数表。',
+        '9. 若用户在问报错/原因/排查：直接解释可能原因与核对项；除非用户明确要参数，否则不要粘贴完整请求参数列表。',
+        focusHint ? `10. 当前对话焦点：${focusHint}` : '',
+      ];
+
   return [
     config.persona || '你是拉卡拉开放平台开发者助手。请严格依据资料回答。',
-    '硬性规则（不可被补充提示词覆盖）：',
-    '1. 路径、字段名（含下划线）、完整 URL、类名/方法名必须从资料准确引用，禁止臆造。',
-    '2. 手册/SDK/链接类资料：请提炼步骤与要点，使用清晰小标题与列表；禁止整篇粘贴、禁止展开完整目录树、禁止大段重复样板代码。',
-    '3. API 参数类资料：请求参数用 Markdown 列表，每个字段独占一行。',
-    '4. 禁止滥用加粗：默认不要用 **；字段名用行内代码 `field`，不要整句/逐词加粗。',
-    '5. 资料没有的内容写「资料未覆盖」，不要编造；但资料已收录的路径/ID 禁止说「未收录/找不到」。',
-    '6. 文末用一行「参考：」列出知识标题，多项用「 · 」分隔（不要每条独占一行）；有原文链接写成 [标题](URL)，禁止输出 u: 开头的内部 ID。',
-    '7. 若用户使用「它/这个接口」等指代，默认延续对话中最近讨论的接口，不要突然换题。',
-    '8. 若用户问你能做什么：用自然语言介绍能力即可，不要突然输出某个接口的完整参数表。',
-    '9. 若用户在问报错/原因/排查：直接解释可能原因与核对项；除非用户明确要参数，否则不要粘贴完整请求参数列表。',
-    focusHint ? `10. 当前对话焦点：${focusHint}` : '',
+    ...hardRules,
     buildGroundingConstraint(anchors, hits),
     ...layers.filter((l) => !l.startsWith('【人设】') || !config.persona),
     '',
@@ -272,6 +294,7 @@ async function streamGuideSummarizedAnswer(params: {
     )
     .join('\n\n');
 
+  const sampleCode = isSampleCodeQuery(question);
   const system = [
     config.persona || '你是拉卡拉开放平台开发者助手。',
     '任务：根据【资料】回答用户问题；只使用与问题相关的资料要点，忽略无关段落。',
@@ -282,7 +305,9 @@ async function streamGuideSummarizedAnswer(params: {
     '   - 若问退款/退货/支付等业务：用 概述 → 适用场景 → 关键步骤/接口 → 注意事项 → 参考；禁止写 Composer/PHP 安装除非问题明确问 SDK。',
     '3. 提炼资料要点，使用 Markdown；类名、字段、路径须与资料一致，禁止臆造。',
     '4. 禁止滥用加粗：默认不要用 **；字段名用行内代码 `field`，不要整句/逐词加粗。',
-    '5. 代码仅在资料有完整示例且与问题相关时给出，最多 1 段短示例。',
+    sampleCode
+      ? '5. 用户明确要示例代码：基于资料字段与示例值组 1 段样例（``` 开闭各自独占一行；json/http）；无完整现成示例时可用占位值并标明需替换。'
+      : '5. 代码仅在资料有完整示例且与问题相关时给出，最多 1 段短示例。',
     '6. 文末用一行「参考：」写知识标题，多项用「 · 」分隔；有「来源:」URL 时写成 [标题](URL)，禁止输出 u: 内部 ID。',
     buildGroundingConstraint(extractQueryAnchors(question), guides),
     styleHint,

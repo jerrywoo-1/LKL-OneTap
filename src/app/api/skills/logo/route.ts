@@ -10,48 +10,13 @@ import {
 } from '@/lib/skill-logo-storage';
 import { normalizeSkillLogoForSave } from '@/lib/skill-logo';
 import {
+  LOGO_UPLOAD_MAX_BYTES,
+  normalizeLogoUpload,
+} from '@/lib/logo-image-process';
+import {
   getSkillDefinition,
   patchSkillDefinition,
 } from '@/lib/skills/skill-definition-store';
-
-const MAX_BYTES = 512 * 1024;
-
-function isPngBuffer(buf: Buffer): boolean {
-  return (
-    buf.length >= 8 &&
-    buf[0] === 0x89 &&
-    buf[1] === 0x50 &&
-    buf[2] === 0x4e &&
-    buf[3] === 0x47
-  );
-}
-
-function isJpegBuffer(buf: Buffer): boolean {
-  return buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
-}
-
-function isWebpBuffer(buf: Buffer): boolean {
-  return (
-    buf.length >= 12 &&
-    buf.toString('ascii', 0, 4) === 'RIFF' &&
-    buf.toString('ascii', 8, 12) === 'WEBP'
-  );
-}
-
-function assertSafeSvgContent(text: string): void {
-  const sample = text.slice(0, 8000).toLowerCase();
-  if (!sample.includes('<svg')) {
-    throw new Error('不是有效的 SVG 文件');
-  }
-  if (
-    /<script[\s>]/i.test(text) ||
-    /javascript:/i.test(text) ||
-    /\bon\w+\s*=/i.test(text) ||
-    /<foreignobject/i.test(text)
-  ) {
-    throw new Error('SVG 包含不允许的内容');
-  }
-}
 
 async function removeOldLogos(skillId: string, keepFilename?: string) {
   try {
@@ -103,28 +68,20 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
-    if (file.size > MAX_BYTES) {
+    if (file.size > LOGO_UPLOAD_MAX_BYTES) {
       return NextResponse.json(
-        { success: false, message: '图片不能超过 512KB' },
+        { success: false, message: 'Logo 文件不能超过 5MB' },
         { status: 400 }
       );
     }
 
-    const buf = Buffer.from(await file.arrayBuffer());
-    let ext: SkillLogoExt | null = null;
-    if (isPngBuffer(buf)) ext = 'png';
-    else if (isJpegBuffer(buf)) ext = 'jpg';
-    else if (isWebpBuffer(buf)) ext = 'webp';
-    else {
-      const text = buf.toString('utf8');
-      assertSafeSvgContent(text);
-      ext = 'svg';
-    }
-
+    const raw = Buffer.from(await file.arrayBuffer());
+    const normalized = await normalizeLogoUpload(raw);
+    const ext = normalized.ext as SkillLogoExt;
     const safeId = skillId.replace(/[^a-zA-Z0-9_-]/g, '_');
     const filename = `${safeId}.${ext}`;
     await mkdir(SKILL_LOGO_UPLOAD_DIR, { recursive: true });
-    await writeFile(path.join(SKILL_LOGO_UPLOAD_DIR, filename), buf);
+    await writeFile(path.join(SKILL_LOGO_UPLOAD_DIR, filename), normalized.buffer);
     await removeOldLogos(skillId, filename);
 
     const logo = normalizeSkillLogoForSave(skillLogoPublicPath(filename));

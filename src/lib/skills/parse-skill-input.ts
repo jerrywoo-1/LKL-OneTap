@@ -313,6 +313,39 @@ export function extractContextHintsFromMessage(
     if (typeof amount === 'number') out.refund_amount = String(amount);
   }
 
+  if (contextKeys.has('orgCode') && !out.orgCode) {
+    const org = text.match(
+      /(?:机构号|机构代码|orgCode)\s*[:：=是为]?\s*([A-Za-z0-9_-]{2,32})/i
+    );
+    if (org?.[1]) out.orgCode = org[1];
+  }
+  if (contextKeys.has('merCupNo') && !out.merCupNo) {
+    const cup = text.match(
+      /(?:银联商户号|merCupNo)\s*[:：=是为]?\s*(822[A-Za-z0-9]+)/i
+    );
+    if (cup?.[1]) out.merCupNo = cup[1];
+  }
+  if (contextKeys.has('merInnerNo') && !out.merInnerNo) {
+    const inner = text.match(
+      /(?:内部商户号|拉卡拉内部商户号|merInnerNo)\s*[:：=是为]?\s*([A-Za-z0-9]+)/i
+    );
+    if (inner?.[1] && !/^822/.test(inner[1])) out.merInnerNo = inner[1];
+  }
+  // 822 开头是银联商户号。写进 merInnerNo 会被网关当成另一个字段。
+  if (
+    out.merInnerNo &&
+    /^822/i.test(out.merInnerNo) &&
+    contextKeys.has('merCupNo') &&
+    !out.merCupNo
+  ) {
+    out.merCupNo = out.merInnerNo;
+    delete out.merInnerNo;
+  }
+  if (contextKeys.has('merCupNo') && !out.merCupNo) {
+    const bare = text.match(/(?<![A-Za-z0-9])(822[A-Za-z0-9]{8,})(?![A-Za-z0-9])/);
+    if (bare?.[1]) out.merCupNo = bare[1];
+  }
+
   return out;
 }
 

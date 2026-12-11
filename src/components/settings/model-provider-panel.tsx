@@ -237,8 +237,8 @@ export function ModelProviderPanel() {
 
   const onLogoFileSelected = async (file: File | null) => {
     if (!file) return;
-    if (file.size > 512 * 1024) {
-      setMessage({ type: 'error', text: 'Logo 文件不能超过 512KB' });
+    if (file.size > 5 * 1024 * 1024) {
+      setMessage({ type: 'error', text: 'Logo 文件不能超过 5MB' });
       return;
     }
     if (formMode === 'edit' && form.id) {
@@ -786,7 +786,7 @@ export function ModelProviderPanel() {
             <div className="space-y-1.5">
               <Label>Logo</Label>
               <p className="text-xs text-muted-foreground">
-                支持 PNG / JPG / WebP / SVG，不超过 512KB。未上传时使用厂商默认标。
+                支持 PNG / JPG / WebP / SVG，原稿不超过 5MB，上传后自动压缩。未上传时使用厂商默认标。
               </p>
               <div className="flex items-center gap-3">
                 {logoPreviewUrl ? (

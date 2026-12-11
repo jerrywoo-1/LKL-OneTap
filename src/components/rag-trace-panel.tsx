@@ -14,7 +14,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  Circle,
+  CircleCheck,
   ListTree,
   Package,
   Search,
@@ -65,7 +65,8 @@ const STEP_META: Record<
   deliver: { Icon: Package, label: '产物', tone: 'text-foreground/85' },
   error: { Icon: AlertCircle, label: '异常', tone: 'text-destructive/90' },
   plan: { Icon: ListTree, label: '规划', tone: 'text-foreground/80' },
-  default: { Icon: Circle, label: '步骤', tone: 'text-muted-foreground' },
+  /** 空心圆+对勾：与其它线框图标体量一致，避免空心圆像「未办」 */
+  default: { Icon: CircleCheck, label: '步骤', tone: 'text-muted-foreground' },
 };
 
 function classifyStep(step: string): StepKind {

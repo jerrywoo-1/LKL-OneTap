@@ -1,0 +1,154 @@
+# 订单分账 — 按原交易分账（依赖 lakala-open）
+spec_version: '0.1'
+id: ledger-order-split
+version: 0.1.0
+display_name: 订单分账
+description: >-
+  产品组 Skill：经拉卡拉开放平台连接器查询可分金额与待分账交易，
+  执行订单分账、查询结果、撤销和回退。金额单位为分。
+category: 对账结算
+provider: 拉卡拉
+profile: api_orchestration
+connectors:
+  - lakala-open
+knowledge_domains:
+  - api-doc
+  - ops-sop
+rag_mode: on_demand
+help_suggestions:
+  - 查一下这笔订单还能分多少
+  - 查最近的待分账交易
+  - 把这笔订单分 1 分给指定接收方
+  - 查一下刚才那笔订单分账结果
+  - 撤销刚才那笔订单分账
+  - 把刚才分出去的 1 分退回来
+agent:
+  runtime: workflow
+  replan_every_turn: true
+  prefer_llm_plan: true
+  allow_heuristic_fallback: true
+runtime:
+  env: test
+  executor: platform_debug
+  max_amount_fen: 100
+  credentials_source: user_default
+
+tools:
+  - id: ledger_amount_query
+    label: 可分账金额查询
+    api_id: ledger_amount_query
+    api_path: /api/v3/sacs/queryAmt
+    side_effect: read
+    require_confirm: false
+    triggers:
+      - 可分账金额
+      - 还能分多少
+      - 可分金额
+    params:
+      merchant_no: { type: debug }
+      origin_out_order_no: { type: context, contextKey: origin_out_order_no, optional: true }
+      origin_trade_no: { type: context, contextKey: origin_trade_no, optional: true }
+    capture:
+      - origin_out_order_no
+      - origin_trade_no
+      - can_separate_amt
+
+  - id: ledger_pending_query
+    label: 待分账交易查询
+    api_id: ledger_pending_query
+    api_path: /api/v3/sacs/queryTobeSeparate
+    side_effect: read
+    require_confirm: false
+    triggers:
+      - 待分账
+      - 还没分的交易
+    params:
+      merchant_no: { type: debug }
+      start_date: { type: context, contextKey: start_date, optional: true }
+      end_date: { type: context, contextKey: end_date, optional: true }
+      page_no: { type: fixed, value: 1 }
+    capture:
+      - start_date
+      - end_date
+
+  - id: ledger_separate
+    label: 订单分账
+    api_id: ledger_separate
+    api_path: /api/v3/sacs/separate
+    side_effect: write
+    require_confirm: true
+    triggers:
+      - 订单分账
+      - 订单指令分账
+      - 按订单分
+    params:
+      merchant_no: { type: debug }
+      out_separate_no: { type: generate, generate: biz_serial }
+      origin_out_order_no: { type: context, contextKey: origin_out_order_no, optional: true }
+      origin_trade_no: { type: context, contextKey: origin_trade_no, optional: true }
+      log_date: { type: generate, generate: today_yyyymmdd }
+      receiver_list: { type: context, contextKey: receiver_list }
+    capture:
+      - out_separate_no
+      - separate_no
+      - origin_out_order_no
+      - origin_trade_no
+
+  - id: ledger_query
+    label: 订单分账结果查询
+    api_id: ledger_query
+    api_path: /api/v3/sacs/query_plus
+    side_effect: read
+    require_confirm: false
+    triggers:
+      - 订单分账结果
+      - 分账结果
+      - 刚才那笔订单分账
+    params:
+      merchant_no: { type: debug }
+      out_separate_no: { type: context, contextKey: out_separate_no, optional: true }
+      separate_no: { type: context, contextKey: separate_no, optional: true }
+    capture:
+      - out_separate_no
+      - separate_no
+      - status
+
+  - id: ledger_cancel
+    label: 订单分账撤销
+    api_id: ledger_cancel
+    api_path: /api/v3/sacs/cancel
+    side_effect: write
+    require_confirm: true
+    triggers:
+      - 撤销订单分账
+      - 分账撤销
+    params:
+      merchant_no: { type: debug }
+      out_cancel_no: { type: generate, generate: biz_serial }
+      origin_out_separate_no: { type: context, contextKey: out_separate_no, optional: true }
+      origin_separate_no: { type: context, contextKey: separate_no, optional: true }
+      cancel_reason: { type: fixed, value: OxAgent订单分账撤销 }
+    capture:
+      - out_cancel_no
+      - separate_no
+
+  - id: ledger_fallback
+    label: 订单分账回退
+    api_id: ledger_fallback
+    api_path: /api/v3/sacs/fallback
+    side_effect: write
+    require_confirm: true
+    triggers:
+      - 订单分账回退
+      - 分账回退
+      - 退回分账
+    params:
+      merchant_no: { type: debug }
+      out_fallback_no: { type: generate, generate: biz_serial }
+      origin_out_separate_no: { type: context, contextKey: out_separate_no, optional: true }
+      fallback_amount: { type: context, contextKey: fallback_amount }
+      fallback_reason: { type: fixed, value: OxAgent订单分账回退 }
+    capture:
+      - out_fallback_no
+      - fallback_amount
+      - separate_no

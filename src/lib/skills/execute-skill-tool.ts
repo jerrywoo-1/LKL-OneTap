@@ -177,10 +177,22 @@ export async function executeSkillTool(params: {
     }
   }
 
+  const contextScalars: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(context as Record<string, unknown>)) {
+    if (value == null || value === '' || typeof value === 'object') continue;
+    if (
+      key === 'filePreview' ||
+      key === 'sheetAnalysisMarkdown' ||
+      key === 'linkContent'
+    ) {
+      continue;
+    }
+    contextScalars[key] = value;
+  }
   const res = await executeViaPlatformDebug({
     apiId: tool.api_id,
     apiPath: tool.api_path,
-    bodyParams: built.params,
+    bodyParams: { ...contextScalars, ...built.params },
     ...credOpts,
   });
   const preferTaskId =
@@ -284,6 +296,7 @@ export async function executeSkillTool(params: {
             .join('\n')
         : undefined
       : res.error || biz.msg || '调用失败',
+    missingFields: res.missingFields,
   };
 
   // 查询空列表：多组 userId / 去掉 taskType / 放宽创建日 再查（对齐 WorkBuddy 排查）

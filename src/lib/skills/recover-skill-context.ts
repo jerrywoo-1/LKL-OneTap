@@ -161,12 +161,41 @@ export function describeMissingForUser(missing: string[]): string {
     regionId: 'OSS 区域',
     startDate: '账单开始日期',
     endDate: '账单结束日期',
+    orgCode: '机构代码 orgCode',
+    merCupNo: '银联商户号 merCupNo',
+    merInnerNo: '内部商户号 merInnerNo',
+    'merCupNo|merInnerNo': '银联商户号或内部商户号（至少一个）',
+    receiverNo: '分账接收方编号 receiverNo',
+    receiverName: '接收方名称',
+    contactMobile: '联系手机号',
+    acctNo: '结算账号',
+    acctName: '结算账户名',
+    acctTypeCode: '账户类型',
+    acctCertificateType: '证件类型',
+    acctCertificateNo: '证件号',
+    acctOpenBankCode: '开户行号',
+    acctOpenBankName: '开户行名称',
+    acctClearBankCode: '清算行号',
+    entrustFileName: '委托书文件名',
+    entrustFilePath: '委托书文件路径',
+    retUrl: '回调地址 retUrl',
+    remark: '解绑说明 remark',
+    ruleName: '规则名称',
+    ruleType: '规则类型',
+    ruleDetails: '规则明细 ruleDetails',
+    ruleId: '规则编号 ruleId',
+    'applyId|outReqNo': '规则申请号 applyId 或 outReqNo（至少一个）',
   };
   const lines = missing.map((k) => `- ${labels[k] || k}`);
   const needsFile =
     missing.some((k) => k.includes('filePublicUrl') || k.includes('fileLocalPath')) &&
     !missing.includes('filePath');
   const filePathMissing = missing.includes('filePath');
+  const reconish = missing.some((k) =>
+    /taskId|filePath|filePublic|fileLocal|startDate|endDate|securityToken|accessKey|bucketName|endPoint|regionId/i.test(
+      k
+    )
+  );
   return [
     '当前还缺以下关键信息，无法继续自动执行：',
     ...lines,
@@ -175,6 +204,8 @@ export function describeMissingForUser(missing: string[]): string {
       ? '请先引用含交付文件的助手消息，或先用对账 Skill 拉取表格到会话（filePublicUrl）。'
       : filePathMissing
         ? '查询未返回 filePath（常见原因：任务 Id 在当前凭证 user_id / 环境下不存在，或任务尚未生成文件）。请换环境、核对下载中心 user_id，或重新「申请对账单」。'
-        : '请先完成「查询对账任务」（成功且有文件）并「获取下载凭证」，或把任务 Id / 日期等关键信息发我。',
+        : reconish
+          ? '请先完成「查询对账任务」（成功且有文件）并「获取下载凭证」，或把任务 Id / 日期等关键信息发我。'
+          : '把上面缺的字段发我。缺了不会用空值去调接口。',
   ].join('\n');
 }

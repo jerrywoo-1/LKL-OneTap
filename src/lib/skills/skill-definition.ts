@@ -30,7 +30,8 @@ export type SkillParamSource = {
     | 'out_refund_no'
     | 'order_efficient_time'
     | 'total_amount_default'
-    | 'today_yyyymmdd';
+    | 'today_yyyymmdd'
+    | 'biz_serial';
   /**
    * 将标量值包成单元素数组。
    * 注意：下载中心 merIds/orgNos 实测宜为字符串，勿对 nbill 接口滥用 asArray。
@@ -1535,6 +1536,63 @@ export function seedLakalaSplitDefinition(): SkillDefinition {
       ['查分账', '分账任务', '分账好了吗']
     ),
   };
+}
+
+/** 分账执行类产品组：工具以仓库 skill.yaml 为准，这里只保证能种进目录。 */
+function seedLedgerExecutionStub(partial: {
+  id: string;
+  displayName: string;
+  description: string;
+}): SkillDefinition {
+  return {
+    id: partial.id,
+    displayName: partial.displayName,
+    description: partial.description,
+    category: '对账结算',
+    provider: '拉卡拉',
+    connectors: ['lakala-open'],
+    knowledge_domains: ['api-doc', 'ops-sop'],
+    rag_mode: 'on_demand',
+    kind: 'assembled',
+    source: 'imported_package',
+    version: '0.1.0',
+    logo: '',
+    enabled: true,
+    published: false,
+    env: 'test',
+    credentials_source: 'user_default',
+    max_amount_fen: 100,
+    tools: [],
+    help_suggestions: [],
+    instructions: `connector_id: lakala-open\n\n${partial.description}`,
+  };
+}
+
+export function seedLedgerOrderSplitDefinition(): SkillDefinition {
+  return seedLedgerExecutionStub({
+    id: 'ledger-order-split',
+    displayName: '订单分账',
+    description:
+      '产品组 Skill：按原交易查询可分金额与待分账交易，执行订单分账、查询、撤销和回退。',
+  });
+}
+
+export function seedLedgerBalanceSplitDefinition(): SkillDefinition {
+  return seedLedgerExecutionStub({
+    id: 'ledger-balance-split',
+    displayName: '余额分账',
+    description:
+      '产品组 Skill：按账户余额执行分账、撤销、回退，并查询分账结果与明细。',
+  });
+}
+
+export function seedLedgerOnboardingDefinition(): SkillDefinition {
+  return seedLedgerExecutionStub({
+    id: 'ledger-onboarding',
+    displayName: '分账开通与规则',
+    description:
+      '产品组 Skill：查询商户分账与接收方，申请接收方、绑定或解绑关系、维护规则、试算并按规则分账。',
+  });
 }
 
 /**

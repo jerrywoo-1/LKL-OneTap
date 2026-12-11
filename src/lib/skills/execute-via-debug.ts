@@ -14,11 +14,16 @@ import { resolveSkillExecutionCredentials } from '@/lib/credentials/resolve-cred
 import { publicErrorMessage } from '@/lib/api-error-response';
 import { parseLakalaResponseJson } from '@/lib/lakala-json';
 import {
+  extractLakalaBizMessage,
+  looksLikeHtmlErrorBody,
+  summarizeHttpErrorBody,
+} from '@/lib/lakala-api-response';
+import {
   omitSatisfiedRoleParams,
   shapeLakalaBusinessParams,
 } from '@/lib/lakala-invoke-contract';
-import { extractLakalaBizMessage } from '@/lib/lakala-api-response';
 import { resolveSignScriptPython } from '@/lib/sign-request-python';
+import { completeOpenApiParams } from '@/lib/skills/open-api-field-policy';
 import { getMysqlConnection } from '@/storage/database/mysql-client';
 import { ensureSm4EncryptColumn } from '@/storage/repositories/lkl-api-config';
 import type { ApiParameter, DebugResponse } from '@/types/api-docs';
@@ -213,6 +218,31 @@ async function resolveApiContext(
   return null;
 }
 
+const openApiDocCache = new Map<string, string | null>();
+
+/** 接口文档正文。档案 required 经常是 false，必填以文档「必填」为准。 */
+async function loadOpenApiDocMarkdown(apiPath: string): Promise<string | null> {
+  const key = normalizeApiPath(apiPath);
+  if (!key) return null;
+  if (openApiDocCache.has(key)) return openApiDocCache.get(key) ?? null;
+  try {
+    const conn = await getMysqlConnection();
+    const [rows] = await conn.execute<RowDataPacket[]>(
+      `SELECT content FROM rag_documents
+       WHERE source_type = 'api_config' AND content LIKE ?
+       ORDER BY updated_at DESC
+       LIMIT 1`,
+      [`%路径: ${key}%`]
+    );
+    conn.release();
+    const text = rows[0]?.content ? String(rows[0].content) : null;
+    openApiDocCache.set(key, text);
+    return text;
+  } catch {
+    return null;
+  }
+}
+
 function emptyDebugError(error: string, method = 'POST'): DebugResponse {
   return {
     success: false,
@@ -331,6 +361,31 @@ export async function executeViaPlatformDebug(params: {
       delete requestParams.orgNos;
       delete requestParams.org_nos;
     }
+  }
+
+  const docMarkdown = await loadOpenApiDocMarkdown(params.apiPath || apiDoc.path);
+  const completed = completeOpenApiParams({
+    params: requestParams,
+    schema: apiDoc.requestParams,
+    docMarkdown,
+    credentials: {
+      paramMap: credentials.paramMap,
+      merchant_no: credentials.merchant_no,
+      org_no: credentials.org_no,
+      term_no: credentials.term_no,
+    },
+  });
+  for (const [key, value] of Object.entries(completed.params)) {
+    requestParams[key] = value;
+  }
+  if (completed.missing.length) {
+    return {
+      ...emptyDebugError(
+        `缺字段：${completed.missing.join(',')}\n这些是接口档案里的必填项，还没齐，所以没有出站。`,
+        apiDoc.method
+      ),
+      missingFields: completed.missingFields,
+    };
   }
 
   const paramCheck = validateRequiredApiParams(
@@ -490,7 +545,13 @@ export async function executeViaPlatformDebug(params: {
     try {
       responseData = parseLakalaResponseJson(responseText);
     } catch {
-      responseData = { raw: responseText };
+      // HTML/纯文本勿整包塞进 data，否则会经工具结果刷进聊天气泡
+      responseData = looksLikeHtmlErrorBody(responseText)
+        ? {
+            raw: '[HTML error page omitted]',
+            httpStatus: response.status,
+          }
+        : { raw: responseText.slice(0, 500) };
     }
 
     const debugResponse: DebugResponse = {
@@ -522,17 +583,14 @@ export async function executeViaPlatformDebug(params: {
 
     if (!response.ok) {
       const biz = extractLakalaBizMessage(responseData);
-      if (biz) {
+      if (biz && !looksLikeHtmlErrorBody(biz)) {
         debugResponse.error = `[${envLabel}] ${biz}`;
       } else {
-        const raw =
-          typeof responseData === 'string'
-            ? responseData
-            : responseText || JSON.stringify(responseData ?? '');
-        const snippet = String(raw || '').trim().slice(0, 400);
-        debugResponse.error = snippet
-          ? `[${envLabel}] HTTP ${response.status}: ${snippet}`
-          : `[${envLabel}] HTTP ${response.status}`;
+        debugResponse.error = summarizeHttpErrorBody(
+          response.status,
+          responseText,
+          envLabel
+        );
       }
     }
     return debugResponse;

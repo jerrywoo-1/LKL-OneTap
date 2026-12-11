@@ -95,6 +95,9 @@ export const PRODUCT_SKILL_PACKAGE_IDS = [
   'recon-download-center',
   'lakala-settle',
   'lakala-split',
+  'ledger-order-split',
+  'ledger-balance-split',
+  'ledger-onboarding',
   'lakala-open-invoke',
   'lakala-notify-verify',
 ] as const;

@@ -126,18 +126,19 @@ def build_v3_request(params, credentials):
     }
 
 
-def build_v2_camel_request(params, credentials):
+def build_v2_camel_request(params, credentials, api_path=''):
     """
     构建开放平台 V2 驼峰报文（reqTime / version / reqId / reqData）。
-    例：下载中心 /api/v2/nbill/*（文档示例 version=1.0）。
+    外壳 version 固定 1.0。调用方放进 params 的 version 是业务字段，留在 reqData。
+    下载中心不传 version，业务体里就不会有；进件类档案要求 version 时由组参写入。
     """
+    _ = api_path
     req_time = params.get('reqTime') or params.get('req_time') or generate_timestamp()
     req_id = (
         params.get('reqId')
         or params.get('req_id')
         or f"{req_time}{secrets.token_hex(4)}"
     )
-    version = str(params.get('version') or '1.0')
 
     business = {
         k: v
@@ -146,7 +147,6 @@ def build_v2_camel_request(params, credentials):
         not in (
             'reqTime',
             'req_time',
-            'version',
             'reqId',
             'req_id',
             'nonce_str',
@@ -163,7 +163,7 @@ def build_v2_camel_request(params, credentials):
 
     return {
         "reqTime": req_time,
-        "version": version,
+        "version": "1.0",
         "reqId": req_id,
         "reqData": business,
     }
@@ -296,7 +296,7 @@ def main():
         )
 
         if envelope == 'v2_camel':
-            request_body = build_v2_camel_request(params, credentials)
+            request_body = build_v2_camel_request(params, credentials, args.api_path or '')
         else:
             request_body = build_v3_request(params, credentials)
 

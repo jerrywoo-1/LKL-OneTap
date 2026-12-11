@@ -114,9 +114,15 @@ export type QueryIntent = {
   wantsLogic: boolean;
   wantsUrl: boolean;
   wantsOverview: boolean;
+  /** 用户要可复制的请求/调用样例，而非整表参数文档 */
+  wantsSampleCode: boolean;
 };
 
 export function detectQueryIntent(query: string): QueryIntent {
+  const wantsSampleCode =
+    /示例代码|代码示例|请求示例|调用示例|样例代码|示例报文|demo\b|curl\b|帮忙写|写一段|给个示例|给一下示例|sample\s*code/i.test(
+      query
+    );
   const wantsParams = /参数|入参|字段|请求体|body|报文/.test(query);
   const wantsResponse = /响应|返回|出参|回包|错误码/.test(query);
   const wantsLogic = /逻辑|流程|怎么用|如何调用|步骤|使用说明|注意事项|怎么退/.test(query);
@@ -126,7 +132,19 @@ export function detectQueryIntent(query: string): QueryIntent {
     /(?:接口)?是什么(?!原因|意思|情况|问题)|用途|路径|接口说明|哪个接口|接口做什么|用来做什么|有什么用/.test(
       query
     );
-  return { wantsParams, wantsResponse, wantsLogic, wantsUrl, wantsOverview };
+  return {
+    wantsParams,
+    wantsResponse,
+    wantsLogic,
+    wantsUrl,
+    wantsOverview,
+    wantsSampleCode,
+  };
+}
+
+/** 是否在要「示例代码 / 请求样例」类答案 */
+export function isSampleCodeQuery(query: string): boolean {
+  return detectQueryIntent(query).wantsSampleCode;
 }
 
 /** 报错/原因类咨询：应走模型综合，勿锁定整份参数表 */
@@ -375,6 +393,9 @@ export function tryComposeStructuredAnswer(
   if (isScenarioOrIntegrationQuery(query)) return null;
 
   const intent = detectQueryIntent(query);
+  // 示例代码题交给模型综合组样例，勿整表 locked_polish（即使顺带提到「参数」）
+  if (intent.wantsSampleCode) return null;
+
   const isFactoid =
     intent.wantsParams ||
     intent.wantsResponse ||
@@ -430,16 +451,32 @@ export function buildVerbatimBlocks(
     const parts: string[] = [];
     const overview = extractSection(h.content, '概览');
     if (overview) parts.push(overview);
-    if (intent.wantsParams) {
+    if (intent.wantsSampleCode) {
+      const reqEx = extractSection(h.content, '请求示例');
+      const resEx = extractSection(h.content, '响应示例');
+      if (reqEx) parts.push(reqEx);
+      if (resEx) parts.push(resEx);
+      // 参数行含「示例:」时便于组 JSON；非整表强制粘贴
       const req = extractSection(h.content, '请求参数');
       if (req) parts.push(req);
-    }
-    if (intent.wantsResponse) {
-      const res = extractSection(h.content, '响应字段');
-      if (res) parts.push(res);
+    } else {
+      if (intent.wantsParams) {
+        const req = extractSection(h.content, '请求参数');
+        if (req) parts.push(req);
+      }
+      if (intent.wantsResponse) {
+        const res = extractSection(h.content, '响应字段');
+        if (res) parts.push(res);
+      }
     }
     const notes = extractSection(h.content, '注意事项与使用说明');
-    if (notes && (intent.wantsLogic || intent.wantsUrl || isTroubleshootingQuery(query))) {
+    if (
+      notes &&
+      (intent.wantsLogic ||
+        intent.wantsUrl ||
+        intent.wantsSampleCode ||
+        isTroubleshootingQuery(query))
+    ) {
       parts.push(notes);
     }
     if (parts.length === 0) parts.push(h.content.slice(0, 6000));

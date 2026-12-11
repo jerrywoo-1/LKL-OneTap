@@ -30,6 +30,7 @@ export type SkillPendingAction = {
 export type AgentJobStatus =
   | 'running'
   | 'awaiting_confirm'
+  | 'awaiting_input'
   | 'completed'
   | 'cancelled'
   | 'failed';
@@ -40,7 +41,60 @@ export type AgentJobStepStatus =
   | 'done'
   | 'skipped'
   | 'failed'
-  | 'awaiting_confirm';
+  | 'awaiting_confirm'
+  | 'awaiting_input';
+
+/** 缺参暂停时给用户填的一项 */
+export type SkillInputField = {
+  /** 报文参数名 */
+  key: string;
+  /** 中文字段名 */
+  label: string;
+  description: string;
+};
+
+/** 多方案暂停时的一项选择 */
+export type SkillUserChoice = {
+  id: string;
+  label: string;
+  description?: string;
+  /** 选中后优先执行的工具 */
+  toolId?: string;
+  /** 选中后写入上下文的键值 */
+  values?: Record<string, string>;
+};
+
+/** upload：一个附件槽位（如营业执照 / 表格 A） */
+export type SkillUploadSlot = {
+  id: string;
+  label: string;
+  description?: string;
+  /** 写入上下文的键（可含 a|b 组） */
+  keys: string[];
+  /** 本槽 accept；缺省用 request.accept */
+  accept?: string;
+  required?: boolean;
+};
+
+/**
+ * 任务可恢复交互：缺参补录 / 多方案选择 / 上传附件等。
+ * 状态仍用 awaiting_input，由 kind 区分控件形态。
+ */
+export type SkillUserRequest = {
+  kind: 'fill' | 'choose' | 'upload';
+  title: string;
+  description?: string;
+  toolId?: string;
+  toolLabel?: string;
+  fields?: SkillInputField[];
+  choices?: SkillUserChoice[];
+  /** upload：分类型槽位；有值时优先于单文件 fields */
+  slots?: SkillUploadSlot[];
+  /** upload：默认 accept（槽位未单独指定时） */
+  accept?: string;
+  /** upload：兼容旧逻辑；多槽位时等于 slots.length */
+  maxFiles?: number;
+};
 
 export type AgentJobStep = {
   id: string;
@@ -62,6 +116,8 @@ export type AgentJob = {
   cursor: number;
   /** 与 SkillContext.pending 同步；写操作确认门 */
   pending?: SkillPendingAction | null;
+  /** 可恢复交互：缺参 / 多方案等，提交后从 cursor 继续 */
+  inputRequest?: SkillUserRequest | null;
   /** 对账查询已消耗的轮询毫秒（跨自动续跑累计） */
   pollSpentMs?: number;
   /** 已安排的自动续跑次数 */
@@ -173,6 +229,8 @@ export type SkillToolResult = {
   /** 脱敏后的业务数据摘要 */
   summary?: Record<string, unknown>;
   error?: string;
+  /** 档案必填未齐。有值时任务暂停补参，不算失败。 */
+  missingFields?: SkillInputField[];
 };
 
 export type SkillTurnResult = {

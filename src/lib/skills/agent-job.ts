@@ -7,7 +7,11 @@ import type {
   AgentJobStatus,
   AgentJobStep,
   AgentJobStepStatus,
+  SkillInputField,
   SkillPendingAction,
+  SkillUploadSlot,
+  SkillUserChoice,
+  SkillUserRequest,
 } from '@/lib/skills/types';
 
 export type {
@@ -62,7 +66,7 @@ export function formatJobProgress(job: AgentJob): string {
         ? '✅'
         : s.status === 'failed'
           ? '❌'
-          : s.status === 'awaiting_confirm'
+            : s.status === 'awaiting_confirm' || s.status === 'awaiting_input'
             ? '⏸'
             : s.status === 'running'
               ? '▶️'
@@ -72,7 +76,163 @@ export function formatJobProgress(job: AgentJob): string {
     const note = s.note ? ` — ${s.note}` : '';
     return `${i + 1}. ${mark} ${s.label}${note}`;
   });
-  return [`**任务进度**（${job.status}）`, '', ...lines].join('\n');
+  const waitingKind = job.inputRequest?.kind;
+  const statusText =
+    job.status === 'awaiting_input'
+      ? waitingKind === 'choose'
+        ? '暂停，等待选择'
+        : waitingKind === 'upload'
+          ? '暂停，等待上传'
+          : '暂停，等待补参'
+      : job.status === 'awaiting_confirm'
+        ? '待确认'
+        : job.status;
+  return [`**任务进度**（${statusText}）`, '', ...lines].join('\n');
+}
+
+function parseInputRequest(raw: unknown): AgentJob['inputRequest'] {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Record<string, unknown>;
+  const kind: SkillUserRequest['kind'] =
+    o.kind === 'choose'
+      ? 'choose'
+      : o.kind === 'upload'
+        ? 'upload'
+        : 'fill';
+
+  const fields: SkillInputField[] = [];
+  if (Array.isArray(o.fields)) {
+    for (const item of o.fields) {
+      if (!item || typeof item !== 'object') continue;
+      const field = item as Record<string, unknown>;
+      if (typeof field.key !== 'string' || !field.key.trim()) continue;
+      fields.push({
+        key: field.key.trim(),
+        label:
+          typeof field.label === 'string' && field.label.trim()
+            ? field.label.trim()
+            : field.key.trim(),
+        description:
+          typeof field.description === 'string' ? field.description : '',
+      });
+    }
+  }
+
+  const choices: SkillUserChoice[] = [];
+  if (Array.isArray(o.choices)) {
+    for (const item of o.choices) {
+      if (!item || typeof item !== 'object') continue;
+      const c = item as Record<string, unknown>;
+      if (typeof c.id !== 'string' || !c.id.trim()) continue;
+      if (typeof c.label !== 'string' || !c.label.trim()) continue;
+      const values =
+        c.values && typeof c.values === 'object' && !Array.isArray(c.values)
+          ? Object.fromEntries(
+              Object.entries(c.values as Record<string, unknown>)
+                .filter(([, v]) => typeof v === 'string')
+                .map(([k, v]) => [k, String(v)])
+            )
+          : undefined;
+      choices.push({
+        id: c.id.trim(),
+        label: c.label.trim(),
+        description:
+          typeof c.description === 'string' ? c.description : undefined,
+        toolId: typeof c.toolId === 'string' ? c.toolId : undefined,
+        values,
+      });
+    }
+  }
+
+  if (kind === 'choose') {
+    if (!choices.length) return null;
+    return {
+      kind: 'choose',
+      title:
+        typeof o.title === 'string' && o.title.trim()
+          ? o.title.trim()
+          : '请选择执行方案',
+      description:
+        typeof o.description === 'string' ? o.description : undefined,
+      toolId: typeof o.toolId === 'string' ? o.toolId : undefined,
+      toolLabel: typeof o.toolLabel === 'string' ? o.toolLabel : undefined,
+      choices,
+    };
+  }
+
+  if (kind === 'upload') {
+    const slots: SkillUploadSlot[] = [];
+    if (Array.isArray(o.slots)) {
+      for (const item of o.slots) {
+        if (!item || typeof item !== 'object') continue;
+        const slot = item as Record<string, unknown>;
+        if (typeof slot.id !== 'string' || !slot.id.trim()) continue;
+        if (typeof slot.label !== 'string' || !slot.label.trim()) continue;
+        const keys = Array.isArray(slot.keys)
+          ? slot.keys
+              .map((key) => String(key ?? '').trim())
+              .filter(Boolean)
+          : [];
+        if (!keys.length) continue;
+        slots.push({
+          id: slot.id.trim(),
+          label: slot.label.trim(),
+          description:
+            typeof slot.description === 'string'
+              ? slot.description
+              : undefined,
+          keys,
+          accept: typeof slot.accept === 'string' ? slot.accept : undefined,
+          required: slot.required !== false,
+        });
+      }
+    }
+    if (!fields.length && !slots.length) return null;
+    const maxFiles =
+      typeof o.maxFiles === 'number' && o.maxFiles > 0
+        ? Math.min(8, Math.floor(o.maxFiles))
+        : Math.max(1, slots.length || 1);
+    return {
+      kind: 'upload',
+      title:
+        typeof o.title === 'string' && o.title.trim()
+          ? o.title.trim()
+          : '请上传文件后继续',
+      description:
+        typeof o.description === 'string' ? o.description : undefined,
+      toolId: typeof o.toolId === 'string' ? o.toolId : undefined,
+      toolLabel: typeof o.toolLabel === 'string' ? o.toolLabel : undefined,
+      fields: fields.length
+        ? fields
+        : slots.map((slot) => ({
+            key: slot.keys[0] || slot.id,
+            label: slot.label,
+            description: slot.description || '',
+          })),
+      slots: slots.length ? slots : undefined,
+      accept: typeof o.accept === 'string' ? o.accept : undefined,
+      maxFiles,
+    };
+  }
+
+  if (!fields.length) return null;
+  return {
+    kind: 'fill',
+    title:
+      typeof o.title === 'string' && o.title.trim()
+        ? o.title.trim()
+        : '补齐参数后继续',
+    description:
+      typeof o.description === 'string' ? o.description : undefined,
+    toolId: typeof o.toolId === 'string' ? o.toolId : undefined,
+    toolLabel:
+      typeof o.toolLabel === 'string'
+        ? o.toolLabel
+        : typeof o.toolId === 'string'
+          ? o.toolId
+          : undefined,
+    fields,
+  };
 }
 
 export function parseAgentJob(raw: unknown): AgentJob | null {
@@ -125,6 +285,7 @@ export function parseAgentJob(raw: unknown): AgentJob | null {
       ? Math.max(0, Math.floor(Number(o.autoResumeCount)))
       : 0,
     pending,
+    inputRequest: parseInputRequest(o.inputRequest),
     createdAt:
       typeof o.createdAt === 'string' ? o.createdAt : new Date().toISOString(),
     updatedAt:

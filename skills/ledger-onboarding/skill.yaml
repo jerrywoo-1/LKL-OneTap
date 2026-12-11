@@ -1,0 +1,242 @@
+# 分账开通与规则 — 接收方、关系、规则（依赖 lakala-open）
+spec_version: '0.1'
+id: ledger-onboarding
+version: 0.1.1
+display_name: 分账开通与规则
+description: >-
+  产品组 Skill：查询商户分账信息与接收方，申请接收方、绑定或解绑关系、
+  新增或更新规则、试算，并按指定规则对原交易分账。
+category: 对账结算
+provider: 拉卡拉
+profile: api_orchestration
+connectors:
+  - lakala-open
+knowledge_domains:
+  - api-doc
+  - ops-sop
+rag_mode: on_demand
+help_suggestions:
+  - 查一下这个商户开通了分账没有
+  - 查这个分账接收方的详情
+  - 创建一个分账接收方
+  - 把接收方绑到这个商户
+  - 用这个规则试算 100 分怎么分
+  - 按指定规则把这笔订单分出去
+agent:
+  runtime: workflow
+  replan_every_turn: true
+  prefer_llm_plan: true
+  allow_heuristic_fallback: true
+runtime:
+  env: test
+  executor: platform_debug
+  max_amount_fen: 100
+  credentials_source: user_default
+
+tools:
+  - id: query_ledger_mer
+    label: 商户分账信息查询
+    api_id: full_mms_openapi_ledger_queryledgermer
+    api_path: /api/v2/mms/openApi/ledger/queryLedgerMer
+    side_effect: read
+    require_confirm: false
+    triggers:
+      - 开通了分账没有
+      - 商户分账信息
+      - 查分账开通
+    params:
+      version: { type: fixed, value: '1.0' }
+      orderNo: { type: generate, generate: biz_serial }
+      orgCode: { type: context, contextKey: orgCode }
+      merCupNo: { type: context, contextKey: merCupNo, any_of_group: merchant }
+      merInnerNo: { type: context, contextKey: merInnerNo, any_of_group: merchant }
+    capture:
+      - merCupNo
+      - merInnerNo
+
+  - id: query_receiver
+    label: 分账接收方详情
+    api_id: full_mms_openapi_ledger_queryreceiverdetail
+    api_path: /api/v2/mms/openApi/ledger/queryReceiverDetail
+    side_effect: read
+    require_confirm: false
+    triggers:
+      - 接收方详情
+      - 查接收方
+    params:
+      version: { type: fixed, value: '1.0' }
+      orderNo: { type: generate, generate: biz_serial }
+      orgCode: { type: context, contextKey: orgCode }
+      receiverNo: { type: context, contextKey: receiverNo }
+    capture:
+      - receiverNo
+
+  - id: apply_receiver
+    label: 创建分账接收方
+    api_id: full_mms_openapi_ledger_applyledgerreceiver
+    api_path: /api/v2/mms/openApi/ledger/applyLedgerReceiver
+    side_effect: write
+    require_confirm: true
+    triggers:
+      - 创建接收方
+      - 新建分账接收方
+    params:
+      version: { type: fixed, value: '1.0' }
+      orderNo: { type: generate, generate: biz_serial }
+      orgCode: { type: context, contextKey: orgCode }
+      receiverName: { type: context, contextKey: receiverName }
+      contactMobile: { type: context, contextKey: contactMobile }
+      acctNo: { type: context, contextKey: acctNo }
+      acctName: { type: context, contextKey: acctName }
+      acctTypeCode: { type: context, contextKey: acctTypeCode }
+      acctCertificateType: { type: context, contextKey: acctCertificateType }
+      acctCertificateNo: { type: context, contextKey: acctCertificateNo }
+      acctOpenBankCode: { type: context, contextKey: acctOpenBankCode }
+      acctOpenBankName: { type: context, contextKey: acctOpenBankName }
+      acctClearBankCode: { type: context, contextKey: acctClearBankCode }
+    capture:
+      - orderNo
+      - receiverNo
+
+  - id: apply_bind
+    label: 分账关系绑定
+    api_id: full_mms_openapi_ledger_applybind
+    api_path: /api/v2/mms/openApi/ledger/applyBind
+    side_effect: write
+    require_confirm: true
+    triggers:
+      - 绑定接收方
+      - 分账关系绑定
+    params:
+      version: { type: fixed, value: '1.0' }
+      orderNo: { type: generate, generate: biz_serial }
+      orgCode: { type: context, contextKey: orgCode }
+      merInnerNo: { type: context, contextKey: merInnerNo }
+      merCupNo: { type: context, contextKey: merCupNo }
+      receiverNo: { type: context, contextKey: receiverNo }
+      entrustFileName: { type: context, contextKey: entrustFileName }
+      entrustFilePath: { type: context, contextKey: entrustFilePath }
+      retUrl: { type: context, contextKey: retUrl }
+    capture:
+      - orderNo
+      - receiverNo
+      - merCupNo
+
+  - id: apply_unbind
+    label: 分账关系解绑
+    api_id: full_mms_openapi_ledger_applyunbind
+    api_path: /api/v2/mms/openApi/ledger/applyUnBind
+    side_effect: write
+    require_confirm: true
+    triggers:
+      - 解绑接收方
+      - 分账关系解绑
+    params:
+      version: { type: fixed, value: '1.0' }
+      orderNo: { type: generate, generate: biz_serial }
+      orgCode: { type: context, contextKey: orgCode }
+      merInnerNo: { type: context, contextKey: merInnerNo }
+      merCupNo: { type: context, contextKey: merCupNo }
+      receiverNo: { type: context, contextKey: receiverNo }
+      entrustFileName: { type: context, contextKey: entrustFileName }
+      entrustFilePath: { type: context, contextKey: entrustFilePath }
+      remark: { type: context, contextKey: remark }
+      retUrl: { type: context, contextKey: retUrl }
+    capture:
+      - orderNo
+      - receiverNo
+
+  - id: rule_add
+    label: 新增分账规则
+    api_id: full_mms_openapi_ledger_rule_ledgerruleaddapply
+    api_path: /api/v2/mms/openApi/ledger/rule/ledgerRuleAddApply
+    side_effect: write
+    require_confirm: true
+    triggers:
+      - 新增分账规则
+      - 创建分账规则
+    params:
+      version: { type: fixed, value: '1.0' }
+      outReqNo: { type: generate, generate: biz_serial }
+      orgCode: { type: context, contextKey: orgCode }
+      merCupNo: { type: context, contextKey: merCupNo }
+      ruleName: { type: context, contextKey: ruleName }
+      ruleType: { type: context, contextKey: ruleType }
+      ruleDetails: { type: context, contextKey: ruleDetails }
+      retUrl: { type: context, contextKey: retUrl }
+    capture:
+      - outReqNo
+      - merCupNo
+
+  - id: rule_update
+    label: 更新分账规则
+    api_id: full_mms_openapi_ledger_rule_ledgerruleupdapply
+    api_path: /api/v2/mms/openApi/ledger/rule/ledgerRuleUpdApply
+    side_effect: write
+    require_confirm: true
+    triggers:
+      - 更新分账规则
+      - 修改分账规则
+    params:
+      version: { type: fixed, value: '1.0' }
+      ruleId: { type: context, contextKey: ruleId }
+      outReqNo: { type: generate, generate: biz_serial }
+      orgCode: { type: context, contextKey: orgCode }
+      ruleDetails: { type: context, contextKey: ruleDetails }
+      ruleStatus: { type: context, contextKey: ruleStatus, optional: true }
+    capture:
+      - outReqNo
+
+  - id: rule_result
+    label: 分账规则申请结果
+    api_id: full_mms_openapi_ledger_rule_applyresultquery
+    api_path: /api/v2/mms/openApi/ledger/rule/applyResultQuery
+    side_effect: read
+    require_confirm: false
+    triggers:
+      - 规则申请结果
+      - 规则审核到哪了
+    params:
+      version: { type: fixed, value: '1.0' }
+      orgCode: { type: context, contextKey: orgCode }
+      applyId: { type: context, contextKey: applyId, any_of_group: apply_key }
+      outReqNo: { type: context, contextKey: outReqNo, any_of_group: apply_key }
+    capture:
+      - orgCode
+
+  - id: trial_rule
+    label: 分账规则试算
+    api_id: full_srfs_separate_trialseprule
+    api_path: /api/v3/srfs/separate/trialSepRule
+    side_effect: read
+    require_confirm: false
+    triggers:
+      - 规则试算
+      - 试算怎么分
+    params:
+      merchant_no: { type: debug }
+      rule_id: { type: context, contextKey: rule_id }
+      split_amt: { type: context, contextKey: split_amt }
+    capture:
+      - rule_id
+      - split_amt
+
+  - id: point_rule_sep
+    label: 指定规则分账
+    api_id: ledger_rule_separate
+    api_path: /api/v3/srfs/separate/pointRuleSep
+    side_effect: write
+    require_confirm: true
+    triggers:
+      - 指定规则分账
+      - 按规则分这笔
+    params:
+      merchant_no: { type: debug }
+      out_separate_no: { type: generate, generate: biz_serial }
+      rule_id: { type: context, contextKey: rule_id }
+      origin_out_order_no: { type: context, contextKey: origin_out_order_no, optional: true }
+      origin_trade_no: { type: context, contextKey: origin_trade_no, optional: true }
+    capture:
+      - out_separate_no
+      - rule_id
+      - separate_no

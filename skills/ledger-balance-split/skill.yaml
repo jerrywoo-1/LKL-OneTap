@@ -1,0 +1,149 @@
+# 余额分账 — 按账户余额分账（依赖 lakala-open）
+spec_version: '0.1'
+id: ledger-balance-split
+version: 0.1.0
+display_name: 余额分账
+description: >-
+  产品组 Skill：经拉卡拉开放平台连接器按账户余额执行分账、撤销、回退，
+  并查询分账结果与明细。金额单位为分。
+category: 对账结算
+provider: 拉卡拉
+profile: api_orchestration
+connectors:
+  - lakala-open
+knowledge_domains:
+  - api-doc
+  - ops-sop
+rag_mode: on_demand
+help_suggestions:
+  - 按余额分 1 分给指定接收方
+  - 查一下刚才那笔余额分账
+  - 撤销刚才那笔余额分账
+  - 把刚才的余额分账退回 1 分
+  - 查这个接收方的分账明细
+  - 列出最近的分账结果
+agent:
+  runtime: workflow
+  replan_every_turn: true
+  prefer_llm_plan: true
+  allow_heuristic_fallback: true
+runtime:
+  env: test
+  executor: platform_debug
+  max_amount_fen: 100
+  credentials_source: user_default
+
+tools:
+  - id: balance_separate
+    label: 余额指令分账
+    api_id: full_sacs_balanceseparate
+    api_path: /api/v3/sacs/balanceSeparate
+    side_effect: write
+    require_confirm: true
+    triggers:
+      - 余额分账
+      - 余额指令分账
+      - 按余额分
+    params:
+      merchant_no: { type: debug }
+      out_separate_no: { type: generate, generate: biz_serial }
+      total_amt: { type: context, contextKey: total_amt }
+      recv_datas: { type: context, contextKey: recv_datas }
+    capture:
+      - out_separate_no
+      - separate_no
+      - total_amt
+      - status
+
+  - id: balance_query
+    label: 余额分账结果查询
+    api_id: full_sacs_balance_separate_query_plus
+    api_path: /api/v3/sacs/balance_separate_query_plus
+    side_effect: read
+    require_confirm: false
+    triggers:
+      - 余额分账结果
+      - 刚才那笔余额分账
+    params:
+      merchant_no: { type: debug }
+      separate_no: { type: context, contextKey: separate_no, optional: true }
+      out_separate_no: { type: context, contextKey: out_separate_no, optional: true }
+    capture:
+      - separate_no
+      - out_separate_no
+      - status
+
+  - id: balance_cancel
+    label: 余额分账撤销
+    api_id: full_sacs_balancecancel
+    api_path: /api/v3/sacs/balanceCancel
+    side_effect: write
+    require_confirm: true
+    triggers:
+      - 撤销余额分账
+      - 余额分账撤销
+    params:
+      merchant_no: { type: debug }
+      out_separate_no: { type: generate, generate: biz_serial }
+      total_amt: { type: context, contextKey: total_amt }
+    capture:
+      - out_separate_no
+      - total_amt
+
+  - id: balance_fallback
+    label: 余额分账回退
+    api_id: full_sacs_balancefallback
+    api_path: /api/v3/sacs/balanceFallback
+    side_effect: write
+    require_confirm: true
+    triggers:
+      - 余额分账回退
+      - 余额分账退回
+    params:
+      merchant_No: { type: debug }
+      out_separate_no: { type: generate, generate: biz_serial }
+      origin_out_separate_no: { type: context, contextKey: out_separate_no, optional: true }
+      origin_separate_no: { type: context, contextKey: separate_no, optional: true }
+      total_amt: { type: context, contextKey: total_amt }
+      fallback_reason: { type: fixed, value: OxAgent余额分账回退 }
+      origin_recv_datas: { type: context, contextKey: origin_recv_datas }
+    capture:
+      - out_separate_no
+      - total_amt
+
+  - id: balance_result_list
+    label: 分账结果列表
+    api_id: full_sacs_queryresultlist
+    api_path: /api/v3/sacs/queryResultList
+    side_effect: read
+    require_confirm: false
+    triggers:
+      - 分账结果列表
+      - 最近的分账结果
+    params:
+      merchant_no: { type: debug }
+      out_separate_no: { type: context, contextKey: out_separate_no, optional: true }
+      separate_no: { type: context, contextKey: separate_no, optional: true }
+    capture:
+      - separate_no
+      - out_separate_no
+
+  - id: balance_detail
+    label: 分账明细查询
+    api_id: full_sacs_querydetail
+    api_path: /api/v3/sacs/queryDetail
+    side_effect: read
+    require_confirm: false
+    triggers:
+      - 分账明细查询
+      - 接收方分账明细
+    params:
+      merchant_no: { type: debug }
+      recv_no: { type: context, contextKey: recv_no, optional: true }
+      separate_no: { type: context, contextKey: separate_no, optional: true }
+      out_separate_no: { type: context, contextKey: out_separate_no, optional: true }
+      start_date: { type: context, contextKey: start_date, optional: true }
+      end_date: { type: context, contextKey: end_date, optional: true }
+    capture:
+      - recv_no
+      - separate_no

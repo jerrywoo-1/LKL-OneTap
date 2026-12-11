@@ -9,48 +9,13 @@ import {
 } from '@/lib/ai-model-provider-store';
 import { normalizeModelLogoForSave } from '@/lib/model-logo';
 import {
+  LOGO_UPLOAD_MAX_BYTES,
+  normalizeLogoUpload,
+} from '@/lib/logo-image-process';
+import {
   MODEL_LOGO_UPLOAD_DIR,
   type ModelLogoExt,
 } from '@/lib/model-logo-storage';
-
-const MAX_BYTES = 512 * 1024;
-
-function isPngBuffer(buf: Buffer): boolean {
-  return (
-    buf.length >= 8 &&
-    buf[0] === 0x89 &&
-    buf[1] === 0x50 &&
-    buf[2] === 0x4e &&
-    buf[3] === 0x47
-  );
-}
-
-function isJpegBuffer(buf: Buffer): boolean {
-  return buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
-}
-
-function isWebpBuffer(buf: Buffer): boolean {
-  return (
-    buf.length >= 12 &&
-    buf.toString('ascii', 0, 4) === 'RIFF' &&
-    buf.toString('ascii', 8, 12) === 'WEBP'
-  );
-}
-
-function assertSafeSvgContent(text: string): void {
-  const sample = text.slice(0, 8000).toLowerCase();
-  if (!sample.includes('<svg')) {
-    throw new Error('不是有效的 SVG 文件');
-  }
-  if (
-    /<script[\s>]/i.test(text) ||
-    /javascript:/i.test(text) ||
-    /\bon\w+\s*=/i.test(text) ||
-    /<foreignobject/i.test(text)
-  ) {
-    throw new Error('SVG 包含不允许的内容');
-  }
-}
 
 async function removeOldLogos(modelId: string, keepFilename?: string) {
   try {
@@ -105,41 +70,20 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const buffer = Buffer.from(await file.arrayBuffer());
-    if (buffer.length > MAX_BYTES) {
+    if (file.size > LOGO_UPLOAD_MAX_BYTES) {
       return NextResponse.json(
-        { success: false, error: 'Logo 文件不能超过 512KB' },
+        { success: false, error: 'Logo 文件不能超过 5MB' },
         { status: 400 }
       );
     }
 
-    let ext: ModelLogoExt | null = null;
-    if (isPngBuffer(buffer)) ext = 'png';
-    else if (isJpegBuffer(buffer)) ext = 'jpg';
-    else if (isWebpBuffer(buffer)) ext = 'webp';
-    else {
-      const text = buffer.toString('utf8');
-      if (text.slice(0, 8000).toLowerCase().includes('<svg')) {
-        assertSafeSvgContent(text);
-        ext = 'svg';
-      }
-    }
-
-    if (!ext) {
-      return NextResponse.json(
-        {
-          success: false,
-          error:
-            '无法识别图片内容。请上传真实的 PNG、JPG、WebP 或 SVG，不要只改扩展名。',
-        },
-        { status: 400 }
-      );
-    }
-
+    const raw = Buffer.from(await file.arrayBuffer());
+    const normalized = await normalizeLogoUpload(raw);
+    const ext = normalized.ext as ModelLogoExt;
     const filename = `${modelId}.${ext}`;
     await mkdir(MODEL_LOGO_UPLOAD_DIR, { recursive: true });
     await removeOldLogos(modelId, filename);
-    await writeFile(path.join(MODEL_LOGO_UPLOAD_DIR, filename), buffer);
+    await writeFile(path.join(MODEL_LOGO_UPLOAD_DIR, filename), normalized.buffer);
 
     const logoUrl = normalizeModelLogoForSave(`/uploads/models/${filename}`);
     const saved = await saveModelProvider({

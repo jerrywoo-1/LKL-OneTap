@@ -172,26 +172,33 @@ async function executeSkill(
     // 仅当 Skill 配置 agent.escalate_on 且命中异常时生效
     escalate: createAskOnAnomalyEscalator(),
   });
-  if (looped) {
+  if (looped?.handled) {
     if (looped.context?.job) {
       void saveAgentRun({ definition: def, context: looped.context });
     }
     return looped;
   }
 
+  // Loop 未接管时仍沿用其清掉的上下文（如换题丢弃旧 pending），避免串台
+  const fallbackContext = looped?.context ?? context;
+
   // 兼容旧 kind=template 数据；产品组已迁标准包（assembled），走通用 AgentLoop / assembled
   if (
     def.kind === 'template' &&
     (def.template === 'counter-checkout' || def.id === 'counter-checkout')
   ) {
-    return runCounterCheckoutTurn({ message, context, credentials });
+    return runCounterCheckoutTurn({
+      message,
+      context: fallbackContext,
+      credentials,
+    });
   }
 
   onProgress?.({ step: `Assembled：${def.displayName}` });
   return runAssembledSkillTurn({
     definition: def,
     message,
-    context,
+    context: fallbackContext,
     credentials,
     config,
   });

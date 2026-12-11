@@ -9,49 +9,14 @@ import {
 } from '@/lib/agent-avatar-storage';
 import { normalizeAgentAvatarForSave } from '@/lib/agent-avatar';
 import {
+  LOGO_UPLOAD_MAX_BYTES,
+  normalizeLogoUpload,
+} from '@/lib/logo-image-process';
+import {
   ensureAiChannelAvatarColumn,
   getAiChannelByCode,
 } from '@/lib/ai-channel-db';
 import { getMysqlConnection } from '@/storage/database/mysql-client';
-
-const MAX_BYTES = 512 * 1024;
-
-function isPngBuffer(buf: Buffer): boolean {
-  return (
-    buf.length >= 8 &&
-    buf[0] === 0x89 &&
-    buf[1] === 0x50 &&
-    buf[2] === 0x4e &&
-    buf[3] === 0x47
-  );
-}
-
-function isJpegBuffer(buf: Buffer): boolean {
-  return buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
-}
-
-function isWebpBuffer(buf: Buffer): boolean {
-  return (
-    buf.length >= 12 &&
-    buf.toString('ascii', 0, 4) === 'RIFF' &&
-    buf.toString('ascii', 8, 12) === 'WEBP'
-  );
-}
-
-function assertSafeSvgContent(text: string): void {
-  const sample = text.slice(0, 8000).toLowerCase();
-  if (!sample.includes('<svg')) {
-    throw new Error('不是有效的 SVG 文件');
-  }
-  if (
-    /<script[\s>]/i.test(text) ||
-    /javascript:/i.test(text) ||
-    /\bon\w+\s*=/i.test(text) ||
-    /<foreignobject/i.test(text)
-  ) {
-    throw new Error('SVG 包含不允许的内容');
-  }
-}
 
 async function removeOldAvatars(channelCode: string, keepFilename?: string) {
   try {
@@ -103,41 +68,20 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: '请选择图片文件' }, { status: 400 });
     }
 
-    const buffer = Buffer.from(await file.arrayBuffer());
-    if (buffer.length > MAX_BYTES) {
+    if (file.size > LOGO_UPLOAD_MAX_BYTES) {
       return NextResponse.json(
-        { success: false, error: '头像文件不能超过 512KB' },
+        { success: false, error: '头像文件不能超过 5MB' },
         { status: 400 }
       );
     }
 
-    // 以文件头为准。扩展名或 MIME 写成 PNG、内容却是 JPG 时，旧逻辑会误报「PNG 文件校验失败」。
-    let ext: AgentAvatarExt | null = null;
-    if (isPngBuffer(buffer)) ext = 'png';
-    else if (isJpegBuffer(buffer)) ext = 'jpg';
-    else if (isWebpBuffer(buffer)) ext = 'webp';
-    else {
-      const text = buffer.toString('utf8');
-      if (text.slice(0, 8000).toLowerCase().includes('<svg')) {
-        assertSafeSvgContent(text);
-        ext = 'svg';
-      }
-    }
-
-    if (!ext) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: '无法识别图片内容。请上传真实的 PNG、JPG、WebP 或 SVG，不要只改扩展名。',
-        },
-        { status: 400 }
-      );
-    }
-
+    const raw = Buffer.from(await file.arrayBuffer());
+    const normalized = await normalizeLogoUpload(raw);
+    const ext = normalized.ext as AgentAvatarExt;
     const filename = `${channelCode}.${ext}`;
     await mkdir(AGENT_AVATAR_UPLOAD_DIR, { recursive: true });
     await removeOldAvatars(channelCode, filename);
-    await writeFile(path.join(AGENT_AVATAR_UPLOAD_DIR, filename), buffer);
+    await writeFile(path.join(AGENT_AVATAR_UPLOAD_DIR, filename), normalized.buffer);
 
     const avatarUrl = normalizeAgentAvatarForSave(`/uploads/agents/${filename}`);
     const conn = await getMysqlConnection();

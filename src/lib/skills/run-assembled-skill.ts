@@ -3,12 +3,22 @@
  */
 import { tryServeArtifactFromMemory } from '@/lib/skills/agent-memory';
 import {
+  formatJobProgress,
+  newJobId,
+  syncPendingFromJob,
+  touchJob,
+} from '@/lib/skills/agent-job';
+import {
   buildParamsFromToolDef,
   listMissingSkillContextParams,
 } from '@/lib/skills/build-tool-params';
 import { normalizeCheckoutUrl } from '@/lib/skills/normalize-checkout-url';
 import { executeSkillTool } from '@/lib/skills/execute-skill-tool';
-import { messageWantsFilePipeline } from '@/lib/skills/orchestration-plan';
+import { clearDeliveryArtifactsFromContext } from '@/lib/skills/agent-memory';
+import {
+  collectTriggeredTools,
+  messageWantsFilePipeline,
+} from '@/lib/skills/orchestration-plan';
 import { extractContextHintsFromMessage } from '@/lib/skills/parse-skill-input';
 import {
   describeMissingForUser,
@@ -29,6 +39,27 @@ import {
   isSkillCancel,
   isSkillConfirm,
 } from '@/lib/skills/confirm-intent';
+
+function toolsFromSuggestionLabels(
+  def: SkillDefinition,
+  labels: string[]
+): SkillToolDefinition[] {
+  const out: SkillToolDefinition[] = [];
+  const seen = new Set<string>();
+  for (const label of labels) {
+    const needle = label.trim();
+    if (!needle) continue;
+    const tool = def.tools.find(
+      (t) =>
+        t.label === needle ||
+        (t.triggers || []).some((w) => w.trim() === needle)
+    );
+    if (!tool || seen.has(tool.id)) continue;
+    seen.add(tool.id);
+    out.push(tool);
+  }
+  return out;
+}
 
 /**
  * Assembled 降级路径：按 label / 触发词弱匹配工具。
@@ -542,6 +573,27 @@ export async function runAssembledSkillTurn(params: {
     return { handled: false };
   }
 
+  // 换题：清掉无关的待确认 / 工作槽，避免收银台确认、旧对账文件串到新话术
+  if (
+    ctx.pending &&
+    !isSkillConfirm(message) &&
+    !isSkillCancel(message)
+  ) {
+    const triggered = collectTriggeredTools(def, message);
+    if (
+      triggered.length >= 1 &&
+      !triggered.some((t) => t.id === ctx.pending!.action)
+    ) {
+      const oldSummary = ctx.pending.summary || '写操作';
+      ctx = {
+        ...clearDeliveryArtifactsFromContext(ctx),
+        pending: null,
+        job: null,
+      };
+      steps.push(`丢弃旧待确认：${oldSummary}`);
+    }
+  }
+
   if (isSkillCancel(message) && ctx.pending) {
     const summary = ctx.pending.summary;
     ctx.pending = null;
@@ -642,13 +694,79 @@ export async function runAssembledSkillTurn(params: {
       };
     }
     steps.push('未匹配工具');
+    const triggered = collectTriggeredTools(def, message);
+    const suggestionLabels = await suggest('未匹配到工具');
+    const chooseTools = (
+      triggered.length >= 2
+        ? triggered
+        : toolsFromSuggestionLabels(def, suggestionLabels)
+    )
+      .filter(
+        (tool, index, arr) =>
+          arr.findIndex((item) => item.id === tool.id) === index
+      )
+      .slice(0, 4);
+    if (chooseTools.length >= 2) {
+      const anchor = chooseTools[0]!;
+      const now = new Date().toISOString();
+      const paused = touchJob({
+        id: newJobId(),
+        goal: message.slice(0, 200),
+        skillId: def.id,
+        status: 'awaiting_input',
+        steps: [
+          {
+            id: `pick_${anchor.id}`,
+            toolId: anchor.id,
+            label: anchor.label,
+            status: 'awaiting_input',
+            note: '待选择执行方案',
+          },
+        ],
+        cursor: 0,
+        pending: null,
+        inputRequest: {
+          kind: 'choose',
+          title: '请选择要调用的工具',
+          description: '未唯一识别工具，选一项后继续执行。',
+          toolLabel: anchor.label,
+          choices: chooseTools.map((tool) => ({
+            id: tool.id,
+            label: tool.label,
+            description:
+              (tool.triggers || []).slice(0, 2).join(' / ') || undefined,
+            toolId: tool.id,
+          })),
+        },
+        createdAt: now,
+        updatedAt: now,
+      });
+      ctx.job = paused;
+      ctx.pending = null;
+      steps.push(
+        `暂停选择：${chooseTools.map((t) => t.label).join(' / ')}`
+      );
+      return {
+        handled: true,
+        content: [
+          '未唯一识别要调用的工具，请先选一个方案。',
+          '选定后会沿着这次任务继续。',
+          '',
+          formatJobProgress(paused),
+        ].join('\n'),
+        context: syncPendingFromJob(ctx),
+        tools,
+        steps,
+        suggestions: [],
+      };
+    }
     return {
       handled: true,
       content: `未识别要调用的工具。请点选下方选项，或输入工具名称（如「${def.tools[0]?.label}」）。`,
       context: ctx,
       tools,
       steps,
-      suggestions: await suggest('未匹配到工具'),
+      suggestions: suggestionLabels,
     };
   }
 

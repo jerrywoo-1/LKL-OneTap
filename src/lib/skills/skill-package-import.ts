@@ -267,6 +267,8 @@ function mapParamSource(raw: unknown): SkillParamSource | null {
     'out_refund_no',
     'order_efficient_time',
     'total_amount_default',
+    'today_yyyymmdd',
+    'biz_serial',
   ] as const;
   const generate =
     typeof o.generate === 'string' &&
@@ -280,6 +282,12 @@ function mapParamSource(raw: unknown): SkillParamSource | null {
     generate,
     asArray: o.asArray === true || o.as_array === true ? true : undefined,
     optional: o.optional === true ? true : undefined,
+    any_of_group:
+      typeof o.any_of_group === 'string' && o.any_of_group.trim()
+        ? o.any_of_group.trim().slice(0, 64)
+        : typeof o.anyOfGroup === 'string' && o.anyOfGroup.trim()
+          ? o.anyOfGroup.trim().slice(0, 64)
+          : undefined,
   };
 }
 

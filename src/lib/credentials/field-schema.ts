@@ -53,6 +53,7 @@ export const DEFAULT_ORG_FIELD_SCHEMA: CredentialFieldDefinition[] = [
       'channelNo',
       'chnl_no',
       'orgNo',
+      'orgCode',
       'orgNos',
       'org_nos',
     ],

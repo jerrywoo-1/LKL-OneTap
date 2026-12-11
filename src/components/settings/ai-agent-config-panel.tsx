@@ -1184,7 +1184,7 @@ export function AiAgentConfigPanel({
             <div className="space-y-2">
               <Label>头像</Label>
               <p className="text-xs text-muted-foreground">
-                未设置时使用默认机器人图标。支持 PNG / JPG / WebP / SVG，不超过 512KB。
+                未设置时使用默认机器人图标。支持 PNG / JPG / WebP / SVG，原稿不超过 5MB，上传后自动压缩。
               </p>
               <div className="flex items-center gap-3">
                 <AgentAvatar

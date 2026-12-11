@@ -903,7 +903,8 @@ export function SkillDetailPanel({ skillId, onBack }: Props) {
                       <div className="space-y-2">
                         <Label>Logo</Label>
                         <p className="text-[11px] text-muted-foreground">
-                          市场卡片展示；未配置时用名称首字。
+                          市场卡片展示；未配置时用名称首字。支持 PNG / JPG / WebP /
+                          SVG，原稿不超过 5MB，上传后自动压缩。
                         </p>
                         <div className="flex flex-wrap gap-2">
                           <Button

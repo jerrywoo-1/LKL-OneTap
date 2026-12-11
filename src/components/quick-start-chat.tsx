@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import { SkillInputSheet } from '@/components/chat/skill-input-sheet';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -524,6 +525,81 @@ export function QuickStartChat({
   }, [skillOptions, taskChipId]);
   const [skillContext, setSkillContext] = useState<SkillContext | null>(null);
   const skillContextRef = useRef<SkillContext | null>(null);
+  const [inputSheetOpen, setInputSheetOpen] = useState(false);
+  const inputRequest =
+    skillContext?.job?.status === 'awaiting_input'
+      ? skillContext.job.inputRequest
+      : null;
+  const confirmPending = skillContext?.pending ?? null;
+  const inputSignature = inputRequest
+    ? `${skillContext?.job?.updatedAt || ''}:${inputRequest.kind}:${(
+        inputRequest.fields || []
+      )
+        .map((field) => field.key)
+        .join(',')}:${(inputRequest.choices || [])
+        .map((c) => c.id)
+        .join(',')}:${(inputRequest.slots || [])
+        .map((slot) => slot.id)
+        .join(',')}`
+    : '';
+  const confirmSignature = confirmPending
+    ? `${confirmPending.action}:${confirmPending.summary}:${JSON.stringify(
+        confirmPending.params || {}
+      )}`
+    : '';
+  useEffect(() => {
+    if (inputSignature || confirmSignature) setInputSheetOpen(true);
+  }, [inputSignature, confirmSignature]);
+  const interactionReady = Boolean(
+    (inputRequest?.kind === 'fill' && (inputRequest.fields?.length || 0) > 0) ||
+      (inputRequest?.kind === 'choose' &&
+        (inputRequest.choices?.length || 0) > 0) ||
+      (inputRequest?.kind === 'upload' &&
+        ((inputRequest.slots?.length || 0) > 0 ||
+          (inputRequest.fields?.length || 0) > 0))
+  );
+  /** 补参 / 选择 / 上传 / 确认 浮层打开时：锁会话内任务按钮与底栏 */
+  const inputSheetActive =
+    inputSheetOpen && (interactionReady || Boolean(confirmPending));
+  const confirmSheetOpen = inputSheetOpen && Boolean(confirmPending);
+  const confirmTitle = (
+    confirmPending?.summary || '写操作'
+  ).replace(/\s*\([^)]*\)\s*$/, '');
+  const confirmFacts = confirmPending?.params
+    ? pendingFacts(confirmPending.params)
+    : [];
+  const submitSkillUserAction = (payload: {
+    kind: 'fill' | 'choose' | 'upload';
+    values?: Record<string, string>;
+    choiceId?: string;
+  }) => {
+    const base = {
+      ...(skillContextRef.current || {}),
+    } as Record<string, unknown>;
+    if (payload.kind === 'fill' || payload.kind === 'upload') {
+      for (const [key, value] of Object.entries(payload.values || {})) {
+        const trimmed = value.trim();
+        if (trimmed) base[key] = trimmed;
+      }
+      if (payload.kind === 'upload' && payload.values?.fileSize) {
+        const size = Number(payload.values.fileSize);
+        if (Number.isFinite(size)) base.fileSize = size;
+      }
+    } else {
+      const choice = inputRequest?.choices?.find((c) => c.id === payload.choiceId);
+      if (choice?.values) {
+        for (const [key, value] of Object.entries(choice.values)) {
+          if (value.trim()) base[key] = value.trim();
+        }
+      }
+      if (choice?.toolId) base.__chosenToolId = choice.toolId;
+    }
+    const next = base as SkillContext;
+    skillContextRef.current = next;
+    setSkillContext(next);
+    setInputSheetOpen(false);
+    void handleSendRef.current?.('继续', undefined, { silent: true });
+  };
   const handleSendRef = useRef<
     | ((
         text?: string,
@@ -2399,17 +2475,6 @@ export function QuickStartChat({
       <ScrollArea className="h-full w-full min-w-0 [&_[data-slot=scroll-area-viewport]]:min-w-0 [&_[data-slot=scroll-area-viewport]>div]:!block [&_[data-slot=scroll-area-viewport]>div]:max-w-full [&_[data-slot=scroll-area-viewport]>div]:min-w-0">
         <div className={cn(CHAT_MAIN_COLUMN_CLASS, 'space-y-6 py-6')}>
           {(() => {
-            const isDeliveryContent = (m: Message) =>
-              m.role === 'assistant' &&
-              (Boolean(m.deliveryContext) ||
-                isDeliveryAssistantContent(String(m.content || '')));
-            let lastDeliveryMessageId = '';
-            for (let i = messages.length - 1; i >= 0; i--) {
-              if (isDeliveryContent(messages[i])) {
-                lastDeliveryMessageId = messages[i].id;
-                break;
-              }
-            }
             return messages.map((msg) => {
             const visibleSuggestions =
               msg.role === 'assistant' &&
@@ -2418,14 +2483,12 @@ export function QuickStartChat({
               msg.id === lastAssistantMessageId
                 ? msg.suggestions.filter((s) => s !== '确认' && s !== '取消')
                 : msg.suggestions;
+            // 只认本条消息自带的交付快照，勿用会话 live skillContext 回绑旧卡片
             const deliveryCtx =
               msg.deliveryContext ||
               (isDeliveryAssistantContent(String(msg.content || ''))
                 ? hydrateAssistantDeliveryContent(String(msg.content || ''))
                     .deliveryContext
-                : null) ||
-              (msg.id === lastDeliveryMessageId
-                ? buildDeliverySnapshot(skillContext)
                 : null);
             const deliveryJobStatus = deliveryCtx?.job?.status;
             const isCompletedDelivery =
@@ -2436,16 +2499,11 @@ export function QuickStartChat({
               ) &&
               deliveryJobStatus !== 'running' &&
               deliveryJobStatus !== 'failed' &&
-              // 有本条快照或正文像交付；避免表格问答误用会话旧产物
               (Boolean(msg.deliveryContext) ||
-                isDeliveryAssistantContent(String(msg.content || '')) ||
-                msg.id === lastDeliveryMessageId);
+                isDeliveryAssistantContent(String(msg.content || '')));
             const pendingTitle = (
               skillContext?.pending?.summary || '写操作'
             ).replace(/\s*\([^)]*\)\s*$/, '');
-            const pendingParamList = skillContext?.pending?.params
-              ? pendingFacts(skillContext.pending.params)
-              : [];
             return (
             <div
               key={msg.id}
@@ -2575,7 +2633,8 @@ export function QuickStartChat({
                         !msg.isStreaming &&
                         skillContext?.job &&
                         (skillContext.job.status === 'running' ||
-                          skillContext.job.status === 'awaiting_confirm') &&
+                          skillContext.job.status === 'awaiting_confirm' ||
+                          skillContext.job.status === 'awaiting_input') &&
                         msg.id === lastAssistantMessageId &&
                         !skillContext.pending && (
                           <div
@@ -2584,7 +2643,14 @@ export function QuickStartChat({
                             aria-label="任务进度"
                           >
                             <p className="mb-1.5 text-xs font-medium text-sky-900/90 dark:text-sky-100/90">
-                              正在办理
+                              {skillContext.job.status === 'awaiting_input'
+                                ? skillContext.job.inputRequest?.kind === 'choose'
+                                  ? '任务已暂停，等待选择'
+                                  : skillContext.job.inputRequest?.kind ===
+                                      'upload'
+                                    ? '任务已暂停，等待上传'
+                                    : '任务已暂停，等待补参'
+                                : '正在办理'}
                             </p>
                             {skillContext.job.skillId === 'recon-download-center' ? (
                               <p className="mb-1.5 text-[11px] leading-relaxed text-sky-900/70 dark:text-sky-100/70">
@@ -2599,22 +2665,41 @@ export function QuickStartChat({
                                     ? '✅'
                                     : s.status === 'failed'
                                       ? '❌'
-                                      : s.status === 'awaiting_confirm'
+                                      : s.status === 'awaiting_confirm' ||
+                                          s.status === 'awaiting_input'
                                         ? '⏸'
                                         : '⬜'}{' '}
                                   {s.label}
                                 </li>
                               ))}
                             </ol>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              disabled={isLoading}
-                              onClick={() => void handleSend('取消', undefined, { silent: true })}
-                            >
-                              取消任务
-                            </Button>
+                            <div className="flex flex-wrap gap-2">
+                              {skillContext.job.status === 'awaiting_input' ? (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  disabled={isLoading || inputSheetActive}
+                                  onClick={() => setInputSheetOpen(true)}
+                                >
+                                  {skillContext.job.inputRequest?.kind ===
+                                  'choose'
+                                    ? '选择方案'
+                                    : skillContext.job.inputRequest?.kind ===
+                                        'upload'
+                                      ? '上传文件'
+                                      : '填写参数'}
+                                </Button>
+                              ) : null}
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={isLoading || inputSheetActive}
+                                onClick={() => void handleSend('取消', undefined, { silent: true })}
+                              >
+                                取消任务
+                              </Button>
+                            </div>
                           </div>
                         )}
                       {msg.role === 'assistant' &&
@@ -2622,66 +2707,26 @@ export function QuickStartChat({
                         skillContext?.pending &&
                         msg.id === lastAssistantMessageId && (
                           <div
-                            className="rounded-lg border border-amber-200/80 bg-amber-50/80 px-3 py-2.5 dark:border-amber-900/50 dark:bg-amber-950/30"
-                            role="group"
+                            className="mt-3 rounded-lg border border-amber-200/80 bg-amber-50/80 px-3 py-2.5 dark:border-amber-900/50 dark:bg-amber-950/30"
+                            role="status"
                             aria-label="待确认操作"
                           >
-                            <p className="mb-1 text-xs font-medium text-amber-950 dark:text-amber-50">
+                            <p className="mb-1.5 text-xs font-medium text-amber-950 dark:text-amber-50">
                               {skillContext.job
                                 ? `任务步骤待确认：${pendingTitle}`
                                 : `待确认：${pendingTitle}`}
                             </p>
                             <p className="mb-2 text-[11px] leading-relaxed text-amber-900/70 dark:text-amber-100/70">
-                              确认后会在本条回复内执行，并自动继续后续步骤。
+                              请在输入框上方确认或取消；确认后会在本任务上继续。
                             </p>
-                            {pendingParamList.length > 0 ? (
-                              <div className="mb-2 space-y-1 text-[11px] text-amber-900/85 dark:text-amber-100/85">
-                                {pendingParamList.map(([label, value]) => (
-                                  <div key={label} className="flex gap-2">
-                                    <span className="w-14 shrink-0 text-amber-900/60 dark:text-amber-100/60">
-                                      {label}
-                                    </span>
-                                    <span className="min-w-0 break-words font-medium">
-                                      {value}
-                                    </span>
-                                  </div>
-                                ))}
-                              </div>
-                            ) : null}
-                            {skillContext.pending.params &&
-                            Object.keys(skillContext.pending.params).length > 0 ? (
-                              <details className="mb-2 text-[11px] text-amber-900/70 dark:text-amber-100/70">
-                                <summary className="cursor-pointer select-none hover:underline">
-                                  查看原始参数
-                                </summary>
-                                <pre className="mt-1 max-h-28 overflow-auto rounded bg-amber-100/60 p-1.5 text-[10px] leading-snug dark:bg-amber-900/30">
-                                  {JSON.stringify(
-                                    skillContext.pending.params,
-                                    null,
-                                    2
-                                  )}
-                                </pre>
-                              </details>
-                            ) : null}
-                            <div className="flex flex-wrap gap-2">
-                              <Button
-                                type="button"
-                                size="sm"
-                                disabled={isLoading}
-                                onClick={() => void handleSend('确认', undefined, { silent: true })}
-                              >
-                                确认执行
-                              </Button>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                disabled={isLoading}
-                                onClick={() => void handleSend('取消', undefined, { silent: true })}
-                              >
-                                取消
-                              </Button>
-                            </div>
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={isLoading || inputSheetActive}
+                              onClick={() => setInputSheetOpen(true)}
+                            >
+                              去确认
+                            </Button>
                           </div>
                         )}
                       {msg.role === 'assistant' &&
@@ -2698,7 +2743,7 @@ export function QuickStartChat({
                               <button
                                 key={suggestion}
                                 type="button"
-                                disabled={isLoading}
+                                disabled={isLoading || inputSheetActive}
                                 onClick={() =>
                                   void handleSend(
                                     suggestion,
@@ -2937,14 +2982,18 @@ export function QuickStartChat({
     className={cn(
       'rounded-2xl border border-border bg-card shadow-sm transition-shadow',
       placement === 'hero' && 'rounded-3xl shadow-md',
-      'focus-within:border-primary/40 focus-within:shadow-md',
+      !inputSheetActive &&
+        'focus-within:border-primary/40 focus-within:shadow-md',
+      inputSheetActive && 'pointer-events-none opacity-55',
       isDragOverComposer &&
         agentSupportsImages &&
+        !inputSheetActive &&
         'ring-2 ring-primary/40'
     )}
-    onDragOver={handleComposerDragOver}
-    onDragLeave={handleComposerDragLeave}
-    onDrop={handleComposerDrop}
+    aria-disabled={inputSheetActive || undefined}
+    onDragOver={inputSheetActive ? undefined : handleComposerDragOver}
+    onDragLeave={inputSheetActive ? undefined : handleComposerDragLeave}
+    onDrop={inputSheetActive ? undefined : handleComposerDrop}
   >
     <input
       ref={fileInputRef}
@@ -2990,6 +3039,7 @@ export function QuickStartChat({
           size="icon"
           className="h-6 w-6 shrink-0 text-muted-foreground"
           aria-label="取消引用"
+          disabled={inputSheetActive}
           onClick={() => setQuotedMessage(null)}
         >
           <X className="h-3.5 w-3.5" />
@@ -3022,13 +3072,21 @@ export function QuickStartChat({
       onKeyDown={handleKeyDown}
       onPaste={handleComposerPaste}
       placeholder={
-        quotedMessage
-          ? '针对引用内容继续提问…'
-          : placement === 'hero'
-            ? '描述要完成的任务，或点下面的示例'
-            : '输入消息…'
+        inputSheetActive
+          ? confirmPending
+            ? '请先在上方确认或取消…'
+            : inputRequest?.kind === 'choose'
+              ? '请先在上方选择方案…'
+              : inputRequest?.kind === 'upload'
+                ? '请先在上方上传文件…'
+                : '请先在上方补齐参数…'
+          : quotedMessage
+            ? '针对引用内容继续提问…'
+            : placement === 'hero'
+              ? '描述要完成的任务，或点下面的示例'
+              : '输入消息…'
       }
-      disabled={isLoading}
+      disabled={isLoading || inputSheetActive}
       rows={placement === 'hero' ? 3 : 2}
       className={cn(
         placement === 'hero'
@@ -3047,6 +3105,7 @@ export function QuickStartChat({
         onClick={openFilePicker}
         disabled={
           isLoading ||
+          inputSheetActive ||
           pendingAttachments.length >= MAX_CHAT_ATTACHMENTS ||
           !agentSupportsAttachments
         }
@@ -3073,7 +3132,7 @@ export function QuickStartChat({
         agentSupportsMemory={agentSupportsMemory}
         memoryModeEnabled={memoryModeEnabled}
         onMemoryChange={setMemoryModeEnabled}
-        configDisabled={isLoading}
+        configDisabled={isLoading || inputSheetActive}
       />
 
       {agentSupportsSkills ? (
@@ -3083,11 +3142,13 @@ export function QuickStartChat({
           value={selectedSkillId}
           disabled={
             isLoading ||
+            inputSheetActive ||
             Boolean(skillContext?.pending) ||
             Boolean(
               skillContext?.job &&
                 (skillContext.job.status === 'running' ||
-                  skillContext.job.status === 'awaiting_confirm')
+                  skillContext.job.status === 'awaiting_confirm' ||
+                  skillContext.job.status === 'awaiting_input')
             )
           }
           onChange={(id) => {
@@ -3095,7 +3156,8 @@ export function QuickStartChat({
               skillContext?.pending ||
               (skillContext?.job &&
                 (skillContext.job.status === 'running' ||
-                  skillContext.job.status === 'awaiting_confirm'))
+                  skillContext.job.status === 'awaiting_confirm' ||
+                  skillContext.job.status === 'awaiting_input'))
             ) {
               toast.message(
                 '有进行中的任务或待确认操作，请先确认或取消后再切换技能'
@@ -3123,7 +3185,7 @@ export function QuickStartChat({
               type="button"
               variant="ghost"
               size="icon"
-              disabled={isLoading}
+              disabled={isLoading || inputSheetActive}
               onClick={openLastDelivery}
               className="h-8 w-8 shrink-0 text-muted-foreground hover:text-foreground"
               aria-label={OPEN_LAST_DELIVERY_ACTION}
@@ -3144,7 +3206,7 @@ export function QuickStartChat({
           layout="chip"
           options={chatModelOptions}
           value={selectedModelId}
-          disabled={isLoading}
+          disabled={isLoading || inputSheetActive}
           onChange={setSelectedModelId}
         />
       ) : null}
@@ -3154,6 +3216,7 @@ export function QuickStartChat({
         size="icon"
         onClick={() => handleSend()}
         disabled={
+          inputSheetActive ||
           (!inputValue.trim() &&
             pendingAttachments.length === 0 &&
             !quotedMessage) ||
@@ -3299,9 +3362,51 @@ export function QuickStartChat({
               </div>
 
               {isOneTapHome ? null : (
-                <div className="shrink-0 border-t bg-background pb-3 pt-2">
-                  <div className={CHAT_MAIN_COLUMN_CLASS}>
-                    {renderComposer('dock')}
+                <div className="relative shrink-0">
+                  {/* 浮在整块底栏（border-t 容器）上方，间距与底栏 py-4 一致 */}
+                  <div
+                    className={cn(
+                      CHAT_MAIN_COLUMN_CLASS,
+                      'pointer-events-none absolute inset-x-0 bottom-full z-30 mb-4'
+                    )}
+                  >
+                    <SkillInputSheet
+                      open={
+                        inputSheetOpen &&
+                        (interactionReady || Boolean(confirmPending))
+                      }
+                      onOpenChange={setInputSheetOpen}
+                      request={confirmPending ? null : inputRequest}
+                      confirm={
+                        confirmSheetOpen && confirmPending
+                          ? {
+                              title: skillContext?.job
+                                ? `任务步骤待确认：${confirmTitle}`
+                                : `待确认：${confirmTitle}`,
+                              description:
+                                '确认后会在本任务上继续执行，并自动进入后续步骤。',
+                              facts: confirmFacts,
+                              rawParams: confirmPending.params || null,
+                            }
+                          : null
+                      }
+                      busy={isLoading}
+                      onSubmit={submitSkillUserAction}
+                      onConfirm={() => {
+                        setInputSheetOpen(false);
+                        void handleSend('确认', undefined, { silent: true });
+                      }}
+                      onCancelConfirm={() => {
+                        setInputSheetOpen(false);
+                        void handleSend('取消', undefined, { silent: true });
+                      }}
+                      className="pointer-events-auto max-h-[min(50vh,22rem)] w-full overflow-y-auto"
+                    />
+                  </div>
+                  <div className="border-t bg-background py-4">
+                    <div className={CHAT_MAIN_COLUMN_CLASS}>
+                      {renderComposer('dock')}
+                    </div>
                   </div>
                 </div>
               )}

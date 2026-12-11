@@ -380,6 +380,7 @@ function normalizeIntent(raw: unknown): OrchestrationIntent {
   return 'none';
 }
 
+/** 按触发词命中工具（同分多候选时可供用户选择） */
 function collectTriggeredTools(
   def: SkillDefinition,
   message: string

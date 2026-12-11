@@ -1,6 +1,6 @@
 spec_version: '0.1'
 id: lakala-split
-version: 0.1.0
+version: 0.1.1
 display_name: 分账账单
 description: >-
   产品组 Skill：经拉卡拉开放平台连接器 申请/查询分账类下载中心任务（SEP_*）并交付文件预览。
@@ -48,7 +48,7 @@ runtime:
   env: test
   executor: platform_debug
   max_amount_fen: 100
-  credentials_source: platform_debug_settings
+  credentials_source: user_default
 
 # 与下载中心共用 nbill 工具；分账产品触发词写在包内
 tools:

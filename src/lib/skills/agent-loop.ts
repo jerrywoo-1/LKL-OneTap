@@ -6,6 +6,8 @@
  * - 业务策略在 Skill.instructions / agent 配置，不写死场景分支
  */
 import { randomUUID } from 'crypto';
+import { resolveCredentialParamValue } from '@/lib/credentials/field-schema';
+import { resolveSkillExecutionCredentials } from '@/lib/credentials/resolve-credentials';
 import type { RagProviderConfig } from '@/lib/rag/types';
 import {
   clearJob,
@@ -62,6 +64,12 @@ import {
   resolveToolOrchestrationPlan,
   trimFilePipelineByContext,
 } from '@/lib/skills/orchestration-plan';
+import { skillInputFieldsFromKeys } from '@/lib/skills/open-api-field-policy';
+import {
+  buildFillInputRequest,
+  buildUploadInputRequest,
+  partitionMissingInputKeys,
+} from '@/lib/skills/skill-input-request';
 import { parseBillDatesFromText, parseTaskTypeFromText } from '@/lib/skills/parse-skill-input';
 import { messageWantsHtmlReport } from '@/lib/skills/html-report-intent';
 import { classifyTaskStatus } from '@/lib/skills/skill-task-status';
@@ -378,7 +386,12 @@ export function shouldEnterAgentLoop(params: {
   context: SkillContext | null;
 }): boolean {
   const job = params.context?.job;
-  if (job && (job.status === 'running' || job.status === 'awaiting_confirm')) {
+  if (
+    job &&
+    (job.status === 'running' ||
+      job.status === 'awaiting_confirm' ||
+      job.status === 'awaiting_input')
+  ) {
     return true;
   }
   // 失败任务点「继续/重试/重新开始」仍进 Loop
@@ -447,6 +460,11 @@ function messageLooksLikeSlotFill(message: string): boolean {
     return true;
   }
   if (/^(taskType|task_type|startDate|endDate)\s*=/i.test(t)) return true;
+  // 失败任务后的补参：键值、商户号、版本号默认值。不要当成新目标把任务清掉。
+  if (/版本号|用默认|默认值/.test(t)) return true;
+  if (/^[A-Za-z_][\w]{0,40}\s*[:：=]\s*\S+/.test(t)) return true;
+  if (/^822[A-Za-z0-9]{6,}$/.test(t)) return true;
+  if (/^\d+\.\d+$/.test(t)) return true;
   return false;
 }
 
@@ -462,10 +480,11 @@ function failedDueToMissingTaskId(job: AgentJob | null | undefined): boolean {
     !/ask_for_task|申请/i.test(step.toolId + step.label);
 }
 
-/** 用户发了明确新目标（非确认/取消/纯继续）→ 应丢弃旧 job 重开 */
+/** 用户发了明确新目标（非确认/取消/纯继续）→ 应丢弃旧 job / pending 重开 */
 function messageLooksLikeNewGoal(
   message: string,
-  def: SkillDefinition
+  def: SkillDefinition,
+  ctx?: SkillContext | null
 ): boolean {
   if (isSkillConfirm(message) || isSkillCancel(message) || isSkillContinue(message)) {
     return false;
@@ -492,9 +511,56 @@ function messageLooksLikeNewGoal(
   ) {
     return true;
   }
-  // 否则保留当前 job，走续跑/确认逻辑
-  void def;
+
+  // 话术命中的工具与当前待确认 / 进行中步骤无关 → 视为换题
+  const pendingAction =
+    ctx?.job?.pending?.action || ctx?.pending?.action || '';
+  const pendingSummary =
+    ctx?.job?.pending?.summary || ctx?.pending?.summary || '';
+  const pendingLabel =
+    def.tools.find((t) => t.id === pendingAction)?.label || '';
+  const triggered = collectTriggeredTools(def, message);
+  if (triggered.length >= 1) {
+    if (pendingAction && !triggered.some((t) => t.id === pendingAction)) {
+      return true;
+    }
+    if (ctx?.job?.steps?.length) {
+      const jobToolIds = new Set(ctx.job.steps.map((s) => s.toolId));
+      if (!triggered.some((t) => jobToolIds.has(t.id))) {
+        return true;
+      }
+    }
+  }
+  // 触发词未命中，但话术也不像在续当前确认 → 仍视为换题
+  if (
+    (pendingAction || pendingSummary) &&
+    message.trim().length >= 4 &&
+    /帮我|请|创建|查询|开通|绑定|注册|弄一下|处理|办理/.test(message)
+  ) {
+    const mentionsPending =
+      (pendingLabel && message.includes(pendingLabel)) ||
+      (pendingSummary && message.includes(pendingSummary.slice(0, 6)));
+    if (!mentionsPending) return true;
+  }
+
   return false;
+}
+
+function discardStaleTaskForNewGoal(
+  ctx: SkillContext,
+  reason: string
+): { ctx: SkillContext; note: string } {
+  const summary =
+    ctx.job?.pending?.summary ||
+    ctx.pending?.summary ||
+    ctx.job?.goal ||
+    '旧任务';
+  let next = clearDeliveryArtifactsFromContext(ctx);
+  next = { ...next, job: null, pending: null };
+  return {
+    ctx: next,
+    note: `丢弃旧任务（${summary}）：${reason}`,
+  };
 }
 
 function resumeFailedJob(job: AgentJob): AgentJob {
@@ -882,6 +948,31 @@ export async function tryRunAgentLoop(params: {
       });
       if (restored) ctx = restored;
     }
+    const failedNote = (() => {
+      const job = ctx.job;
+      if (!job || job.status !== 'failed') return '';
+      const step =
+        job.steps.find((s) => s.status === 'failed') ||
+        job.steps[Math.min(job.cursor, Math.max(0, job.steps.length - 1))];
+      return String(step?.note || '');
+    })();
+    const missingFields = (
+      failedNote.match(/缺字段[:：]\s*(.+)/)?.[1] || ''
+    )
+      .split(/[,，、]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const bare = slotSource.trim();
+    const versionTalk = /版本号|用默认|默认值/.test(bare);
+    if (
+      !versionTalk &&
+      missingFields.length === 1 &&
+      !missingFields[0]!.includes('|') &&
+      !(slots as Record<string, string>)[missingFields[0]!] &&
+      /^[A-Za-z0-9_.-]{2,64}$/.test(bare)
+    ) {
+      (slots as Record<string, string>)[missingFields[0]!] = bare;
+    }
     ctx = mergeSlotsIntoContext(ctx, slots);
     ctx = hydrateContextFromMemory(ctx, def);
     // 引用文件优先：hydrate 可能从 Memory 灌回旧 taskId，再清一次并写回文件
@@ -1017,10 +1108,32 @@ export async function tryRunAgentLoop(params: {
     }
   }
 
+  // 换题时先清旧确认 / 旧 job / 工作槽位，再决定是否进 Loop，避免串台
+  let staleDiscardNote = '';
+  if (
+    !isSkillConfirm(message) &&
+    !isSkillCancel(message) &&
+    !isSkillRestart(message) &&
+    (Boolean(ctx.pending) || Boolean(ctx.job)) &&
+    messageLooksLikeNewGoal(message, def, ctx)
+  ) {
+    const discarded = discardStaleTaskForNewGoal(ctx, '用户换了新目标');
+    ctx = discarded.ctx;
+    staleDiscardNote = discarded.note;
+  }
+
   if (
     !intentShouldEnterAgentLoop(turnIntent.kind) &&
     !shouldEnterAgentLoop({ message, definition: def, context: ctx })
   ) {
+    // 即使不进 Loop，也要把清掉的上下文回传，避免前端仍挂着旧 pending
+    if (staleDiscardNote) {
+      return {
+        handled: false,
+        context: ctx,
+        steps: [staleDiscardNote],
+      };
+    }
     return null;
   }
 
@@ -1032,11 +1145,13 @@ export async function tryRunAgentLoop(params: {
     ...(turnIntent.modelThinking
       ? [`模型思考（意图）：${turnIntent.modelThinking}`]
       : []),
+    ...(staleDiscardNote ? [staleDiscardNote] : []),
   ];
   const blocks: string[] = [];
   emit(stepsLog[0]!);
+  if (staleDiscardNote) emit(staleDiscardNote);
 
-  // 待确认时禁止被「新目标」冲掉
+  // 待确认且未换题：仍要求先确认/取消
   if (ctx.job?.status === 'awaiting_confirm' && ctx.job.pending) {
     if (!isSkillConfirm(message) && !isSkillCancel(message)) {
       return {
@@ -1169,6 +1284,7 @@ export async function tryRunAgentLoop(params: {
     agentPolicy.replan_every_turn &&
     ctx.job &&
     ctx.job.status !== 'awaiting_confirm' &&
+    ctx.job.status !== 'awaiting_input' &&
     !slotFillRetry &&
     !isSkillConfirm(message) &&
     !isSkillCancel(message) &&
@@ -1181,15 +1297,15 @@ export async function tryRunAgentLoop(params: {
     ctx.pending = null;
   } else if (
     ctx.job &&
-    messageLooksLikeNewGoal(message, def) &&
+    messageLooksLikeNewGoal(message, def, ctx) &&
     !isSkillConfirm(message) &&
     !isSkillCancel(message) &&
     !isSkillRestart(message)
   ) {
-    stepsLog.push(`丢弃旧任务（${ctx.job.status}）：用户新目标`);
-    emit(stepsLog[stepsLog.length - 1]!);
-    ctx.job = null;
-    ctx.pending = null;
+    const discarded = discardStaleTaskForNewGoal(ctx, '用户新目标');
+    ctx = discarded.ctx;
+    stepsLog.push(discarded.note);
+    emit(discarded.note);
   }
 
   // —— 取消 ——
@@ -1206,6 +1322,45 @@ export async function tryRunAgentLoop(params: {
       steps: [...stepsLog, '用户取消'],
       suggestions: await suggest(`用户取消：${summary}`),
     };
+  }
+
+  if (
+    ctx.job?.status === 'awaiting_input' &&
+    !messageLooksLikeNewGoal(message, def, ctx)
+  ) {
+    const paused = ctx.job;
+    const bag = ctx as Record<string, unknown>;
+    const chosenToolId =
+      typeof bag.__chosenToolId === 'string' ? bag.__chosenToolId.trim() : '';
+    let steps = paused.steps.map((s, i) =>
+      i === paused.cursor ? { ...s, status: 'pending' as const, note: undefined } : s
+    );
+    if (chosenToolId) {
+      const chosen = def.tools.find((t) => t.id === chosenToolId);
+      if (chosen) {
+        steps = toSteps([chosen]);
+        delete bag.__chosenToolId;
+        stepsLog.push(`已选方案：${chosen.label}`);
+        emit(stepsLog[stepsLog.length - 1]!);
+      }
+    }
+    ctx.job = touchJob({
+      ...paused,
+      steps,
+      cursor: 0,
+      status: 'running',
+      inputRequest: null,
+      pending: null,
+    });
+    ctx.pending = null;
+    stepsLog.push(
+      paused.inputRequest?.kind === 'choose'
+        ? '选定方案后继续原任务'
+        : paused.inputRequest?.kind === 'upload'
+          ? '上传文件后继续原任务'
+          : '补参后继续原任务'
+    );
+    emit(stepsLog[stepsLog.length - 1]!);
   }
 
   // —— 失败任务：点「继续/重试」或补参后自动从失败步恢复 ——
@@ -1679,6 +1834,93 @@ export async function tryRunAgentLoop(params: {
       }
     }
 
+    // 多候选 / 空计划歧义：先走输入区 choose，避免退回气泡 chips
+    {
+      const triggered = collectTriggeredTools(def, planMessage);
+      if (planned.length < 1 && triggered.length === 1) {
+        planned = triggered;
+        stepsLog.push(`触发词降级：直接执行 ${triggered[0]!.id}`);
+      }
+      const canAskChoose =
+        !priorGoal &&
+        !isReconWorkflowSkill(def.id) &&
+        !isSkillContinue(message) &&
+        triggered.length >= 2;
+      if (canAskChoose) {
+        const firstPlanned = planned[0] ?? null;
+        const pool = firstPlanned
+          ? [
+              firstPlanned,
+              ...triggered.filter((t) => t.id !== firstPlanned.id),
+            ]
+          : triggered;
+        const choices = pool
+          .filter(
+            (tool, index, arr) =>
+              arr.findIndex((item) => item.id === tool.id) === index
+          )
+          .slice(0, 4)
+          .map((tool) => ({
+            id: tool.id,
+            label: tool.label,
+            description:
+              (tool.triggers || []).slice(0, 2).join(' / ') || undefined,
+            toolId: tool.id,
+          }));
+        const ambiguous =
+          choices.length >= 2 &&
+          (planned.length < 1 ||
+            choices.some((c) => c.toolId !== firstPlanned?.id));
+        if (ambiguous) {
+          const anchor = firstPlanned || triggered[0]!;
+          const now = new Date().toISOString();
+          const placeholder = toSteps([anchor]);
+          placeholder[0] = {
+            ...placeholder[0]!,
+            status: 'awaiting_input',
+            note: '待选择执行方案',
+          };
+          const paused = touchJob({
+            id: newJobId(),
+            goal: planMessage.slice(0, 200),
+            skillId: def.id,
+            status: 'awaiting_input',
+            steps: placeholder,
+            cursor: 0,
+            pending: null,
+            inputRequest: {
+              kind: 'choose',
+              title: '请选择执行方案',
+              description: '命中多个可执行步骤，选一个后在本任务上继续。',
+              toolLabel: anchor.label,
+              choices,
+            },
+            createdAt: now,
+            updatedAt: now,
+          });
+          ctx.job = paused;
+          ctx.pending = null;
+          stepsLog.push(
+            `暂停选择：${choices.map((c) => c.label).join(' / ')}`
+          );
+          emit(stepsLog[stepsLog.length - 1]!);
+          return {
+            handled: true,
+            content: [
+              '当前目标有多种执行方式，请先选一个方案。',
+              '选定后会沿着这次任务继续，不会重新开始。',
+              '',
+              formatJobProgress(paused),
+            ].join('\n'),
+            context: syncPendingFromJob(ctx),
+            tools: toolsAcc,
+            steps: stepsLog,
+            suggestions: [],
+          };
+        }
+      }
+    }
+
     if (planned.length < 1) {
       return null;
     }
@@ -1888,6 +2130,32 @@ export async function tryRunAgentLoop(params: {
         }
       }
 
+      const wantsOrg = Object.prototype.hasOwnProperty.call(
+        tool.params || {},
+        'orgCode'
+      );
+      if (
+        wantsOrg &&
+        !String((ctx as Record<string, unknown>).orgCode || '').trim()
+      ) {
+        const resolved = await resolveSkillExecutionCredentials({
+          ownerUserId: params.credentials?.ownerUserId || 'platform',
+          profileId: params.credentials?.profileId ?? null,
+        });
+        const org =
+          resolved.credentials?.org_no ||
+          (resolved.credentials
+            ? resolveCredentialParamValue('orgCode', resolved.credentials.paramMap)
+            : '');
+        if (org) {
+          const next = { ...(ctx as Record<string, unknown>) };
+          next.orgCode = org;
+          ctx = next as SkillContext;
+          stepsLog.push('机构号已从连接器凭证填入');
+          emit(stepsLog[stepsLog.length - 1]!, tool.label);
+        }
+      }
+
       const recovered = await recoverContextForTool({
         definition: def,
         target: tool,
@@ -1904,13 +2172,68 @@ export async function tryRunAgentLoop(params: {
         executed += recovered.tools.length;
       }
       if (recovered.stillMissing.length) {
-        step.status = 'failed';
-        step.note = `缺字段：${recovered.stillMissing.join(',')}`;
-        job.steps[job.cursor] = step;
-        job.status = 'failed';
-        ctx.job = touchJob(job);
-        blocks.push(describeMissingForUser(recovered.stillMissing));
-        break;
+        const { uploadKeys, fillKeys } = partitionMissingInputKeys(
+          recovered.stillMissing
+        );
+        // 文件类缺项优先走 upload；其余下一轮再 fill
+        const inputRequest =
+          uploadKeys.length > 0
+            ? buildUploadInputRequest({
+                toolId: tool.id,
+                toolLabel: tool.label,
+                uploadKeys,
+              })
+            : buildFillInputRequest({
+                toolId: tool.id,
+                toolLabel: tool.label,
+                fillKeys,
+              });
+        const fields = inputRequest.fields || [];
+        const steps = [...job.steps];
+        steps[job.cursor] = {
+          ...step,
+          status: 'awaiting_input',
+          note:
+            inputRequest.kind === 'upload'
+              ? `待上传：${fields.map((field) => field.label).join('、')}`
+              : `待补参数：${fields.map((field) => field.label).join('、')}`,
+        };
+        const paused = touchJob({
+          ...job,
+          steps,
+          status: 'awaiting_input',
+          pending: null,
+          inputRequest,
+        });
+        ctx.job = paused;
+        ctx.pending = null;
+        stepsLog.push(
+          inputRequest.kind === 'upload'
+            ? `暂停上传：${fields.map((field) => field.key).join(',')}`
+            : `暂停补参：${fields.map((field) => field.key).join(',')}`
+        );
+        emit(stepsLog[stepsLog.length - 1]!, tool.label);
+        return {
+          handled: true,
+          content: [
+            inputRequest.kind === 'upload'
+              ? `**${tool.label}** 已暂停，还需要上传文件（${fields
+                  .map((field) => field.label)
+                  .join('、')}）。`
+              : `**${tool.label}** 已暂停，还缺 ${fields
+                  .map((field) => field.label)
+                  .join('、')}。`,
+            inputRequest.kind === 'upload'
+              ? '请在输入框上方上传。提交后会沿着这次任务继续，不会重新开始。'
+              : '请在下方补齐。提交后会沿着这次任务继续，不会重新开始。',
+            '',
+            formatJobProgress(paused),
+          ].join('\n'),
+          context: syncPendingFromJob(ctx),
+          tools: toolsAcc,
+          steps: stepsLog,
+          suggestions: [],
+        };
       }
     }
 
@@ -1930,7 +2253,13 @@ export async function tryRunAgentLoop(params: {
       tool,
       result,
     });
-    blocks.push(formatToolBlock(tool, result));
+    const asksForInput =
+      !result.ok &&
+      (Boolean(result.missingFields?.length) ||
+        /缺字段[:：]/.test(String(result.error || '')));
+    if (!asksForInput) {
+      blocks.push(formatToolBlock(tool, result));
+    }
     executed += 1;
 
     // —— 观察层：把工具结果归一化，异常时升级给模型/用户（默认不启用）——
@@ -2144,6 +2473,80 @@ export async function tryRunAgentLoop(params: {
     const job2 = ctx.job
       ? { ...ctx.job, steps: [...ctx.job.steps] }
       : job;
+    const missingFromResult = lastResult.missingFields?.length
+      ? lastResult.missingFields
+      : !lastResult.ok
+        ? skillInputFieldsFromKeys(
+            ((lastResult.error || '').match(/缺字段[:：]\s*([^\n]+)/)?.[1] || '')
+              .split(/[,，、]/)
+              .map((item) => item.trim())
+              .filter(Boolean)
+          )
+        : [];
+    if (!lastResult.ok && missingFromResult.length) {
+      const missingKeys = missingFromResult.map((field) => field.key);
+      const { uploadKeys, fillKeys } = partitionMissingInputKeys(missingKeys);
+      const inputRequest =
+        uploadKeys.length > 0
+          ? buildUploadInputRequest({
+              toolId: tool.id,
+              toolLabel: tool.label,
+              uploadKeys,
+            })
+          : buildFillInputRequest({
+              toolId: tool.id,
+              toolLabel: tool.label,
+              fillKeys,
+              fields: missingFromResult.filter((field) =>
+                fillKeys.some(
+                  (key) =>
+                    key === field.key || key.split('|').includes(field.key)
+                )
+              ),
+            });
+      const fields = inputRequest.fields || missingFromResult;
+      const steps = [...job2.steps];
+      steps[job2.cursor] = {
+        ...steps[job2.cursor],
+        status: 'awaiting_input',
+        note:
+          inputRequest.kind === 'upload'
+            ? `待上传：${fields.map((field) => field.label).join('、')}`
+            : `待补参数：${fields.map((field) => field.label).join('、')}`,
+      };
+      const paused = touchJob({
+        ...job2,
+        steps,
+        status: 'awaiting_input',
+        pending: null,
+        inputRequest,
+      });
+      ctx.job = paused;
+      ctx.pending = null;
+      stepsLog.push(
+        inputRequest.kind === 'upload'
+          ? `暂停上传：${fields.map((field) => field.key).join(',')}`
+          : `暂停补参：${fields.map((field) => field.key).join(',')}`
+      );
+      emit(stepsLog[stepsLog.length - 1]!, tool.label);
+      blocks.push(
+        [
+          inputRequest.kind === 'upload'
+            ? `**${tool.label}** 已暂停，还需要上传文件（${fields
+                .map((field) => field.label)
+                .join('、')}）。`
+            : `**${tool.label}** 已暂停，还缺 ${fields
+                .map((field) => field.label)
+                .join('、')}。`,
+          inputRequest.kind === 'upload'
+            ? '请在输入框上方上传。提交后会沿着这次任务继续，不会重新开始。'
+            : '请在下方补齐。提交后会沿着这次任务继续，不会重新开始。',
+          '',
+          formatJobProgress(paused),
+        ].join('\n')
+      );
+      break;
+    }
     const st = { ...job2.steps[job2.cursor] };
     st.status = lastResult.ok ? 'done' : 'failed';
     st.note = lastResult.ok
